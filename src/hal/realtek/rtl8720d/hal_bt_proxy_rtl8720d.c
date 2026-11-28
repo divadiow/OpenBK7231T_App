@@ -348,8 +348,8 @@ static void disc_next_service(gatt_link_t* l)
 			return;
 		}
 		ADDLOG_ERROR(LOG_FEATURE_GENERAL, "BTProxy: char discovery failed for svc 0x%04X", s->start);
-		if(!disc_emit_current(l)) { disc_finish(l, false); return; }
-		g_disc.cur++;
+		disc_finish(l, false);
+		return;
 	}
 	disc_finish(l, true);
 }
@@ -367,6 +367,9 @@ static void disc_start_descs(gatt_link_t* l)
 			{
 				return;
 			}
+			ADDLOG_ERROR(LOG_FEATURE_GENERAL, "BTProxy: descriptor discovery failed for svc 0x%04X", s->start);
+			disc_finish(l, false);
+			return;
 		}
 	}
 	if(!disc_emit_current(l)) { disc_finish(l, false); return; }
