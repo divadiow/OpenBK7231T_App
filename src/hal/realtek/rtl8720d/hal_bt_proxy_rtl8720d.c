@@ -1014,10 +1014,14 @@ void HAL_BTProxy_GattDisconnectAll(void)
 int HAL_BTProxy_GattGetAllocated(uint64_t* allocated, int max, int* limit)
 {
 	int n = 0;
+	// The API server also calls this. Copy state and 64-bit addresses in one
+	// short critical section so BT task link_reset cannot tear the snapshot.
+	taskENTER_CRITICAL();
 	for(int i = 0; i < BT_PROXY_GATT_MAX_LINKS; i++)
 	{
 		if(g_links[i].state != LINK_FREE && n < max) allocated[n++] = g_links[i].address;
 	}
+	taskEXIT_CRITICAL();
 	if(limit) *limit = BT_PROXY_GATT_MAX_LINKS;
 	return n;
 }
