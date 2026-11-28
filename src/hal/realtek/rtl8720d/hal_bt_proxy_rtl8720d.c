@@ -102,6 +102,7 @@ typedef enum
 	GATT_CMD_WRITE,
 	GATT_CMD_NOTIFY,
 	GATT_CMD_TICK,
+	GATT_CMD_STATUS,
 } gatt_cmd_type_t;
 
 typedef struct
@@ -855,6 +856,8 @@ static void gatt_on_tick(void)
 	hal_bt_scan_apply();
 }
 
+static void gatt_log_status_owned(void);
+
 static void gatt_handle_cmd(gatt_cmd_t* c)
 {
 	bool keep = false;
@@ -898,6 +901,9 @@ static void gatt_handle_cmd(gatt_cmd_t* c)
 		}
 		case GATT_CMD_TICK:
 			gatt_on_tick();
+			break;
+		case GATT_CMD_STATUS:
+			gatt_log_status_owned();
 			break;
 	}
 	if(!keep) cmd_free(c);
@@ -995,9 +1001,9 @@ int HAL_BTProxy_GattGetLinkState(void)
 	return g_link_led_state;
 }
 
-// Diagnostics (BTProxyStatus). Reads BT-task state without locking; values may
-// be slightly stale but this never blocks.
-void HAL_BTProxy_LogStatus(void)
+// Diagnostics run on the BT task so link teardown cannot free active commands
+// while their fields are logged.
+static void gatt_log_status_owned(void)
 {
 	ADDLOG_INFO(LOG_FEATURE_GENERAL, "BTProxy: stack_ready %d scan want %d running %d paused %d pkts %d drop %d",
 		g_bt_proxy.stack_ready, g_bt_proxy.scan_active, g_bt_proxy.scan_running, g_bt_proxy.scan_paused,
@@ -1011,6 +1017,12 @@ void HAL_BTProxy_LogStatus(void)
 			i, l->state, l->conn_id, (unsigned)(l->address >> 16), (unsigned)(l->address & 0xFFFF), l->mtu,
 			l->q_count, l->active ? l->active->type : 0, (int)(g_timeMs - l->state_ms));
 	}
+}
+
+void HAL_BTProxy_LogStatus(void)
+{
+	if(!gatt_post(gatt_cmd_new(GATT_CMD_STATUS, 0, 0, 0)))
+		ADDLOG_INFO(LOG_FEATURE_GENERAL, "BTProxy: BT task not ready for status");
 }
 
 static void gatt_handle_gap_msg(T_IO_MSG* io)
