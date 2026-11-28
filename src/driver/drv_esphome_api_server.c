@@ -35,6 +35,7 @@ typedef struct
 {
 	uint16_t len;
 	uint8_t droppable;	// advertisement: skip it rather than wait if the socket is congested
+	uint32_t session;	// client generation when the frame was created
 	uint8_t data[];
 } tx_frame_t;
 #define TX_QUEUE_LEN 48
@@ -46,6 +47,7 @@ typedef struct
 #define TX_GATT_WAIT_MS 10
 #define TX_POLL_MS 20
 static QueueHandle_t s_tx_queue = NULL;
+static volatile uint32_t s_client_session = 0;
 static volatile int s_tx_dropped = 0;
 // Server thread only: the current client could not be written to and has
 // been shut down; the server loop disconnects it.
@@ -133,7 +135,7 @@ static void ESPHome_API_DrainTx(int sock)
 	if(s_tx_queue == NULL) return;
 	for(int i = 0; i < TX_QUEUE_LEN && xQueueReceive(s_tx_queue, &f, 0) == pdTRUE; i++)
 	{
-		if(sock != INVALID_SOCK && !s_client_failed)
+		if(sock != INVALID_SOCK && !s_client_failed && f->session == s_client_session)
 		{
 			ESPHome_API_WriteFrame(sock, f);
 		}
@@ -141,7 +143,7 @@ static void ESPHome_API_DrainTx(int sock)
 	}
 }
 
-static tx_frame_t* ESPHome_API_BuildFrame(uint32_t msg_type, const uint8_t* payload, uint32_t payload_len, bool droppable)
+static tx_frame_t* ESPHome_API_BuildFrame(uint32_t msg_type, const uint8_t* payload, uint32_t payload_len, bool droppable, uint32_t session)
 {
 	uint8_t header[16];
 	uint8_t* ptr = header;
@@ -155,6 +157,7 @@ static tx_frame_t* ESPHome_API_BuildFrame(uint32_t msg_type, const uint8_t* payl
 	if(!f) return NULL;
 	f->len = (uint16_t)total;
 	f->droppable = droppable ? 1 : 0;
+	f->session = session;
 	memcpy(f->data, header, header_len);
 	if(payload_len) memcpy(f->data + header_len, payload, payload_len);
 	return f;
@@ -165,7 +168,7 @@ static tx_frame_t* ESPHome_API_BuildFrame(uint32_t msg_type, const uint8_t* payl
 bool ESPHome_API_SendFrameNow(int sock, uint32_t msg_type, const uint8_t* payload, uint32_t payload_len)
 {
 	if(sock == INVALID_SOCK) return false;
-	tx_frame_t* f = ESPHome_API_BuildFrame(msg_type, payload, payload_len, false);
+	tx_frame_t* f = ESPHome_API_BuildFrame(msg_type, payload, payload_len, false, s_client_session);
 	if(!f) return false;
 	ESPHome_API_DrainTx(sock);
 	bool ok = !s_client_failed && ESPHome_API_WriteFrame(sock, f);
@@ -176,6 +179,7 @@ bool ESPHome_API_SendFrameNow(int sock, uint32_t msg_type, const uint8_t* payloa
 // Any thread: queue a frame for the server thread to send.
 bool ESPHome_API_SendFrame(uint32_t msg_type, const uint8_t* payload, uint32_t payload_len, bool droppable)
 {
+	uint32_t session = s_client_session;
 	if(client_sock == INVALID_SOCK || s_tx_queue == NULL) return false;
 	// Advertisements are dropped once the queue is mostly full, keeping room
 	// for GATT results.
@@ -184,7 +188,7 @@ bool ESPHome_API_SendFrame(uint32_t msg_type, const uint8_t* payload, uint32_t p
 		s_tx_dropped++;
 		return false;
 	}
-	tx_frame_t* f = ESPHome_API_BuildFrame(msg_type, payload, payload_len, droppable);
+	tx_frame_t* f = ESPHome_API_BuildFrame(msg_type, payload, payload_len, droppable, session);
 	if(!f)
 	{
 		s_tx_dropped++;
@@ -275,6 +279,7 @@ static void ESPHome_API_TCP_Server_Thread(void* param)
 			fcntl(new_sock, F_SETFL, 0); // blocking (see listen socket note)
 			ESPHome_API_DrainTx(INVALID_SOCK); // stale frames from a previous client
 			s_client_failed = false;
+			s_client_session++;
 			client_sock = new_sock;
 			// Blocking socket + select(): on some SDKs (RTL87X0C) a non-blocking
 			// recv() with no data returns -1 with errno == 0, which is
@@ -404,6 +409,7 @@ static void ESPHome_API_TCP_Server_Thread(void* param)
 			{
 				int sock = client_sock;
 				client_sock = INVALID_SOCK; // stop other tasks from queueing more
+				s_client_session++;
 				ESPHome_API_DrainTx(INVALID_SOCK);
 				close(sock);
 			}
