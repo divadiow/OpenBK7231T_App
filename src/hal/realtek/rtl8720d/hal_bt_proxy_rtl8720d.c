@@ -320,7 +320,7 @@ static void disc_finish(gatt_link_t* l, bool ok)
 	link_kick_all(); // another link may be waiting for the workspace
 }
 
-static void disc_emit_current(gatt_link_t* l)
+static bool disc_emit_current(gatt_link_t* l)
 {
 	disc_service_t* s = &g_disc.svcs[g_disc.cur];
 	bt_gatt_service_t svc;
@@ -330,7 +330,7 @@ static void disc_emit_current(gatt_link_t* l)
 	svc.char_count = g_disc.n_chars;
 	svc.chars = g_disc.chars;
 	svc.descs = g_disc.descs;
-	ESPHome_API_BT_OnService(l->address, &svc);
+	return ESPHome_API_BT_OnService(l->address, &svc);
 }
 
 // Starts char discovery of the next service that needs it, emitting services
@@ -348,7 +348,7 @@ static void disc_next_service(gatt_link_t* l)
 			return;
 		}
 		ADDLOG_ERROR(LOG_FEATURE_GENERAL, "BTProxy: char discovery failed for svc 0x%04X", s->start);
-		disc_emit_current(l);
+		if(!disc_emit_current(l)) { disc_finish(l, false); return; }
 		g_disc.cur++;
 	}
 	disc_finish(l, true);
@@ -369,7 +369,7 @@ static void disc_start_descs(gatt_link_t* l)
 			}
 		}
 	}
-	disc_emit_current(l);
+	if(!disc_emit_current(l)) { disc_finish(l, false); return; }
 	g_disc.cur++;
 	disc_next_service(l);
 }
@@ -385,6 +385,13 @@ static bool disc_is_char_attr(uint16_t h)
 
 static void disc_on_result(gatt_link_t* l, T_GCS_DISCOVERY_RESULT* r)
 {
+	// GCS drops later entries once its table fills but may still report success.
+	if(r->result_num >= GCS_DISCOV_TABLE_SIZE)
+	{
+		ADDLOG_ERROR(LOG_FEATURE_GENERAL, "BTProxy: GCS discovery table full");
+		disc_finish(l, false);
+		return;
+	}
 	switch(g_disc.phase)
 	{
 		case DISC_SRV:
@@ -397,9 +404,15 @@ static void disc_on_result(gatt_link_t* l, T_GCS_DISCOVERY_RESULT* r)
 				return;
 			}
 			g_disc.n_svcs = 0;
-			for(int i = 0; i < r->result_num && g_disc.n_svcs < DISC_MAX_SERVICES; i++)
+			for(int i = 0; i < r->result_num; i++)
 			{
 				T_GCS_DISCOV_RESULT* e = &r->p_result_table[i];
+				if(g_disc.n_svcs >= DISC_MAX_SERVICES)
+				{
+					ADDLOG_ERROR(LOG_FEATURE_GENERAL, "BTProxy: too many services");
+					disc_finish(l, false);
+					return;
+				}
 				disc_service_t* s = &g_disc.svcs[g_disc.n_svcs];
 				if(e->result_type == DISC_RESULT_ALL_SRV_UUID16)
 				{
@@ -428,8 +441,14 @@ static void disc_on_result(gatt_link_t* l, T_GCS_DISCOVERY_RESULT* r)
 		{
 			if(r->discov_type != GCS_ALL_CHAR_DISCOV) return;
 			g_disc.n_chars = 0;
-			for(int i = 0; r->is_success && i < r->result_num && g_disc.n_chars < DISC_MAX_CHARS; i++)
+			for(int i = 0; r->is_success && i < r->result_num; i++)
 			{
+				if(g_disc.n_chars >= DISC_MAX_CHARS)
+				{
+					ADDLOG_ERROR(LOG_FEATURE_GENERAL, "BTProxy: too many characteristics");
+					disc_finish(l, false);
+					return;
+				}
 				T_GCS_DISCOV_RESULT* e = &r->p_result_table[i];
 				bt_gatt_char_t* c = &g_disc.chars[g_disc.n_chars];
 				memset(c, 0, sizeof(*c));
@@ -463,10 +482,11 @@ static void disc_on_result(gatt_link_t* l, T_GCS_DISCOVERY_RESULT* r)
 			// Find Information returns every attribute in the range, sorted by handle.
 			// Skip characteristic declarations/values and assign the rest to the
 			// characteristic whose value handle precedes them.
-			for(int i = 0; r->is_success && i < r->result_num && g_disc.n_descs < DISC_MAX_DESCS; i++)
+			for(int i = 0; r->is_success && i < r->result_num; i++)
 			{
 				T_GCS_DISCOV_RESULT* e = &r->p_result_table[i];
-				bt_gatt_desc_t* d = &g_disc.descs[g_disc.n_descs];
+				bt_gatt_desc_t desc;
+				bt_gatt_desc_t* d = &desc;
 				if(e->result_type == DISC_RESULT_CHAR_DESC_UUID16)
 				{
 					uint16_t u = e->result_data.char_desc_uuid16_disc_data.uuid16;
@@ -490,13 +510,19 @@ static void disc_on_result(gatt_link_t* l, T_GCS_DISCOVERY_RESULT* r)
 					if(g_disc.chars[k].handle < d->handle) owner = k;
 				}
 				if(owner < 0) continue;
+				if(g_disc.n_descs >= DISC_MAX_DESCS)
+				{
+					ADDLOG_ERROR(LOG_FEATURE_GENERAL, "BTProxy: too many descriptors");
+					disc_finish(l, false);
+					return;
+				}
 				bt_gatt_char_t* c = &g_disc.chars[owner];
 				if(c->desc_count == 0) c->desc_first = g_disc.n_descs;
 				else if(c->desc_first + c->desc_count != g_disc.n_descs) continue; // keep ranges contiguous
 				c->desc_count++;
-				g_disc.n_descs++;
+				g_disc.descs[g_disc.n_descs++] = desc;
 			}
-			disc_emit_current(l);
+			if(!disc_emit_current(l)) { disc_finish(l, false); return; }
 			g_disc.cur++;
 			disc_next_service(l);
 			break;

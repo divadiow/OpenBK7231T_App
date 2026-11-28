@@ -68,7 +68,7 @@ void ESPHome_API_SetStatusLeds(int red_ch, int blue_ch);
 
 // Callbacks from the BT HAL (active connections). Called from the BT task.
 void ESPHome_API_BT_OnConnection(uint64_t address, bool connected, uint16_t mtu, int error);
-void ESPHome_API_BT_OnService(uint64_t address, const void* service /* bt_gatt_service_t */);
+bool ESPHome_API_BT_OnService(uint64_t address, const void* service /* bt_gatt_service_t */);
 void ESPHome_API_BT_OnServicesDone(uint64_t address);
 void ESPHome_API_BT_OnRead(uint64_t address, uint16_t handle, const uint8_t* data, uint16_t len);
 void ESPHome_API_BT_OnWrite(uint64_t address, uint16_t handle);

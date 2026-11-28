@@ -314,7 +314,7 @@ static uint8_t s_svc_payload[1400];
 static uint8_t s_svc_tmp[1200];
 static uint8_t s_chr_tmp[256];
 
-void ESPHome_API_BT_OnService(uint64_t address, const void* service)
+bool ESPHome_API_BT_OnService(uint64_t address, const void* service)
 {
 	const bt_gatt_service_t* svc = (const bt_gatt_service_t*)service;
 	uint8_t* sp = s_svc_tmp;
@@ -336,13 +336,13 @@ void ESPHome_API_BT_OnService(uint64_t address, const void* service)
 			uint8_t* dp = dbuf;
 			pb_encode_uuid(&dp, 1, de->uuid);
 			pb_encode_varint_field(&dp, 2, de->handle);
-			if(cp + (dp - dbuf) + 4 > s_chr_tmp + sizeof(s_chr_tmp)) break;
+			if(cp + (dp - dbuf) + 4 > s_chr_tmp + sizeof(s_chr_tmp)) return false;
 			pb_encode_bytes_field(&cp, 4, dbuf, dp - dbuf);
 		}
 		if(sp + (cp - s_chr_tmp) + 4 > send)
 		{
-			ADDLOG_ERROR(LOG_FEATURE_DRV, "ESPHomeAPI: service 0x%04X too large, truncated", svc->handle);
-			break;
+			ADDLOG_ERROR(LOG_FEATURE_DRV, "ESPHomeAPI: service 0x%04X too large", svc->handle);
+			return false;
 		}
 		pb_encode_bytes_field(&sp, 3, s_chr_tmp, cp - s_chr_tmp);
 	}
@@ -350,7 +350,7 @@ void ESPHome_API_BT_OnService(uint64_t address, const void* service)
 	uint8_t* ptr = s_svc_payload;
 	pb_encode_varint_field(&ptr, 1, address);
 	pb_encode_bytes_field(&ptr, 2, s_svc_tmp, sp - s_svc_tmp);
-	ESPHome_API_SendFrame(ESPHOME_MSG_BluetoothGATTGetServicesResponse, s_svc_payload, ptr - s_svc_payload, false);
+	return ESPHome_API_SendFrame(ESPHOME_MSG_BluetoothGATTGetServicesResponse, s_svc_payload, ptr - s_svc_payload, false);
 }
 
 void ESPHome_API_BT_OnServicesDone(uint64_t address)
