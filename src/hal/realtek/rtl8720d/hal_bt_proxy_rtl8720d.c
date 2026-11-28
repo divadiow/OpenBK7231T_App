@@ -109,6 +109,7 @@ typedef struct
 {
 	uint8_t type;
 	uint8_t addr_type;
+	uint32_t session;
 	bool response;
 	uint64_t address;
 	uint16_t handle;
@@ -128,6 +129,7 @@ typedef enum
 typedef struct
 {
 	link_state_t state;
+	uint32_t session;
 	uint64_t address;
 	uint8_t bd[6];
 	uint8_t bd_type;
@@ -312,8 +314,8 @@ static void link_op_done(gatt_link_t* l)
 // ---------------------------------------------------------------------------
 static void disc_finish(gatt_link_t* l, bool ok)
 {
-	if(ok) ESPHome_API_BT_OnServicesDone(l->address);
-	else ESPHome_API_BT_OnError(l->address, 0, OBK_ATT_ERR_UNLIKELY);
+	if(ok) ESPHome_API_BT_OnServicesDone(l->session, l->address);
+	else ESPHome_API_BT_OnErrorForSession(l->session, l->address, 0, OBK_ATT_ERR_UNLIKELY);
 	g_disc.link = -1;
 	link_update_led();
 	link_op_done(l);
@@ -330,7 +332,7 @@ static bool disc_emit_current(gatt_link_t* l)
 	svc.char_count = g_disc.n_chars;
 	svc.chars = g_disc.chars;
 	svc.descs = g_disc.descs;
-	return ESPHome_API_BT_OnService(l->address, &svc);
+	return ESPHome_API_BT_OnService(l->session, l->address, &svc);
 }
 
 // Starts char discovery of the next service that needs it, emitting services
@@ -594,7 +596,7 @@ static void link_kick(gatt_link_t* l)
 			return; // retried on next tick
 		}
 		ADDLOG_ERROR(LOG_FEATURE_GENERAL, "BTProxy: GATT op %d on 0x%04X failed, cause %d", c->type, c->handle, cause);
-		ESPHome_API_BT_OnError(l->address, c->handle, OBK_ATT_ERR_UNLIKELY);
+		ESPHome_API_BT_OnErrorForSession(l->session, l->address, c->handle, OBK_ATT_ERR_UNLIKELY);
 		cmd_free(c);
 	}
 }
@@ -619,8 +621,8 @@ static T_APP_RESULT hal_bt_gcs_callback(T_CLIENT_ID client_id, uint8_t conn_id, 
 			T_GCS_READ_RESULT* r = &cb->cb_content.read_result;
 			ADDLOG_EXTRADEBUG(LOG_FEATURE_GENERAL, "BTProxy: read result h=%d cause 0x%x len=%d", r->handle, r->cause, r->value_size);
 			if(!l->active || l->active->type != GATT_CMD_READ) break;
-			if(r->cause == GAP_SUCCESS) ESPHome_API_BT_OnRead(l->address, l->active->handle, r->p_value, r->value_size);
-			else ESPHome_API_BT_OnError(l->address, l->active->handle, r->cause & 0xFF);
+			if(r->cause == GAP_SUCCESS) ESPHome_API_BT_OnRead(l->session, l->address, l->active->handle, r->p_value, r->value_size);
+			else ESPHome_API_BT_OnErrorForSession(l->session, l->address, l->active->handle, r->cause & 0xFF);
 			link_op_done(l);
 			break;
 		}
@@ -630,8 +632,8 @@ static T_APP_RESULT hal_bt_gcs_callback(T_CLIENT_ID client_id, uint8_t conn_id, 
 			ADDLOG_EXTRADEBUG(LOG_FEATURE_GENERAL, "BTProxy: write result h=%d type %d cause 0x%x", w->handle, w->type, w->cause);
 			if(w->type != GATT_WRITE_TYPE_REQ) break; // write commands complete on send
 			if(!l->active || l->active->type != GATT_CMD_WRITE) break;
-			if(w->cause == GAP_SUCCESS) ESPHome_API_BT_OnWrite(l->address, l->active->handle);
-			else ESPHome_API_BT_OnError(l->address, l->active->handle, w->cause & 0xFF);
+			if(w->cause == GAP_SUCCESS) ESPHome_API_BT_OnWrite(l->session, l->address, l->active->handle);
+			else ESPHome_API_BT_OnErrorForSession(l->session, l->address, l->active->handle, w->cause & 0xFF);
 			link_op_done(l);
 			break;
 		}
@@ -639,7 +641,7 @@ static T_APP_RESULT hal_bt_gcs_callback(T_CLIENT_ID client_id, uint8_t conn_id, 
 		{
 			T_GCS_NOTIF_IND* n = &cb->cb_content.notif_ind;
 			ADDLOG_EXTRADEBUG(LOG_FEATURE_GENERAL, "BTProxy: %s h=%d len=%d", n->notify ? "notify" : "indicate", n->handle, n->value_size);
-			ESPHome_API_BT_OnNotifyData(l->address, n->handle, n->p_value, n->value_size);
+			ESPHome_API_BT_OnNotifyData(l->session, l->address, n->handle, n->p_value, n->value_size);
 			break;
 		}
 		default:
@@ -668,7 +670,7 @@ static void link_report_connected(gatt_link_t* l)
 	l->state_ms = g_timeMs;
 	link_update_led();
 	gatt_log_conn_params(l->conn_id, "at connect");
-	ESPHome_API_BT_OnConnection(l->address, true, l->mtu, 0);
+	ESPHome_API_BT_OnConnection(l->session, l->address, true, l->mtu, 0);
 	link_kick(l);
 }
 
@@ -706,12 +708,13 @@ static void gatt_on_conn_state(uint8_t conn_id, uint8_t new_state, uint16_t disc
 			break;
 		case GAP_CONN_STATE_DISCONNECTED:
 		{
+			uint32_t session = l->session;
 			uint64_t address = l->address;
 			int err = l->user_disconnect ? 0 : (disc_cause & 0xFF);
 			if(!l->user_disconnect && err == 0) err = 0x08; // connection timeout / failed
 			link_reset(l);
 			link_update_led();
-			ESPHome_API_BT_OnConnection(address, false, 0, err);
+			ESPHome_API_BT_OnConnection(session, address, false, 0, err);
 			ESPHome_API_BT_OnConnectionsFreeChanged();
 			hal_bt_scan_apply();
 			link_kick_all();
@@ -736,16 +739,21 @@ static void gatt_do_connect(gatt_cmd_t* c)
 	gatt_link_t* l = link_by_addr(c->address);
 	if(l)
 	{
+		if(l->session != c->session)
+		{
+			ESPHome_API_BT_OnConnection(c->session, c->address, false, 0, GAP_CAUSE_ALREADY_IN_REQ);
+			return;
+		}
 		if(l->state == LINK_CONNECTED)
 		{
-			ESPHome_API_BT_OnConnection(l->address, true, l->mtu, 0);
+			ESPHome_API_BT_OnConnection(l->session, l->address, true, l->mtu, 0);
 		}
 		// already connecting: the pending result will be reported
 		return;
 	}
 	if(scan_any_link_connecting())
 	{
-		ESPHome_API_BT_OnConnection(c->address, false, 0, GAP_CAUSE_ALREADY_IN_REQ);
+		ESPHome_API_BT_OnConnection(c->session, c->address, false, 0, GAP_CAUSE_ALREADY_IN_REQ);
 		return;
 	}
 	for(int i = 0; i < BT_PROXY_GATT_MAX_LINKS && !l; i++)
@@ -754,11 +762,12 @@ static void gatt_do_connect(gatt_cmd_t* c)
 	}
 	if(!l)
 	{
-		ESPHome_API_BT_OnConnection(c->address, false, 0, GAP_CAUSE_CONN_LIMIT);
+		ESPHome_API_BT_OnConnection(c->session, c->address, false, 0, GAP_CAUSE_CONN_LIMIT);
 		return;
 	}
 
 	link_reset(l);
+	l->session = c->session;
 	l->address = c->address;
 	addr_to_bd(c->address, l->bd);
 	l->bd_type = c->addr_type ? GAP_REMOTE_ADDR_LE_RANDOM : GAP_REMOTE_ADDR_LE_PUBLIC;
@@ -785,10 +794,11 @@ static void gatt_do_connect(gatt_cmd_t* c)
 		l->bd[5], l->bd[4], l->bd[3], l->bd[2], l->bd[1], l->bd[0], l->bd_type, cause);
 	if(cause != GAP_CAUSE_SUCCESS)
 	{
+		uint32_t session = l->session;
 		uint64_t address = l->address;
 		link_reset(l);
 		hal_bt_scan_apply();
-		ESPHome_API_BT_OnConnection(address, false, 0, cause ? cause : 0xFF);
+		ESPHome_API_BT_OnConnection(session, address, false, 0, cause ? cause : 0xFF);
 	}
 	link_update_led();
 	ESPHome_API_BT_OnConnectionsFreeChanged();
@@ -829,9 +839,10 @@ static void gatt_on_tick(void)
 					}
 					else
 					{
+						uint32_t session = l->session;
 						uint64_t address = l->address;
 						link_reset(l);
-						ESPHome_API_BT_OnConnection(address, false, 0, 0x08);
+						ESPHome_API_BT_OnConnection(session, address, false, 0, 0x08);
 						ESPHome_API_BT_OnConnectionsFreeChanged();
 						hal_bt_scan_apply();
 					}
@@ -855,11 +866,11 @@ static void gatt_on_tick(void)
 					if(l->active->type == GATT_CMD_SERVICES)
 					{
 						g_disc.link = -1;
-						ESPHome_API_BT_OnError(l->address, 0, OBK_ATT_ERR_UNLIKELY);
+						ESPHome_API_BT_OnErrorForSession(l->session, l->address, 0, OBK_ATT_ERR_UNLIKELY);
 					}
 					else
 					{
-						ESPHome_API_BT_OnError(l->address, l->active->handle, OBK_ATT_ERR_UNLIKELY);
+						ESPHome_API_BT_OnErrorForSession(l->session, l->address, l->active->handle, OBK_ATT_ERR_UNLIKELY);
 					}
 					cmd_free(l->active);
 					l->active = NULL;
@@ -869,9 +880,10 @@ static void gatt_on_tick(void)
 			case LINK_DISCONNECTING:
 				if(age > CONNECT_TIMEOUT_MS)
 				{
+					uint32_t session = l->session;
 					uint64_t address = l->address;
 					link_reset(l);
-					ESPHome_API_BT_OnConnection(address, false, 0, 0);
+					ESPHome_API_BT_OnConnection(session, address, false, 0, 0);
 					ESPHome_API_BT_OnConnectionsFreeChanged();
 				}
 				break;
@@ -889,6 +901,12 @@ static void gatt_log_status_owned(void);
 
 static void gatt_handle_cmd(gatt_cmd_t* c)
 {
+	if(c->type != GATT_CMD_TICK && c->type != GATT_CMD_STATUS &&
+		c->type != GATT_CMD_DISCONNECT_ALL && c->session != ESPHome_API_GetClientSession())
+	{
+		cmd_free(c);
+		return;
+	}
 	bool keep = false;
 	switch(c->type)
 	{
@@ -898,8 +916,8 @@ static void gatt_handle_cmd(gatt_cmd_t* c)
 		case GATT_CMD_DISCONNECT:
 		{
 			gatt_link_t* l = link_by_addr(c->address);
-			if(l) gatt_do_disconnect(l);
-			else ESPHome_API_BT_OnConnection(c->address, false, 0, 0);
+			if(l && l->session == c->session) gatt_do_disconnect(l);
+			else ESPHome_API_BT_OnConnection(c->session, c->address, false, 0, 0);
 			break;
 		}
 		case GATT_CMD_DISCONNECT_ALL:
@@ -909,19 +927,22 @@ static void gatt_handle_cmd(gatt_cmd_t* c)
 			}
 			break;
 		case GATT_CMD_NOTIFY:
+		{
 			// With REMOTE_CACHING, HA writes the CCCD itself; GCS forwards every
 			// notification it receives, so there is nothing to register here.
-			if(link_by_addr(c->address)) ESPHome_API_BT_OnNotifyAck(c->address, c->handle);
-			else ESPHome_API_BT_OnError(c->address, c->handle, OBK_ATT_ERR_UNLIKELY);
+			gatt_link_t* l = link_by_addr(c->address);
+			if(l && l->session == c->session) ESPHome_API_BT_OnNotifyAck(c->session, c->address, c->handle);
+			else ESPHome_API_BT_OnErrorForSession(c->session, c->address, c->handle, OBK_ATT_ERR_UNLIKELY);
 			break;
+		}
 		case GATT_CMD_SERVICES:
 		case GATT_CMD_READ:
 		case GATT_CMD_WRITE:
 		{
 			gatt_link_t* l = link_by_addr(c->address);
-			if(!l || l->state != LINK_CONNECTED || !link_push(l, c))
+			if(!l || l->session != c->session || l->state != LINK_CONNECTED || !link_push(l, c))
 			{
-				ESPHome_API_BT_OnError(c->address, c->handle, OBK_ATT_ERR_UNLIKELY);
+				ESPHome_API_BT_OnErrorForSession(c->session, c->address, c->handle, OBK_ATT_ERR_UNLIKELY);
 				break;
 			}
 			keep = true;
@@ -965,6 +986,7 @@ static gatt_cmd_t* gatt_cmd_new(uint8_t type, uint64_t address, uint16_t handle,
 	gatt_cmd_t* c = os_mem_zalloc(RAM_TYPE_DATA_ON, sizeof(gatt_cmd_t) + len);
 	if(!c) return NULL;
 	c->type = type;
+	c->session = ESPHome_API_GetClientSession();
 	c->address = address;
 	c->handle = handle;
 	c->len = len;

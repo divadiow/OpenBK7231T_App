@@ -263,7 +263,7 @@ static void ESPHome_API_Send_AddrResult(uint32_t msg_type, uint64_t address, boo
 }
 
 // Also used by the non-GATT fallback (requests rejected with an ATT error).
-void ESPHome_API_BT_OnError(uint64_t address, uint16_t handle, int error)
+void ESPHome_API_BT_OnErrorForSession(uint32_t session, uint64_t address, uint16_t handle, int error)
 {
 	uint8_t payload[32];
 	uint8_t* ptr = payload;
@@ -271,21 +271,26 @@ void ESPHome_API_BT_OnError(uint64_t address, uint16_t handle, int error)
 	pb_encode_varint_field(&ptr, 2, handle);
 	pb_encode_varint_field(&ptr, 3, (uint32_t)error);
 	ADDLOG_INFO(LOG_FEATURE_DRV, "ESPHomeAPI: GATT error handle 0x%04X err %d", handle, error);
-	ESPHome_API_SendFrame(ESPHOME_MSG_BluetoothGATTErrorResponse, payload, ptr - payload, false);
+	ESPHome_API_SendFrameForSession(session, ESPHOME_MSG_BluetoothGATTErrorResponse, payload, ptr - payload, false);
+}
+
+void ESPHome_API_BT_OnError(uint64_t address, uint16_t handle, int error)
+{
+	ESPHome_API_BT_OnErrorForSession(ESPHome_API_GetClientSession(), address, handle, error);
 }
 
 #if ENABLE_BT_PROXY_GATT
 
-static void ESPHome_API_Send_AddrHandle(uint32_t msg_type, uint64_t address, uint16_t handle)
+static void ESPHome_API_Send_AddrHandle(uint32_t session, uint32_t msg_type, uint64_t address, uint16_t handle)
 {
 	uint8_t payload[32];
 	uint8_t* ptr = payload;
 	pb_encode_varint_field(&ptr, 1, address);
 	pb_encode_varint_field(&ptr, 2, handle);
-	ESPHome_API_SendFrame(msg_type, payload, ptr - payload, false);
+	ESPHome_API_SendFrameForSession(session, msg_type, payload, ptr - payload, false);
 }
 
-void ESPHome_API_BT_OnConnection(uint64_t address, bool connected, uint16_t mtu, int error)
+void ESPHome_API_BT_OnConnection(uint32_t session, uint64_t address, bool connected, uint16_t mtu, int error)
 {
 	uint8_t payload[32];
 	uint8_t* ptr = payload;
@@ -296,7 +301,7 @@ void ESPHome_API_BT_OnConnection(uint64_t address, bool connected, uint16_t mtu,
 	if(error) pb_encode_varint_field(&ptr, 4, (uint32_t)error);
 	ADDLOG_INFO(LOG_FEATURE_DRV, "ESPHomeAPI: BLE %012llX %s (mtu %d, err %d)",
 		(unsigned long long)address, connected ? "connected" : "disconnected", mtu, error);
-	ESPHome_API_SendFrame(ESPHOME_MSG_BluetoothDeviceConnectionResponse, payload, ptr - payload, false);
+	ESPHome_API_SendFrameForSession(session, ESPHOME_MSG_BluetoothDeviceConnectionResponse, payload, ptr - payload, false);
 }
 
 // 128-bit UUID (LE byte array) -> ESPHome repeated uint64 [high, low]
@@ -314,7 +319,7 @@ static uint8_t s_svc_payload[1400];
 static uint8_t s_svc_tmp[1200];
 static uint8_t s_chr_tmp[256];
 
-bool ESPHome_API_BT_OnService(uint64_t address, const void* service)
+bool ESPHome_API_BT_OnService(uint32_t session, uint64_t address, const void* service)
 {
 	const bt_gatt_service_t* svc = (const bt_gatt_service_t*)service;
 	uint8_t* sp = s_svc_tmp;
@@ -350,47 +355,47 @@ bool ESPHome_API_BT_OnService(uint64_t address, const void* service)
 	uint8_t* ptr = s_svc_payload;
 	pb_encode_varint_field(&ptr, 1, address);
 	pb_encode_bytes_field(&ptr, 2, s_svc_tmp, sp - s_svc_tmp);
-	return ESPHome_API_SendFrame(ESPHOME_MSG_BluetoothGATTGetServicesResponse, s_svc_payload, ptr - s_svc_payload, false);
+	return ESPHome_API_SendFrameForSession(session, ESPHOME_MSG_BluetoothGATTGetServicesResponse, s_svc_payload, ptr - s_svc_payload, false);
 }
 
-void ESPHome_API_BT_OnServicesDone(uint64_t address)
+void ESPHome_API_BT_OnServicesDone(uint32_t session, uint64_t address)
 {
 	uint8_t payload[16];
 	uint8_t* ptr = payload;
 	pb_encode_varint_field(&ptr, 1, address);
-	ESPHome_API_SendFrame(ESPHOME_MSG_BluetoothGATTGetServicesDoneResponse, payload, ptr - payload, false);
+	ESPHome_API_SendFrameForSession(session, ESPHOME_MSG_BluetoothGATTGetServicesDoneResponse, payload, ptr - payload, false);
 }
 
 static uint8_t s_data_payload[600];
 
-static void ESPHome_API_Send_AddrHandleData(uint32_t msg_type, uint64_t address, uint16_t handle, const uint8_t* data, uint16_t len)
+static void ESPHome_API_Send_AddrHandleData(uint32_t session, uint32_t msg_type, uint64_t address, uint16_t handle, const uint8_t* data, uint16_t len)
 {
 	if(len > sizeof(s_data_payload) - 32) len = sizeof(s_data_payload) - 32;
 	uint8_t* ptr = s_data_payload;
 	pb_encode_varint_field(&ptr, 1, address);
 	pb_encode_varint_field(&ptr, 2, handle);
 	pb_encode_bytes_field(&ptr, 3, data, len);
-	ESPHome_API_SendFrame(msg_type, s_data_payload, ptr - s_data_payload, false);
+	ESPHome_API_SendFrameForSession(session, msg_type, s_data_payload, ptr - s_data_payload, false);
 }
 
-void ESPHome_API_BT_OnRead(uint64_t address, uint16_t handle, const uint8_t* data, uint16_t len)
+void ESPHome_API_BT_OnRead(uint32_t session, uint64_t address, uint16_t handle, const uint8_t* data, uint16_t len)
 {
-	ESPHome_API_Send_AddrHandleData(ESPHOME_MSG_BluetoothGATTReadResponse, address, handle, data, len);
+	ESPHome_API_Send_AddrHandleData(session, ESPHOME_MSG_BluetoothGATTReadResponse, address, handle, data, len);
 }
 
-void ESPHome_API_BT_OnNotifyData(uint64_t address, uint16_t handle, const uint8_t* data, uint16_t len)
+void ESPHome_API_BT_OnNotifyData(uint32_t session, uint64_t address, uint16_t handle, const uint8_t* data, uint16_t len)
 {
-	ESPHome_API_Send_AddrHandleData(ESPHOME_MSG_BluetoothGATTNotifyDataResponse, address, handle, data, len);
+	ESPHome_API_Send_AddrHandleData(session, ESPHOME_MSG_BluetoothGATTNotifyDataResponse, address, handle, data, len);
 }
 
-void ESPHome_API_BT_OnWrite(uint64_t address, uint16_t handle)
+void ESPHome_API_BT_OnWrite(uint32_t session, uint64_t address, uint16_t handle)
 {
-	ESPHome_API_Send_AddrHandle(ESPHOME_MSG_BluetoothGATTWriteResponse, address, handle);
+	ESPHome_API_Send_AddrHandle(session, ESPHOME_MSG_BluetoothGATTWriteResponse, address, handle);
 }
 
-void ESPHome_API_BT_OnNotifyAck(uint64_t address, uint16_t handle)
+void ESPHome_API_BT_OnNotifyAck(uint32_t session, uint64_t address, uint16_t handle)
 {
-	ESPHome_API_Send_AddrHandle(ESPHOME_MSG_BluetoothGATTNotifyResponse, address, handle);
+	ESPHome_API_Send_AddrHandle(session, ESPHOME_MSG_BluetoothGATTNotifyResponse, address, handle);
 }
 
 void ESPHome_API_BT_OnConnectionsFreeChanged(void)
@@ -425,13 +430,13 @@ static void ESPHome_API_Process_BT_Request(int client_sock, uint32_t type, uint8
 			case ESPHOME_BT_REQ_CONNECT_V3_WITHOUT_CACHE:
 				if(!HAL_BTProxy_GattConnect(address, address_type))
 				{
-					ESPHome_API_BT_OnConnection(address, false, 0, 0x0b /* conn limit / busy */);
+					ESPHome_API_BT_OnConnection(ESPHome_API_GetClientSession(), address, false, 0, 0x0b /* conn limit / busy */);
 				}
 				break;
 			case ESPHOME_BT_REQ_DISCONNECT:
 				if(!HAL_BTProxy_GattDisconnect(address))
 				{
-					ESPHome_API_BT_OnConnection(address, false, 0, 0);
+					ESPHome_API_BT_OnConnection(ESPHome_API_GetClientSession(), address, false, 0, 0);
 				}
 				break;
 #else

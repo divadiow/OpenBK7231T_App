@@ -58,23 +58,26 @@
 #define ESPHOME_BT_REQ_CONNECT_V3_WITHOUT_CACHE 5
 #define ESPHOME_BT_REQ_CLEAR_CACHE 6
 
-// Thread-safe frame send to the connected client (serialised by a mutex).
+// Other tasks queue owned frames for the API server thread to send.
 // droppable: if the socket is congested before anything was written, drop instead of waiting.
 bool ESPHome_API_SendFrame(uint32_t msg_type, const uint8_t* payload, uint32_t payload_len, bool droppable);
+bool ESPHome_API_SendFrameForSession(uint32_t session, uint32_t msg_type, const uint8_t* payload, uint32_t payload_len, bool droppable);
+uint32_t ESPHome_API_GetClientSession(void);
 // Server thread only (replying to a request on that thread's socket).
 bool ESPHome_API_SendFrameNow(int sock, uint32_t msg_type, const uint8_t* payload, uint32_t payload_len);
 bool ESPHome_API_IsClientConnected(void);
 void ESPHome_API_SetStatusLeds(int red_ch, int blue_ch);
 
 // Callbacks from the BT HAL (active connections). Called from the BT task.
-void ESPHome_API_BT_OnConnection(uint64_t address, bool connected, uint16_t mtu, int error);
-bool ESPHome_API_BT_OnService(uint64_t address, const void* service /* bt_gatt_service_t */);
-void ESPHome_API_BT_OnServicesDone(uint64_t address);
-void ESPHome_API_BT_OnRead(uint64_t address, uint16_t handle, const uint8_t* data, uint16_t len);
-void ESPHome_API_BT_OnWrite(uint64_t address, uint16_t handle);
-void ESPHome_API_BT_OnNotifyAck(uint64_t address, uint16_t handle);
-void ESPHome_API_BT_OnNotifyData(uint64_t address, uint16_t handle, const uint8_t* data, uint16_t len);
+void ESPHome_API_BT_OnConnection(uint32_t session, uint64_t address, bool connected, uint16_t mtu, int error);
+bool ESPHome_API_BT_OnService(uint32_t session, uint64_t address, const void* service /* bt_gatt_service_t */);
+void ESPHome_API_BT_OnServicesDone(uint32_t session, uint64_t address);
+void ESPHome_API_BT_OnRead(uint32_t session, uint64_t address, uint16_t handle, const uint8_t* data, uint16_t len);
+void ESPHome_API_BT_OnWrite(uint32_t session, uint64_t address, uint16_t handle);
+void ESPHome_API_BT_OnNotifyAck(uint32_t session, uint64_t address, uint16_t handle);
+void ESPHome_API_BT_OnNotifyData(uint32_t session, uint64_t address, uint16_t handle, const uint8_t* data, uint16_t len);
 void ESPHome_API_BT_OnError(uint64_t address, uint16_t handle, int error);
+void ESPHome_API_BT_OnErrorForSession(uint32_t session, uint64_t address, uint16_t handle, int error);
 void ESPHome_API_BT_OnConnectionsFreeChanged(void);
 
 // API Handlers (Called by TCP Server Thread)

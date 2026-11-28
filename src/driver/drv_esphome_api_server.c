@@ -105,6 +105,11 @@ bool ESPHome_API_IsClientConnected(void)
 	return client_sock != INVALID_SOCK;
 }
 
+uint32_t ESPHome_API_GetClientSession(void)
+{
+	return client_sock == INVALID_SOCK ? 0 : s_client_session;
+}
+
 // Server thread only. Writes one complete frame. Returns false if the client
 // was dropped: a frame cut off half-way would desync the stream, and a GATT
 // result that cannot be written within the retry window means the peer is
@@ -176,11 +181,10 @@ bool ESPHome_API_SendFrameNow(int sock, uint32_t msg_type, const uint8_t* payloa
 	return ok;
 }
 
-// Any thread: queue a frame for the server thread to send.
-bool ESPHome_API_SendFrame(uint32_t msg_type, const uint8_t* payload, uint32_t payload_len, bool droppable)
+// Any thread: queue a frame only for the client that owns its result.
+bool ESPHome_API_SendFrameForSession(uint32_t session, uint32_t msg_type, const uint8_t* payload, uint32_t payload_len, bool droppable)
 {
-	uint32_t session = s_client_session;
-	if(client_sock == INVALID_SOCK || s_tx_queue == NULL) return false;
+	if(!session || session != s_client_session || client_sock == INVALID_SOCK || s_tx_queue == NULL) return false;
 	// Advertisements are dropped once the queue is mostly full, keeping room
 	// for GATT results.
 	if(droppable && uxQueueMessagesWaiting(s_tx_queue) >= TX_QUEUE_ADV_MAX)
@@ -203,6 +207,11 @@ bool ESPHome_API_SendFrame(uint32_t msg_type, const uint8_t* payload, uint32_t p
 		return false;
 	}
 	return true;
+}
+
+bool ESPHome_API_SendFrame(uint32_t msg_type, const uint8_t* payload, uint32_t payload_len, bool droppable)
+{
+	return ESPHome_API_SendFrameForSession(ESPHome_API_GetClientSession(), msg_type, payload, payload_len, droppable);
 }
 
 static void ESPHome_API_TCP_Server_Thread(void* param)
