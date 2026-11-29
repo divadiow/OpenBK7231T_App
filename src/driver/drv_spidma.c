@@ -63,6 +63,11 @@ static void setSpiConfigRegister(unsigned long bit, BOOLEAN val) {
 static void set_txtrans_len(UINT32 val) {
 	UINT32 value;
 
+#if PLATFORM_BK7238
+	// DMA supplies the full frame length; zero keeps SPI running until it drains.
+	// This also avoids truncating RGBW/RGBCW frames to the 12-bit SPI counter.
+	val = 0;
+#endif
 	value = REG_READ(SPI_CONFIG);
 
 	value &= ~(0xFFF << SPI_TX_TRAHS_LEN_POSI);
@@ -274,12 +279,17 @@ int spidma_spi_master_deinit(void) {
 
 void spidma_spi_dma_tx_finish_callback(UINT32 param) {
 
+#if PLATFORM_BK7238
+	// Keep the single-shot DMA, SPI and busy flag active while the pipeline drains.
+	rtos_set_semaphore(&spi_dev->dma_tx_sem);
+#else
 	spi_dev->flag &= ~(TX_FINISH_FLAG);
 	rtos_set_semaphore(&spi_dev->dma_tx_sem);
 
 	//ToDo: USer
 	ADDLOG_EXTRADEBUG(LOG_FEATURE_CMD, "spi dma tx finish callback");
 	spidma_dma_tx_enable(0);
+#endif
 }
 
 
@@ -345,6 +355,10 @@ void spidma_spi_master_dma_config(UINT32 mode, UINT32 rate) {
 	//sddev_control(SPI_DEV_NAME, CMD_SPI_RXINT_EN, (void *)&param);
 
 	//disable rx/tx finish enable bit
+#if PLATFORM_BK7238
+	// Continuous SPI is stopped after DMA completion and the FIFO drain below.
+	setSpiConfigRegister(SPI_TX_FINISH_EN | SPI_RX_FINISH_EN, 0);
+#else
 	param = 1;
 	setSpiConfigRegister(SPI_TX_FINISH_EN, param);
 	//sddev_control(SPI_DEV_NAME, CMD_SPI_TXFINISH_EN, (void *)&param);
@@ -352,6 +366,7 @@ void spidma_spi_master_dma_config(UINT32 mode, UINT32 rate) {
 	param = 1;
 	setSpiConfigRegister(SPI_RX_FINISH_EN, param);
 	//sddev_control(SPI_DEV_NAME, CMD_SPI_RXFINISH_EN, (void *)&param);
+#endif
 
 	//disable rx/tx over
 	param = 0;
@@ -433,7 +448,75 @@ _exit:
 }
 
 
+#if PLATFORM_BK7238
+static void spidma_clear_dma_status(void) {
+	GDMA_CFG_ST cfg;
+	cfg.channel = SPI_TX_DMA_CHANNEL;
+	cfg.param = 0;
+	// Disabling/reconfiguring DMA does not acknowledge a pending interrupt.
+	sddev_control(GDMA_DEV_NAME, CMD_GDMA_CLR_FIN_INT_STATUS, &cfg);
+	sddev_control(GDMA_DEV_NAME, CMD_GDMA_CLR_HFIN_INT_STATUS, &cfg);
+}
+#endif
+
 int spidma_spi_master_dma_send(struct spi_message *spi_msg) {
+#if PLATFORM_BK7238
+	int ret = 0;
+	UINT32 status;
+	uint32_t drain_start;
+	GLOBAL_INT_DECLARATION();
+	ASSERT(spi_msg != NULL);
+	if (spi_dev == NULL || spi_dev->init_dma_tx == 0)
+		return -1;
+	if (spi_msg->send_buf == NULL || spi_msg->send_len == 0 || spi_msg->send_len >= 65536)
+		return -3;
+
+	GLOBAL_INT_DISABLE();
+	if (spi_dev->flag & TX_FINISH_FLAG) {
+		GLOBAL_INT_RESTORE();
+		return -2;
+	}
+	spidma_dma_tx_enable(0);
+	spidma_clear_dma_status();
+	spi_dev->flag |= TX_FINISH_FLAG;
+	GLOBAL_INT_RESTORE();
+
+	status = REG_READ(SPI_STAT);
+	REG_WRITE(SPI_STAT, status | TXFIFO_CLR_EN);
+	while (rtos_get_semaphore(&spi_dev->dma_tx_sem, 0) == kNoErr) {
+		// Discard a completion left by a previously stopped transfer.
+	}
+	spidma_dma_master_tx_init(spi_msg);
+	set_txtrans_len(spi_msg->send_len);
+	spi_dev->tx_ptr = spi_msg->send_buf;
+	spi_dev->tx_len = spi_msg->send_len;
+	GLOBAL_INT_DISABLE();
+	spidma_clear_dma_status();
+	spidma_dma_tx_enable(1);
+	GLOBAL_INT_RESTORE();
+
+	// Allow the full supported DMA length (under 64 KiB) at the configured clock.
+	if (rtos_get_semaphore(&spi_dev->dma_tx_sem, 250) != kNoErr) {
+		ret = -4;
+	} else {
+		// The SDK budgets 72 bytes for the SPI pipeline after DMA completion.
+		// Its 2 ms RTOS tick needs two elapsed ticks to avoid an undersized wait
+		// at a tick boundary. Yield here; do not delay in the DMA interrupt.
+		drain_start = rtos_get_time();
+		do {
+			rtos_delay_milliseconds(1);
+		} while ((uint32_t)(rtos_get_time() - drain_start) < 4);
+	}
+
+	GLOBAL_INT_DISABLE();
+	spidma_dma_tx_enable(0);
+	spidma_clear_dma_status();
+	spi_dev->flag &= ~TX_FINISH_FLAG;
+	GLOBAL_INT_RESTORE();
+	if (ret != 0)
+		ADDLOG_ERROR(LOG_FEATURE_CMD, "spi dma tx timeout");
+	return ret;
+#else
 	int ret = 0;
 
 	GLOBAL_INT_DECLARATION();
@@ -491,14 +574,23 @@ int spidma_spi_master_dma_send(struct spi_message *spi_msg) {
 		ADDLOG_ERROR(LOG_FEATURE_CMD, "spi_dma tx error send_buff", spi_msg->send_buf);
 		return -3;
 	}
+#endif
 }
 void spidma_master_dma_tx_disable(void) {
 	spidma_dma_tx_enable(0);
+#if !PLATFORM_BK7238
 	spi_dev->flag &= (~TX_FINISH_FLAG);
+#endif
 }
 
 void SPIDMA_Init(struct spi_message *spi_msg) {
 	uint32_t val;
+
+#if PLATFORM_BK7238
+	// Each send rearms DMA; retain state that still belongs to an active sender.
+	if (spi_dev && (spi_dev->flag & TX_FINISH_FLAG))
+		return;
+#endif
 
 	val = GFUNC_MODE_SPI_USE_GPIO_14;
 	sddev_control(GPIO_DEV_NAME, CMD_GPIO_ENABLE_SECOND, &val);
