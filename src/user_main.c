@@ -31,6 +31,7 @@
 #include "httpserver/rest_interface.h"
 #include "mqtt/new_mqtt.h"
 #include "hal/hal_ota.h"
+#include "hal/hal_bt_proxy.h"
 
 #if ENABLE_LITTLEFS
 #include "littlefs/our_lfs.h"
@@ -822,6 +823,9 @@ void Main_OnEverySecond()
 #endif
 #if ENABLE_LED_BASIC
 	LED_RunOnEverySecond();
+#endif
+#if ENABLE_BT_PROXY
+	HAL_BTProxy_OnEverySecond();
 #endif
 #ifndef OBK_DISABLE_ALL_DRIVERS
 	DRV_OnEverySecond();

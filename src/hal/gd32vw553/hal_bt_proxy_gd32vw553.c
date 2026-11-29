@@ -52,9 +52,6 @@ static int g_bleStackReady = 0;
 static uint16_t g_bleScanInterval = 100;
 static uint16_t g_bleScanWindow = 30;
 static bool scan_mode = false; // passive - false, active - true
-static bool configured_scan_mode = false;
-static bt_proxy_scan_state_t scanner_state = BT_PROXY_SCAN_IDLE;
-static bool applied_scan_mode = false;
 static bool isFiltering = false;
 
 static void app_scan_mgr_evt_handler(ble_scan_evt_t event, ble_scan_data_u* p_data)
@@ -148,13 +145,11 @@ void HAL_BTProxy_StartScan()
 	}
 	else
 	{
-		scanner_state = BT_PROXY_SCAN_STARTING;
 		HAL_BTScan_EnsureStackReady();
-		bool start_mode = scan_mode;
 		//ble_scan_disable();
 		ble_gap_scan_param_t scan_param = {
 			.type = /*BLE_GAP_SCAN_TYPE_GEN_DISC,*/BLE_GAP_SCAN_TYPE_OBSERVER,
-			.prop = BLE_GAP_SCAN_PROP_PHY_1M_BIT | BLE_GAP_SCAN_PROP_PHY_CODED_BIT | (start_mode ? BLE_GAP_SCAN_PROP_ACTIVE_1M_BIT | BLE_GAP_SCAN_PROP_ACTIVE_CODED_BIT : 0),
+			.prop = BLE_GAP_SCAN_PROP_PHY_1M_BIT | BLE_GAP_SCAN_PROP_PHY_CODED_BIT | (scan_mode ? BLE_GAP_SCAN_PROP_ACTIVE_1M_BIT | BLE_GAP_SCAN_PROP_ACTIVE_CODED_BIT : 0),
 			.dup_filt_pol = isFiltering ? BLE_GAP_DUP_FILT_EN : BLE_GAP_DUP_FILT_DIS,
 			.scan_intv_1m = g_bleScanInterval,
 			.scan_win_1m = g_bleScanWindow,
@@ -166,7 +161,6 @@ void HAL_BTProxy_StartScan()
 		ret = ble_scan_param_set(BLE_GAP_LOCAL_ADDR_STATIC, &scan_param);
 		if(ret != BLE_ERR_NO_ERROR)
 		{
-			scanner_state = BT_PROXY_SCAN_FAILED;
 			ADDLOG_ERROR(LOG_FEATURE_GENERAL, "BLE set scan params (err %d)", ret);
 			return;
 		}
@@ -174,14 +168,11 @@ void HAL_BTProxy_StartScan()
 		ret = ble_scan_enable();
 		if(ret != BLE_ERR_NO_ERROR)
 		{
-			scanner_state = BT_PROXY_SCAN_FAILED;
 			ADDLOG_ERROR(LOG_FEATURE_GENERAL, "BLE scan start failed (err %d)", ret);
 			return;
 		}
 
 		g_bt_proxy.scan_active = true;
-		applied_scan_mode = start_mode;
-		scanner_state = BT_PROXY_SCAN_ACTIVE;
 	}
 }
 
@@ -191,16 +182,13 @@ void HAL_BTProxy_StopScan()
 	ble_status_t ret;
 	if(g_bt_proxy.scan_active)
 	{
-		scanner_state = BT_PROXY_SCAN_STOPPING;
 		ret = ble_scan_disable();
 		if(ret != BLE_ERR_NO_ERROR)
 		{
 			ADDLOG_ERROR(LOG_FEATURE_GENERAL, "BLE scan stop failed (err %d)", ret);
-			scanner_state = BT_PROXY_SCAN_ACTIVE;
 			return;
 		}
 		g_bt_proxy.scan_active = false;
-		scanner_state = BT_PROXY_SCAN_IDLE;
 	}
 	else
 	{
@@ -230,30 +218,9 @@ void HAL_BTProxy_Deinit(void)
 void HAL_BTProxy_SetScanMode(bool isActive)
 {
 	scan_mode = isActive;
-	configured_scan_mode = isActive;
 	HAL_BTProxy_StopScan();
 	delay_ms(1);
 	HAL_BTProxy_StartScan();
-}
-
-void HAL_BTProxy_SetScanModeOverride(bool isActive)
-{
-	scan_mode = isActive;
-	if(g_bt_proxy.scan_active && applied_scan_mode != isActive)
-	{
-		HAL_BTProxy_StopScan();
-		delay_ms(1);
-		HAL_BTProxy_StartScan();
-	}
-}
-
-bool HAL_BTProxy_GetScannerState(bt_proxy_scanner_state_t* state)
-{
-	if(!state) return true;
-	state->state = scanner_state;
-	state->active = g_bt_proxy.scan_active ? applied_scan_mode : scan_mode;
-	state->configured_active = configured_scan_mode;
-	return true;
 }
 
 bool HAL_BTProxy_GetScanMode(void)

@@ -475,9 +475,6 @@ static void ESPHome_API_UpdateLed(int ch, int* last, int val)
 
 void DRV_ESPHome_API_OnEverySecond()
 {
-#if ENABLE_BT_PROXY
-	HAL_BTProxy_OnEverySecond();
-#endif
 	// Blue: Home Assistant connected and subscribed to the proxy.
 	ESPHome_API_UpdateLed(s_led_blue_ch, &s_led_blue_val,
 		(client_sock != INVALID_SOCK && g_bt_proxy_forwarding_active) ? 1 : 0);

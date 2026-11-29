@@ -73,8 +73,12 @@ static bool scan_params_changed = false;
 static bool scan_starting = false;
 static bool scan_stopping = false;
 static bool scan_restart_requested = false;
+static uint32_t scan_transition_ms = 0;
+#define SCAN_TRANSITION_TIMEOUT_MS 2000
 
 static void hal_bt_scan_apply(void);
+static void hal_bt_scan_reconcile_tick(void);
+#define EVENT_OBK_SCAN_TICK	0xA4
 
 #if ENABLE_BT_PROXY_GATT
 // ===========================================================================
@@ -108,7 +112,6 @@ typedef enum
 	GATT_CMD_READ,
 	GATT_CMD_WRITE,
 	GATT_CMD_NOTIFY,
-	GATT_CMD_TICK,
 } gatt_cmd_type_t;
 
 typedef struct
@@ -859,7 +862,7 @@ static void gatt_on_tick(void)
 	link_update_led();
 	// Resuming the scan right after a link comes up can fail with
 	// GAP_CAUSE_INVALID_STATE while the controller settles; retry every tick.
-	hal_bt_scan_apply();
+	hal_bt_scan_reconcile_tick();
 }
 
 static void gatt_handle_cmd(gatt_cmd_t* c)
@@ -903,9 +906,6 @@ static void gatt_handle_cmd(gatt_cmd_t* c)
 			link_kick(l);
 			break;
 		}
-		case GATT_CMD_TICK:
-			gatt_on_tick();
-			break;
 	}
 	if(!keep) cmd_free(c);
 }
@@ -1129,7 +1129,11 @@ static void hal_bt_scan_apply(void)
 		if(want && !scan_restart_requested && !scan_params_changed &&
 			hal_bt_scan_mode_desired() == scan_mode_applied_active) return;
 		T_GAP_CAUSE cause = le_scan_stop();
-		if(cause == GAP_CAUSE_SUCCESS) scan_stopping = true;
+		if(cause == GAP_CAUSE_SUCCESS)
+		{
+			scan_stopping = true;
+			scan_transition_ms = g_timeMs;
+		}
 		else ADDLOG_INFO(LOG_FEATURE_GENERAL, "BTProxy: scan stop error %d", cause);
 		return;
 	}
@@ -1143,6 +1147,7 @@ static void hal_bt_scan_apply(void)
 		{
 			if(last_err != GAP_CAUSE_SUCCESS) ADDLOG_INFO(LOG_FEATURE_GENERAL, "BTProxy: scan resumed");
 			scan_starting = true;
+			scan_transition_ms = g_timeMs;
 			scan_restart_requested = false;
 		}
 		else if(cause != last_err)
@@ -1153,6 +1158,7 @@ static void hal_bt_scan_apply(void)
 
 static void hal_bt_on_dev_state(T_GAP_DEV_STATE new_state, uint16_t cause)
 {
+	(void)cause;
 	if(new_state.gap_init_state == GAP_INIT_STATE_STACK_READY && !g_bt_proxy.stack_ready)
 	{
 		g_bt_proxy.stack_ready = true;
@@ -1163,14 +1169,47 @@ static void hal_bt_on_dev_state(T_GAP_DEV_STATE new_state, uint16_t cause)
 		g_bt_proxy.scan_running = false;
 		scan_starting = false;
 		scan_stopping = false;
+		scan_transition_ms = 0;
 	}
 	else if(new_state.gap_scan_state == GAP_SCAN_STATE_SCANNING)
 	{
 		g_bt_proxy.scan_running = true;
 		scan_starting = false;
 		scan_stopping = false;
+		scan_transition_ms = 0;
 	}
 	hal_bt_scan_apply();
+}
+
+static void hal_bt_scan_reconcile_tick(void)
+{
+	if((scan_starting || scan_stopping) &&
+		(uint32_t)(g_timeMs - scan_transition_ms) >= SCAN_TRANSITION_TIMEOUT_MS)
+	{
+		T_GAP_DEV_STATE state;
+		if(le_get_gap_param(GAP_PARAM_DEV_STATE, &state) == GAP_CAUSE_SUCCESS)
+		{
+			hal_bt_on_dev_state(state, 0);
+			return;
+		}
+	}
+	hal_bt_scan_apply();
+}
+
+static void hal_bt_scan_request_tick(void)
+{
+	if(!g_bt_proxy.stack_ready) return;
+	// Post directly to the BT task's event queue so a failed wakeup cannot
+	// leave a tick in the IO queue. The next periodic tick can try again.
+	if(_evtQueueHandle)
+	{
+		uint8_t event = EVENT_OBK_SCAN_TICK;
+#if ENABLE_BT_PROXY_GATT
+		if(os_msg_send(_evtQueueHandle, &event, 0)) g_ticks_posted++;
+#else
+		os_msg_send(_evtQueueHandle, &event, 0);
+#endif
+	}
 }
 
 void HAL_BTProxy_StartScan()
@@ -1178,15 +1217,15 @@ void HAL_BTProxy_StartScan()
 	if(!g_bt_proxy.init_done) return;
 	g_bt_proxy.scan_active = true;
 	g_bt_proxy.scan_idle_seconds = 0;
-	// Not ready yet: the DEV_STATE_CHANGE handler starts it once the stack is up.
-	hal_bt_scan_apply();
+	// The BT app task owns all Realtek GAP operations.
+	hal_bt_scan_request_tick();
 }
 
 void HAL_BTProxy_StopScan()
 {
 	if(!g_bt_proxy.init_done) return;
 	g_bt_proxy.scan_active = false;
-	hal_bt_scan_apply();
+	hal_bt_scan_request_tick();
 }
 
 static void hal_btq_task(void* p_param)
@@ -1228,6 +1267,14 @@ static void hal_btq_task(void* p_param)
 					}
 #endif
 				}
+			}
+			else if(event == EVENT_OBK_SCAN_TICK)
+			{
+#if ENABLE_BT_PROXY_GATT
+				gatt_on_tick();
+#else
+				hal_bt_scan_reconcile_tick();
+#endif
 			}
 			else
 			{
@@ -1327,10 +1374,7 @@ void HAL_BTProxy_Deinit(void)
 
 	HAL_BTProxy_StopScan();
 	g_bt_proxy.scan_active = false;
-	g_bt_proxy.scan_running = false;
 	g_bt_proxy.scan_paused = false;
-	scan_starting = false;
-	scan_stopping = false;
 	scan_restart_requested = false;
 #if ENABLE_BT_PROXY_GATT
 	HAL_BTProxy_GattDisconnectAll();
@@ -1404,9 +1448,6 @@ bool HAL_BTProxy_IsInit(void)
 void HAL_BTProxy_OnEverySecond(void)
 {
 	if(!g_bt_proxy.stack_ready) return;
-#if ENABLE_BT_PROXY_GATT
-	if(gatt_post(gatt_cmd_new(GATT_CMD_TICK, 0, 0, 0))) g_ticks_posted++;
-#endif
 	// Scan watchdog: the controller occasionally stops reporting; restart if
 	// we've seen nothing for a minute while we should be scanning.
 	if(g_bt_proxy.scan_active && !g_bt_proxy.scan_paused)
@@ -1418,9 +1459,6 @@ void HAL_BTProxy_OnEverySecond(void)
 				ADDLOG_INFO(LOG_FEATURE_GENERAL, "BTProxy: no advertisements for 60s, restarting scan");
 				g_bt_proxy.scan_idle_seconds = 0;
 				scan_restart_requested = true;
-#if !ENABLE_BT_PROXY_GATT
-				hal_bt_scan_apply();
-#endif
 			}
 		}
 		else
@@ -1429,9 +1467,7 @@ void HAL_BTProxy_OnEverySecond(void)
 		}
 	}
 	g_bt_proxy.scan_last_total = g_bt_proxy.scan_total_packets;
-#if !ENABLE_BT_PROXY_GATT
-	hal_bt_scan_apply();
-#endif
+	hal_bt_scan_request_tick();
 }
 
 int HAL_BTProxy_GetScanStats(int* init_done, int* scan_active, int* total_packets, int* dropped_packets)

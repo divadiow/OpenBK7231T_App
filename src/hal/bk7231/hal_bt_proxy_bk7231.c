@@ -60,10 +60,8 @@ static void hal_bt_scan_cmd_callback(ble_cmd_t cmd, ble_cmd_param_t* param)
 			g_bt_proxy.scan_active = true;
 			applied_scan_mode = scan_start_mode;
 			scanner_state = BT_PROXY_SCAN_ACTIVE;
-			if(scan_stop_requested)
-			{
-				HAL_BTProxy_StopScanInternal(scan_restart_pending);
-			}
+			// The pinned SDK calls this callback before returning BLE_INIT_SCAN
+			// to APP_BLE_READY. Defer any queued stop to the regular HAL poll.
 		}
 		else
 		{
@@ -309,9 +307,9 @@ bool HAL_BTProxy_IsInit(void)
 
 void HAL_BTProxy_OnEverySecond(void)
 {
-	if(scan_restart_pending && g_bt_proxy.scan_active && !scan_stop_pending)
+	if((scan_stop_requested || scan_restart_pending) && g_bt_proxy.scan_active && !scan_stop_pending)
 	{
-		HAL_BTProxy_StopScanInternal(true);
+		HAL_BTProxy_StopScanInternal(scan_restart_pending);
 	}
 }
 

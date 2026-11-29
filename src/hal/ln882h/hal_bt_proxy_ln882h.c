@@ -240,7 +240,10 @@ void HAL_BTProxy_SetScanModeOverride(bool isActive)
 	scan_mode = isActive;
 	if(scanner_state == BT_PROXY_SCAN_STOPPING) return;
 	le_scan_state_t sdk_state = le_scan_state_get();
-	bool in_flight_mode = sdk_state == LE_SCAN_STATE_STARTING ? scan_start_mode : applied_scan_mode;
+	// The scan manager can report STARTED before our regular HAL poll has
+	// copied scan_start_mode into applied_scan_mode. Use the mode submitted to
+	// the manager for both in-flight and newly started scans.
+	bool in_flight_mode = (sdk_state == LE_SCAN_STATE_STARTING || sdk_state == LE_SCAN_STATE_STARTED) ? scan_start_mode : applied_scan_mode;
 	if((g_bt_proxy.scan_active || sdk_state == LE_SCAN_STATE_STARTED || sdk_state == LE_SCAN_STATE_STARTING) && in_flight_mode != isActive)
 	{
 		HAL_BTProxy_StopScanInternal(true);
