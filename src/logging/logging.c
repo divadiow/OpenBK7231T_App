@@ -457,6 +457,7 @@ void addLogAdv(int level, int feature, const char* fmt, ...)
 
 
 	taken = xSemaphoreTake(logMemory.mutex, 100);
+	if(taken != pdTRUE) return;
 	tmp = g_loggingBuffer;
 	memset(tmp, 0, LOGGING_BUFFER_SIZE);
 	t = tmp;
