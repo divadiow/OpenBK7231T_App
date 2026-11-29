@@ -7,12 +7,13 @@
 #include "ameba_ota.h"
 #include "ameba_soc.h"
 #include "os_wrapper.h"
+#include "lwip_netconf.h"
+#include <string.h>
 
 TaskHandle_t g_sys_task_handle1;
 uint32_t current_fw_idx = 0;
 uint8_t wmac[6] = { 0 };
 uint8_t flash_size_8720;
-unsigned char ap_ip[4] = { 192, 168, 4, 1 }, ap_netmask[4] = { 255, 255, 255, 0 }, ap_gw[4] = { 192, 168, 4, 1 };
 extern void wifi_fast_connect_enable(unsigned char enable);
 extern int (*p_wifi_do_fast_connect)(void);
 __attribute__((weak)) flash_t flash;
@@ -51,6 +52,13 @@ void sys_task1(void* pvParameters)
 
 void app_pre_example(void)
 {
+	// Set the SDK's AP defaults before wifi_init() initializes lwIP.
+	const unsigned char obk_ap_ip[4] = { 192, 168, 4, 1 };
+	const unsigned char obk_ap_netmask[4] = { 255, 255, 255, 0 };
+	memcpy(ap_ip, obk_ap_ip, sizeof(ap_ip));
+	memcpy(ap_netmask, obk_ap_netmask, sizeof(ap_netmask));
+	memcpy(ap_gw, obk_ap_ip, sizeof(ap_gw));
+
 	u8 flash_ID[4];
 	FLASH_RxCmd(flash_init_para.FLASH_cmd_rd_id, 3, flash_ID);
 	flash_size_8720 = (1 << (flash_ID[2] - 0x11)) / 8;

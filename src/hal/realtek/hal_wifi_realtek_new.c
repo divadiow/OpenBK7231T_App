@@ -36,7 +36,6 @@ static int g_bOpenAccessPointMode = 0;
 static wifi_data_t wdata = { 0 };
 static int g_bStaticIP = 0;
 obkFastConnectData_t fcdata = { 0 };
-struct static_ip_config user_static_ip = { 0 };
 
 const char* HAL_GetMyIPString()
 {
