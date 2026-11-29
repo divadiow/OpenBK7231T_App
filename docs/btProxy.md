@@ -14,4 +14,6 @@ OpenBeken can act as an [ESPHome Bluetooth proxy](https://esphome.io/components/
 - `BTProxyLeds [redChannel] [blueChannel]` drives two LED channels as status lights: blue = Home Assistant connected, red blinking = connecting/discovering, red solid = a BLE device is connected.
 - Diagnostics: `BTProxyStatus` logs scan/link state, `BTProxyConnect [MAC] [addrType]` / `BTProxyDisconnect` test connections without HA, and `loglevel 7` adds GATT traces.
 
+**Developer note (RTL87X0C GATT):** Discovery allows up to 16 services per device, 32 characteristics and 40 descriptors per service. An over-limit result reports an error instead of a completed service list. Realtek GCS reports both a failed discovery and a valid empty characteristic or descriptor result as `is_success = false, result_num = 0`; the proxy cannot distinguish those cases yet.
+
 Example device: [Tuya Bluetooth SigMesh Gateway JM-MESH01-WG](https://openbekeniot.github.io/webapp/devicesList.html) (CR3L / RTL87X0C), used with a Gimdow A1 Pro Max lock via Home Assistant's `gimdow_ble` integration.
