@@ -48,6 +48,7 @@
 #define ESPHOME_MSG_BluetoothDeviceClearCacheResponse 88
 #define ESPHOME_MSG_BluetoothLERawAdvertisementsResponse 93
 #define ESPHOME_MSG_BluetoothScannerStateResponse 126
+#define ESPHOME_MSG_BluetoothScannerSetModeRequest 127
 
 // BluetoothDeviceRequestType
 #define ESPHOME_BT_REQ_CONNECT 0
@@ -84,6 +85,9 @@ void ESPHome_API_Send_ConnectResponse(int client_sock);
 void ESPHome_API_Send_PingResponse(int client_sock);
 void ESPHome_API_Send_DeviceInfoResponse(int client_sock);
 void ESPHome_API_Send_ListEntitiesDoneResponse(int client_sock);
+#if ENABLE_BT_PROXY && PLATFORM_REALTEK_NEW
+void ESPHome_API_PollScannerState(int client_sock);
+#endif
 
 bool ESPHome_API_Hook_ScanResult(int client_sock, const uint8_t *mac, int rssi, uint8_t addr_type, const uint8_t *data, int data_len);
 bool ESPHome_API_PassScanResult(const uint8_t* mac, int rssi, uint8_t addr_type, const uint8_t* data, int data_len);

@@ -26,21 +26,15 @@
 #define DEFAULT_SCAN_INTERVAL     0x520	// 820ms
 #define DEFAULT_SCAN_WINDOW       0x520	// 820ms
 
-typedef enum
-{
-	SCAN_IDLE,
-	SCAN_STARTING,
-	SCAN_ACTIVE,
-	SCAN_STOPPING,
-} scan_state_t;
-
 typedef struct
 {
 	bool init_done;
 	bool stopping;
 	bool scan_wanted;
 	bool scan_changed;
-	scan_state_t scan_state;
+	bool scan_configured_active;
+	bool scan_applied_active;
+	bt_proxy_scan_state_t scan_state;
 	TickType_t scan_tick;
 	int scan_total_packets;
 	int scan_dropped_packets;
@@ -94,6 +88,15 @@ static void bt_unlock(void)
 }
 
 static void scan_update(void);
+
+static bool scan_mode_active(void)
+{
+#if defined(RTK_BLE_5_0_USE_EXTENDED_ADV) && RTK_BLE_5_0_USE_EXTENDED_ADV
+	return scan_param.type[0] == RTK_BT_LE_SCAN_TYPE_ACTIVE;
+#else
+	return scan_param.type == RTK_BT_LE_SCAN_TYPE_ACTIVE;
+#endif
+}
 
 #if PLATFORM_RTL8721DA && RTK_BLE_ISO_SUPPORT
 
@@ -642,14 +645,14 @@ static void gatt_tick(void)
 		}
 	}
 	// The vendor's event queue can drop a scan transition under load.
-	if((g_bt_proxy.scan_state == SCAN_STARTING || g_bt_proxy.scan_state == SCAN_STOPPING) &&
+	if((g_bt_proxy.scan_state == BT_PROXY_SCAN_STARTING || g_bt_proxy.scan_state == BT_PROXY_SCAN_STOPPING) &&
 		xTaskGetTickCount() - g_bt_proxy.scan_tick >= pdMS_TO_TICKS(MTU_WAIT_MS))
 	{
 		rtk_bt_le_gap_dev_state_t state;
 		if(!rtk_bt_le_gap_get_dev_state(&state))
 		{
-			if(state.gap_scan_state == RTK_BT_LE_SCAN_STATE_IDLE) g_bt_proxy.scan_state = SCAN_IDLE;
-			else if(state.gap_scan_state == RTK_BT_LE_SCAN_STATE_SCANNING) g_bt_proxy.scan_state = SCAN_ACTIVE;
+			if(state.gap_scan_state == RTK_BT_LE_SCAN_STATE_IDLE) g_bt_proxy.scan_state = BT_PROXY_SCAN_IDLE;
+			else if(state.gap_scan_state == RTK_BT_LE_SCAN_STATE_SCANNING) g_bt_proxy.scan_state = BT_PROXY_SCAN_ACTIVE;
 		}
 	}
 	scan_update();
@@ -665,7 +668,7 @@ static void gatt_on_cmd(const gatt_cmd_t* c)
 	if(c->type == GATT_CMD_STATUS)
 	{
 		ADDLOG_INFO(LOG_FEATURE_GENERAL, "BTProxy: init %d scan %d packets %d dropped %d",
-			g_bt_proxy.init_done, g_bt_proxy.scan_state == SCAN_ACTIVE,
+			g_bt_proxy.init_done, g_bt_proxy.scan_state == BT_PROXY_SCAN_ACTIVE,
 			g_bt_proxy.scan_total_packets, g_bt_proxy.scan_dropped_packets);
 		for(int i = 0; i < BT_PROXY_GATT_MAX_LINKS; i++)
 		{
@@ -904,7 +907,7 @@ static void scan_update(void)
 	if(g_connecting) wanted = false;
 #endif
 	uint16_t cause = 0;
-	if(g_bt_proxy.scan_state == SCAN_ACTIVE && (!wanted || g_bt_proxy.scan_changed))
+	if(g_bt_proxy.scan_state == BT_PROXY_SCAN_ACTIVE && (!wanted || g_bt_proxy.scan_changed))
 	{
 #if defined(RTK_BLE_5_0_USE_EXTENDED_ADV) && RTK_BLE_5_0_USE_EXTENDED_ADV
 		cause = rtk_bt_le_gap_stop_ext_scan();
@@ -913,11 +916,11 @@ static void scan_update(void)
 #endif
 		if(!cause)
 		{
-			g_bt_proxy.scan_state = SCAN_STOPPING;
+			g_bt_proxy.scan_state = BT_PROXY_SCAN_STOPPING;
 			g_bt_proxy.scan_tick = xTaskGetTickCount();
 		}
 	}
-	else if(g_bt_proxy.scan_state == SCAN_IDLE)
+	else if(g_bt_proxy.scan_state == BT_PROXY_SCAN_IDLE)
 	{
 #if ENABLE_BT_PROXY_GATT
 		if(g_connecting && g_connecting->state == LINK_WAIT_SCAN)
@@ -938,7 +941,8 @@ static void scan_update(void)
 			if(!cause)
 			{
 				g_bt_proxy.scan_changed = false;
-				g_bt_proxy.scan_state = SCAN_STARTING;
+				g_bt_proxy.scan_applied_active = scan_mode_active();
+				g_bt_proxy.scan_state = BT_PROXY_SCAN_STARTING;
 				g_bt_proxy.scan_tick = xTaskGetTickCount();
 			}
 		}
@@ -997,16 +1001,16 @@ static rtk_bt_evt_cb_ret_t hal_bt_gap_callback(uint8_t evt_code, void* param, ui
 				case RTK_BT_LE_GAP_EVT_SCAN_START_IND:
 				{
 					rtk_bt_le_scan_start_ind_t* r = param;
-					if(g_bt_proxy.scan_state != SCAN_STARTING) break;
-					g_bt_proxy.scan_state = r->err ? SCAN_IDLE : SCAN_ACTIVE;
+					if(g_bt_proxy.scan_state != BT_PROXY_SCAN_STARTING) break;
+					g_bt_proxy.scan_state = r->err ? BT_PROXY_SCAN_IDLE : BT_PROXY_SCAN_ACTIVE;
 					if(!r->err) scan_update();
 					break;
 				}
 				case RTK_BT_LE_GAP_EVT_SCAN_STOP_IND:
 				{
 					rtk_bt_le_scan_stop_ind_t* r = param;
-					if(g_bt_proxy.scan_state != SCAN_STOPPING && g_bt_proxy.scan_state != SCAN_ACTIVE) break;
-					g_bt_proxy.scan_state = r->err ? SCAN_ACTIVE : SCAN_IDLE;
+					if(g_bt_proxy.scan_state != BT_PROXY_SCAN_STOPPING && g_bt_proxy.scan_state != BT_PROXY_SCAN_ACTIVE) break;
+					g_bt_proxy.scan_state = r->err ? BT_PROXY_SCAN_ACTIVE : BT_PROXY_SCAN_IDLE;
 					if(!r->err) scan_update();
 					break;
 				}
@@ -1111,7 +1115,7 @@ void HAL_BTProxy_Deinit(void)
 	g_bt_proxy.init_done = false;
 	g_bt_proxy.stopping = true;
 	g_bt_proxy.scan_wanted = false;
-	g_bt_proxy.scan_state = SCAN_IDLE;
+	g_bt_proxy.scan_state = BT_PROXY_SCAN_IDLE;
 #if ENABLE_BT_PROXY_GATT
 	for(int i = 0; i < BT_PROXY_GATT_MAX_LINKS; i++)
 	{
@@ -1155,9 +1159,9 @@ void HAL_BTProxy_GetMAC(uint8_t* mac)
 	}
 }
 
-void HAL_BTProxy_SetScanMode(bool isActive)
+static void scan_set_mode(bool isActive)
 {
-	if(!bt_lock()) return;
+	if(scan_mode_active() == isActive) return;
 #if defined(RTK_BLE_5_0_USE_EXTENDED_ADV) && RTK_BLE_5_0_USE_EXTENDED_ADV
 	scan_param.type[0] = isActive ? RTK_BT_LE_SCAN_TYPE_ACTIVE : RTK_BT_LE_SCAN_TYPE_PASSIVE;
 	scan_param.type[1] = scan_param.type[0];
@@ -1166,19 +1170,40 @@ void HAL_BTProxy_SetScanMode(bool isActive)
 #endif
 	g_bt_proxy.scan_changed = true;
 	if(g_bt_proxy.init_done) scan_update();
+}
+
+void HAL_BTProxy_SetScanMode(bool isActive)
+{
+	if(!bt_lock()) return;
+	g_bt_proxy.scan_configured_active = isActive;
+	scan_set_mode(isActive);
+	bt_unlock();
+}
+
+void HAL_BTProxy_SetScanModeOverride(bool isActive)
+{
+	if(!bt_lock()) return;
+	if(g_bt_proxy.init_done) scan_set_mode(isActive);
 	bt_unlock();
 }
 
 bool HAL_BTProxy_GetScanMode(void)
 {
 	if(!bt_lock()) return false;
-#if defined(RTK_BLE_5_0_USE_EXTENDED_ADV) && RTK_BLE_5_0_USE_EXTENDED_ADV
-	bool active = scan_param.type[0] == RTK_BT_LE_SCAN_TYPE_ACTIVE;
-#else
-	bool active = scan_param.type == RTK_BT_LE_SCAN_TYPE_ACTIVE;
-#endif
+	bool active = scan_mode_active();
 	bt_unlock();
 	return active;
+}
+
+bool HAL_BTProxy_GetScannerState(bt_proxy_scanner_state_t* state)
+{
+	// Called by the API server poll. Skip this sample if the controller is busy.
+	if(!g_bt_mutex || xSemaphoreTakeRecursive(g_bt_mutex, 0) != pdTRUE) return false;
+	state->state = g_bt_proxy.scan_state;
+	state->active = state->state == BT_PROXY_SCAN_IDLE ? scan_mode_active() : g_bt_proxy.scan_applied_active;
+	state->configured_active = g_bt_proxy.scan_configured_active;
+	bt_unlock();
+	return true;
 }
 
 void HAL_BTProxy_SetWindowInterval(uint16_t window, uint16_t interval)
@@ -1229,7 +1254,7 @@ int HAL_BTProxy_GetScanStats(int* init_done, int* scan_active, int* total_packet
 {
 	if(!bt_lock()) return 0;
 	if(init_done) *init_done = g_bt_proxy.init_done;
-	if(scan_active) *scan_active = g_bt_proxy.scan_state == SCAN_ACTIVE;
+	if(scan_active) *scan_active = g_bt_proxy.scan_state == BT_PROXY_SCAN_ACTIVE;
 	if(total_packets) *total_packets = g_bt_proxy.scan_total_packets;
 	if(dropped_packets) *dropped_packets = g_bt_proxy.scan_dropped_packets;
 	bt_unlock();

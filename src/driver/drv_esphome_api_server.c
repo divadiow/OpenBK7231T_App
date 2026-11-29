@@ -305,6 +305,10 @@ static void ESPHome_API_TCP_Server_Thread(void* param)
 				int sel = select(maxfd + 1, &rfds, NULL, NULL, &tv);
 				ESPHome_API_DrainTx(client_sock);
 				if(s_client_failed) goto disconnect;
+#if ENABLE_BT_PROXY && PLATFORM_REALTEK_NEW
+				ESPHome_API_PollScannerState(client_sock);
+				if(s_client_failed) goto disconnect;
+#endif
 				// No idle timeout: aioesphomeapi only pings when it receives nothing,
 				// and we stream adverts, so a healthy client can stay silent for long.
 				if(sel == 0) continue;
