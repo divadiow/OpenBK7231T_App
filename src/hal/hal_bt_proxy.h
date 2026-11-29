@@ -76,6 +76,28 @@ void HAL_BTProxy_Unlock(void);
 void HAL_BTProxy_RegisterPlatformCommands(void);
 void HAL_BTProxy_RegisterCommands(void);
 
+// Scanner states sent to the ESPHome client.
+typedef enum
+{
+	BT_PROXY_SCAN_IDLE = 0,
+	BT_PROXY_SCAN_STARTING = 1,
+	BT_PROXY_SCAN_ACTIVE = 2,
+	BT_PROXY_SCAN_FAILED = 3,
+	BT_PROXY_SCAN_STOPPING = 4,
+} bt_proxy_scan_state_t;
+
+typedef struct
+{
+	bt_proxy_scan_state_t state;
+	bool active;
+	bool configured_active;
+} bt_proxy_scanner_state_t;
+
+// A NULL snapshot queries support. A poll may return false if the HAL is busy.
+bool HAL_BTProxy_GetScannerState(bt_proxy_scanner_state_t* state);
+// Changes the runtime mode, preserving the local configuration and scan intent.
+void HAL_BTProxy_SetScanModeOverride(bool isActive);
+
 #if ENABLE_BT_PROXY_GATT
 // ---------------------------------------------------------------------------
 // Active connections (ESPHome "ACTIVE_CONNECTIONS" + "REMOTE_CACHING").

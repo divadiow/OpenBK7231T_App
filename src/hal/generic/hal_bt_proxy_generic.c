@@ -86,6 +86,15 @@ void __attribute__((weak)) HAL_BTProxy_FilterDuplicates(bool isActive)
 
 #if ENABLE_BT_PROXY
 
+bool __attribute__((weak)) HAL_BTProxy_GetScannerState(bt_proxy_scanner_state_t* state)
+{
+	return false;
+}
+
+void __attribute__((weak)) HAL_BTProxy_SetScanModeOverride(bool isActive)
+{
+}
+
 static commandResult_t CMD_SetBTScanMode(const void* context, const char* cmd, const char* args, int cmdFlags)
 {
 	Tokenizer_TokenizeString(args, 0);

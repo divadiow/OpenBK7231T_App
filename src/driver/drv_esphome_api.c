@@ -122,17 +122,13 @@ void ESPHome_API_Send_DeviceInfoResponse(int client_sock)
 
 #if ENABLE_BT_PROXY
 	// Feature flags (ESPHome 2024.1+):
-	// 1 (Passive Scan), 2 (Active Connections), 32 (Raw Advertisements), 64 (State and Mode)
-	// 1 | 2 | 32 | 64  = 99
 	if(HAL_BTProxy_IsInit())
 	{
+		uint64_t flags = 1 | 32; // PASSIVE_SCAN | RAW_ADVERTISEMENTS
 #if PLATFORM_ESPIDF || ENABLE_BT_PROXY_GATT
-		// 2 = ACTIVE_CONNECTIONS, 4 = REMOTE_CACHING (HA writes CCCDs itself)
-		uint64_t flags = 2 | 4 | 32 | 64;
-#else
-		uint64_t flags = 32 | 64;
+		flags |= 2 | 4; // ACTIVE_CONNECTIONS | REMOTE_CACHING (HA writes CCCDs itself)
 #endif
-		flags |= HAL_BTProxy_GetScanMode();
+		if(HAL_BTProxy_GetScannerState(NULL)) flags |= 64; // STATE_AND_MODE
 		pb_encode_varint_field(&ptr, 15, flags); // bluetooth_proxy_feature_flags
 		uint8_t btmac[6];
 		HAL_BTProxy_GetMAC(btmac);
@@ -155,20 +151,30 @@ void ESPHome_API_Send_DisconnectResponse(int client_sock)
 	PB_SendFrame(client_sock, ESPHOME_MSG_DisconnectResponse, NULL, 0);
 }
 
-void ESPHome_API_Send_ScannerStateResponse(int client_sock)
+#if ENABLE_BT_PROXY
+static bt_proxy_scanner_state_t s_last_scanner_state;
+static bool s_scanner_state_sent;
+
+void ESPHome_API_PollScannerState(int client_sock)
 {
+	bt_proxy_scanner_state_t state;
+	if(!g_bt_proxy_forwarding_active || !HAL_BTProxy_GetScannerState(&state)) return;
+	if(s_scanner_state_sent && state.state == s_last_scanner_state.state &&
+		state.active == s_last_scanner_state.active &&
+		state.configured_active == s_last_scanner_state.configured_active) return;
+
 	uint8_t payload[32];
 	uint8_t* ptr = payload;
-
-	// state (1): 2 = RUNNING
-	// mode (2): 1 = ACTIVE
-	// configured_mode (3): 1 = ACTIVE
-	pb_encode_varint_field(&ptr, 1, 2);
-	pb_encode_varint_field(&ptr, 2, 1);
-	pb_encode_varint_field(&ptr, 3, 1);
-
-	PB_SendFrame(client_sock, ESPHOME_MSG_BluetoothScannerStateResponse, payload, ptr - payload);
+	pb_encode_varint_field(&ptr, 1, state.state);
+	pb_encode_varint_field(&ptr, 2, state.active);
+	pb_encode_varint_field(&ptr, 3, state.configured_active);
+	if(ESPHome_API_SendFrameNow(client_sock, ESPHOME_MSG_BluetoothScannerStateResponse, payload, ptr - payload))
+	{
+		s_last_scanner_state = state;
+		s_scanner_state_sent = true;
+	}
 }
+#endif
 
 void ESPHome_API_Send_ConnectionsFreeResponse(int client_sock)
 {
@@ -533,10 +539,22 @@ void ESPHome_API_Process_Packet(int client_sock, uint32_t type, uint8_t* payload
 			ADDLOG_EXTRADEBUG(LOG_FEATURE_DRV, "ESPHomeAPI: Home Assistant subscribed to BLE advertisements");
 			g_bt_proxy_forwarding_active = true;
 
-			// Immediately follow up with ScannerStateResponse (Msg 126) to tell HA we are actively scanning
-			// HA won't trust "Scanning" status unless this is provided during the subscription event!
-			ESPHome_API_Send_ScannerStateResponse(client_sock);
+#if ENABLE_BT_PROXY
+			s_scanner_state_sent = false;
+			ESPHome_API_PollScannerState(client_sock);
+#endif
 			break;
+#if ENABLE_BT_PROXY
+		case ESPHOME_MSG_BluetoothScannerSetModeRequest:
+		{
+			pb_fields_t fields;
+			// Mode 0 (passive) is the protobuf default and may be omitted.
+			if(HAL_BTProxy_IsInit() && HAL_BTProxy_GetScannerState(NULL) &&
+				pb_parse_fields(payload, size, &fields) && fields.varint[1] <= 1)
+				HAL_BTProxy_SetScanModeOverride(fields.varint[1] == 1);
+			break;
+		}
+#endif
 		case ESPHOME_MSG_SubscribeBluetoothConnectionsFreeRequest:
 			ADDLOG_EXTRADEBUG(LOG_FEATURE_DRV, "ESPHomeAPI: Handshake -> SubscribeBluetoothConnectionsFreeRequest");
 #if PLATFORM_ESPIDF || ENABLE_BT_PROXY_GATT

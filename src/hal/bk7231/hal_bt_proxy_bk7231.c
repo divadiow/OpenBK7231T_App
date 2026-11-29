@@ -40,6 +40,62 @@ static uint8_t g_bleScanActvIdx = 0xFF;
 static uint16_t g_bleScanInterval = 100;
 static uint16_t g_bleScanWindow = 30;
 static bool scan_mode = false; // passive - false, active - true
+static bool configured_scan_mode = false;
+static bt_proxy_scan_state_t scanner_state = BT_PROXY_SCAN_IDLE;
+static bool applied_scan_mode = false;
+static bool scan_start_mode = false;
+static bool scan_stop_pending = false;
+static bool scan_restart_pending = false;
+static bool scan_stop_requested = false;
+
+static void HAL_BTProxy_StopScanInternal(bool restart_after_stop);
+
+static void hal_bt_scan_cmd_callback(ble_cmd_t cmd, ble_cmd_param_t* param)
+{
+	if(!g_bt_proxy.init_done) return;
+	if(cmd == BLE_INIT_SCAN)
+	{
+		if(param && param->status == ERR_SUCCESS)
+		{
+			g_bt_proxy.scan_active = true;
+			applied_scan_mode = scan_start_mode;
+			scanner_state = BT_PROXY_SCAN_ACTIVE;
+			if(scan_stop_requested)
+			{
+				HAL_BTProxy_StopScanInternal(scan_restart_pending);
+			}
+		}
+		else
+		{
+			g_bt_proxy.scan_active = false;
+			scan_stop_requested = false;
+			scan_restart_pending = false;
+			scanner_state = BT_PROXY_SCAN_FAILED;
+		}
+	}
+	else if(cmd == BLE_DEINIT_SCAN)
+	{
+		scan_stop_pending = false;
+		if(param && param->status == ERR_SUCCESS)
+		{
+			g_bt_proxy.scan_active = false;
+			g_bleScanActvIdx = 0xFF;
+			scan_stop_requested = false;
+			scanner_state = BT_PROXY_SCAN_IDLE;
+			if(scan_restart_pending)
+			{
+				scan_restart_pending = false;
+				scan_stop_requested = false;
+				HAL_BTProxy_StartScan();
+			}
+		}
+		else
+		{
+			g_bt_proxy.scan_active = true;
+			scanner_state = BT_PROXY_SCAN_ACTIVE;
+		}
+	}
+}
 
 static void hal_bt_gap_callback(ble_notice_t notice, void* param)
 {
@@ -74,12 +130,14 @@ void HAL_BTProxy_StartScan()
 	if(!g_bt_proxy.init_done) return;
 	struct scan_param scan;
 	ble_err_t ret;
-	if(g_bt_proxy.scan_active)
+	if(g_bt_proxy.scan_active || scanner_state == BT_PROXY_SCAN_STARTING || scanner_state == BT_PROXY_SCAN_STOPPING)
 	{
+		if(scanner_state == BT_PROXY_SCAN_STOPPING) scan_restart_pending = true;
 		ADDLOG_INFO(LOG_FEATURE_GENERAL, "Scan is processing, please stop it first");
 	}
 	else
 	{
+		scanner_state = BT_PROXY_SCAN_STARTING;
 		HAL_BTScan_EnsureStackReady();
 		memset(&scan, 0, sizeof(scan));
 		//scan.filter_en = SCAN_FILT_DUPLIC_EN;
@@ -87,45 +145,70 @@ void HAL_BTProxy_StartScan()
 		scan.interval = g_bleScanInterval;
 		scan.window = g_bleScanWindow;
 		scan.active = (uint8_t)scan_mode;
+		scan_start_mode = scan.active != 0;
 
 		g_bleScanActvIdx = app_ble_get_idle_actv_idx_handle(SCAN_ACTV);
 		if(g_bleScanActvIdx == 0xFF)
 		{
+			scanner_state = BT_PROXY_SCAN_FAILED;
 			ADDLOG_ERROR(LOG_FEATURE_GENERAL, "BLE scan failed - no idle activity");
 			return;
 		}
 
-		ret = bk_ble_scan_start(g_bleScanActvIdx, &scan, NULL);
+		ret = bk_ble_scan_start(g_bleScanActvIdx, &scan, hal_bt_scan_cmd_callback);
 		if(ret != ERR_SUCCESS)
 		{
+			scanner_state = BT_PROXY_SCAN_FAILED;
+			scan_restart_pending = false;
+			scan_stop_requested = false;
 			ADDLOG_ERROR(LOG_FEATURE_GENERAL, "BLE scan start failed (err %d)", ret);
 			g_bleScanActvIdx = 0xFF;
 			return;
 		}
 
-		g_bt_proxy.scan_active = true;
+	}
+}
+
+static void HAL_BTProxy_StopScanInternal(bool restart_after_stop)
+{
+	if(!g_bt_proxy.init_done) return;
+	if(scanner_state == BT_PROXY_SCAN_STARTING)
+	{
+		scan_stop_requested = true;
+		scan_restart_pending = restart_after_stop;
+		return;
+	}
+	if(scan_stop_pending)
+	{
+		scan_restart_pending = restart_after_stop;
+		return;
+	}
+	ble_err_t ret;
+	if(g_bt_proxy.scan_active && !scan_stop_pending)
+	{
+		scanner_state = BT_PROXY_SCAN_STOPPING;
+		scan_stop_pending = true;
+		scan_stop_requested = true;
+		scan_restart_pending = restart_after_stop;
+		ret = bk_ble_scan_stop(g_bleScanActvIdx, hal_bt_scan_cmd_callback);
+		if(ret != ERR_SUCCESS)
+		{
+			scan_stop_pending = false;
+			ADDLOG_ERROR(LOG_FEATURE_GENERAL, "BLE scan stop failed (err %d)", ret);
+			scanner_state = BT_PROXY_SCAN_ACTIVE;
+			return;
+		}
+	}
+	else if(!g_bt_proxy.scan_active)
+	{
+		ADDLOG_INFO(LOG_FEATURE_GENERAL, "There is no scan");
 	}
 }
 
 void HAL_BTProxy_StopScan()
 {
-	if(!g_bt_proxy.init_done) return;
-	ble_err_t ret;
-	if(g_bt_proxy.scan_active)
-	{
-		ret = bk_ble_scan_stop(g_bleScanActvIdx, NULL);
-		if(ret != ERR_SUCCESS)
-		{
-			ADDLOG_ERROR(LOG_FEATURE_GENERAL, "BLE scan stop failed (err %d)", ret);
-			return;
-		}
-		g_bleScanActvIdx = 0xFF;
-		g_bt_proxy.scan_active = false;
-	}
-	else
-	{
-		ADDLOG_INFO(LOG_FEATURE_GENERAL, "There is no scan");
-	}
+	scan_restart_pending = false;
+	HAL_BTProxy_StopScanInternal(false);
 }
 
 void HAL_BTProxy_Init(void)
@@ -165,9 +248,35 @@ void HAL_BTProxy_GetMAC(uint8_t* mac)
 void HAL_BTProxy_SetScanMode(bool isActive)
 {
 	scan_mode = isActive;
-	HAL_BTProxy_StopScan();
-	delay_ms(1);
-	HAL_BTProxy_StartScan();
+	configured_scan_mode = isActive;
+	if(g_bt_proxy.scan_active || scanner_state == BT_PROXY_SCAN_STARTING)
+	{
+		HAL_BTProxy_StopScanInternal(true);
+	}
+	else
+	{
+		HAL_BTProxy_StartScan();
+	}
+}
+
+void HAL_BTProxy_SetScanModeOverride(bool isActive)
+{
+	scan_mode = isActive;
+	if(scanner_state == BT_PROXY_SCAN_STOPPING) return;
+	if(scan_stop_requested && !scan_restart_pending) return;
+	if((g_bt_proxy.scan_active && applied_scan_mode != isActive) || (scanner_state == BT_PROXY_SCAN_STARTING && scan_start_mode != isActive))
+	{
+		HAL_BTProxy_StopScanInternal(true);
+	}
+}
+
+bool HAL_BTProxy_GetScannerState(bt_proxy_scanner_state_t* state)
+{
+	if(!state) return true;
+	state->state = scanner_state;
+	state->active = g_bt_proxy.scan_active ? applied_scan_mode : scan_mode;
+	state->configured_active = configured_scan_mode;
+	return true;
 }
 
 bool HAL_BTProxy_GetScanMode(void)
@@ -179,9 +288,18 @@ void HAL_BTProxy_SetWindowInterval(uint16_t window, uint16_t interval)
 {
 	g_bleScanInterval = interval;
 	g_bleScanWindow = window;
-	HAL_BTProxy_StopScan();
-	delay_ms(1);
-	HAL_BTProxy_StartScan();
+	if(g_bt_proxy.scan_active || scanner_state == BT_PROXY_SCAN_STARTING)
+	{
+		HAL_BTProxy_StopScanInternal(true);
+	}
+	else if(scanner_state == BT_PROXY_SCAN_STOPPING)
+	{
+		scan_restart_pending = true;
+	}
+	else
+	{
+		HAL_BTProxy_StartScan();
+	}
 }
 
 bool HAL_BTProxy_IsInit(void)
@@ -191,7 +309,10 @@ bool HAL_BTProxy_IsInit(void)
 
 void HAL_BTProxy_OnEverySecond(void)
 {
-	// add check if there were no scan results in 60 seconds, if so - restart scan
+	if(scan_restart_pending && g_bt_proxy.scan_active && !scan_stop_pending)
+	{
+		HAL_BTProxy_StopScanInternal(true);
+	}
 }
 
 int HAL_BTProxy_GetScanStats(int* init_done, int* scan_active, int* total_packets, int* dropped_packets)

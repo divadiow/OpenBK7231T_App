@@ -36,6 +36,9 @@ static int g_bleStackReady = 0;
 static uint16_t g_bleScanInterval = 0x80;//= 0x63; // 100.8ms
 static uint16_t g_bleScanWindow = 0x40;//= 0x25; // 40ms
 static bool scan_mode = false; // passive - false, active - true
+static bool configured_scan_mode = false;
+static bt_proxy_scan_state_t scanner_state = BT_PROXY_SCAN_IDLE;
+static bool applied_scan_mode = false;
 static bool filter_duplicates = false;
 
 static void hal_bt_gap_callback(const bt_addr_le_t* addr, int8_t rssi, uint8_t type, struct net_buf_simple* ad)
@@ -78,6 +81,7 @@ void HAL_BTProxy_StartScan()
 	}
 	else
 	{
+		scanner_state = BT_PROXY_SCAN_STARTING;
 		HAL_BTScan_EnsureStackReady();
 		struct bt_le_scan_param param =
 		{
@@ -85,15 +89,19 @@ void HAL_BTProxy_StartScan()
 			.interval = g_bleScanInterval,
 			.window = g_bleScanWindow,
 		};
-		param.type = scan_mode == true ? BT_LE_SCAN_TYPE_ACTIVE : BT_LE_SCAN_TYPE_PASSIVE;
+		bool start_mode = scan_mode;
+		param.type = start_mode ? BT_LE_SCAN_TYPE_ACTIVE : BT_LE_SCAN_TYPE_PASSIVE;
 		param.options |= filter_duplicates == true ? BT_LE_SCAN_OPT_FILTER_DUPLICATE : 0;
 		int err = bt_le_scan_start(&param, NULL);
 		if(err)
 		{
+			scanner_state = BT_PROXY_SCAN_FAILED;
 			ADDLOG_ERROR(LOG_FEATURE_GENERAL, "Scan failed to start %i", err);
 			return;
 		}
 		g_bt_proxy.scan_active = true;
+		applied_scan_mode = start_mode;
+		scanner_state = BT_PROXY_SCAN_ACTIVE;
 	}
 }
 
@@ -102,8 +110,16 @@ void HAL_BTProxy_StopScan()
 	if(!g_bt_proxy.init_done) return;
 	if(g_bt_proxy.scan_active)
 	{
-		bt_le_scan_stop();
+		scanner_state = BT_PROXY_SCAN_STOPPING;
+		int err = bt_le_scan_stop();
+		if(err)
+		{
+			ADDLOG_ERROR(LOG_FEATURE_GENERAL, "Scan failed to stop %i", err);
+			scanner_state = BT_PROXY_SCAN_ACTIVE;
+			return;
+		}
 		g_bt_proxy.scan_active = false;
+		scanner_state = BT_PROXY_SCAN_IDLE;
 	}
 	else
 	{
@@ -136,9 +152,30 @@ void HAL_BTProxy_Deinit(void)
 void HAL_BTProxy_SetScanMode(bool isActive)
 {
 	scan_mode = isActive;
+	configured_scan_mode = isActive;
 	HAL_BTProxy_StopScan();
 	rtos_delay_milliseconds(10);
 	HAL_BTProxy_StartScan();
+}
+
+void HAL_BTProxy_SetScanModeOverride(bool isActive)
+{
+	scan_mode = isActive;
+	if(g_bt_proxy.scan_active && applied_scan_mode != isActive)
+	{
+		HAL_BTProxy_StopScan();
+		rtos_delay_milliseconds(10);
+		HAL_BTProxy_StartScan();
+	}
+}
+
+bool HAL_BTProxy_GetScannerState(bt_proxy_scanner_state_t* state)
+{
+	if(!state) return true;
+	state->state = scanner_state;
+	state->active = g_bt_proxy.scan_active ? applied_scan_mode : scan_mode;
+	state->configured_active = configured_scan_mode;
+	return true;
 }
 
 bool HAL_BTProxy_GetScanMode(void)

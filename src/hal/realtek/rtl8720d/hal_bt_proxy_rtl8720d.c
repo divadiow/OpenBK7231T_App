@@ -66,6 +66,13 @@ static bool btq_task_running = true;
 static uint16_t scan_interval = DEFAULT_SCAN_INTERVAL;
 static uint16_t scan_window = DEFAULT_SCAN_WINDOW;
 static uint8_t scan_mode = GAP_SCAN_MODE_PASSIVE;
+static bool scan_mode_configured_active = false;
+static bool scan_mode_requested_active = false;
+static bool scan_mode_applied_active = false;
+static bool scan_params_changed = false;
+static bool scan_starting = false;
+static bool scan_stopping = false;
+static bool scan_restart_requested = false;
 
 static void hal_bt_scan_apply(void);
 
@@ -1088,35 +1095,59 @@ static T_APP_RESULT hal_bt_gap_callback(uint8_t cb_type, void* p_cb_data)
 	return APP_RESULT_SUCCESS;
 }
 
+static bool hal_bt_scan_mode_desired(void)
+{
+	return scan_mode_requested_active;
+}
+
+static bool hal_bt_scan_mode_apply_if_idle(void)
+{
+	if(!g_bt_proxy.stack_ready || g_bt_proxy.scan_running || scan_starting || scan_stopping) return false;
+	bool active = hal_bt_scan_mode_desired();
+	if(!scan_params_changed && active == scan_mode_applied_active) return true;
+	scan_mode = active ? GAP_SCAN_MODE_ACTIVE : GAP_SCAN_MODE_PASSIVE;
+	if(le_scan_set_param(GAP_PARAM_SCAN_MODE, sizeof(scan_mode), &scan_mode) != GAP_CAUSE_SUCCESS) return false;
+	if(le_scan_set_param(GAP_PARAM_SCAN_INTERVAL, sizeof(scan_interval), &scan_interval) != GAP_CAUSE_SUCCESS) return false;
+	if(le_scan_set_param(GAP_PARAM_SCAN_WINDOW, sizeof(scan_window), &scan_window) != GAP_CAUSE_SUCCESS) return false;
+	scan_mode_applied_active = active;
+	scan_params_changed = false;
+	return true;
+}
+
 // Brings the controller's scan state in line with what is wanted:
 // scanning if the user asked for it and no link is being established.
 static void hal_bt_scan_apply(void)
 {
-	if(!g_bt_proxy.stack_ready) return;
+	if(!g_bt_proxy.stack_ready || scan_stopping || scan_starting) return;
 	bool want = g_bt_proxy.scan_active;
 #if ENABLE_BT_PROXY_GATT
 	g_bt_proxy.scan_paused = scan_any_link_connecting();
 	if(g_bt_proxy.scan_paused) want = false;
 #endif
-	if(want && !g_bt_proxy.scan_running)
+	if(g_bt_proxy.scan_running)
+	{
+		if(want && !scan_restart_requested && !scan_params_changed &&
+			hal_bt_scan_mode_desired() == scan_mode_applied_active) return;
+		T_GAP_CAUSE cause = le_scan_stop();
+		if(cause == GAP_CAUSE_SUCCESS) scan_stopping = true;
+		else ADDLOG_INFO(LOG_FEATURE_GENERAL, "BTProxy: scan stop error %d", cause);
+		return;
+	}
+	if(!hal_bt_scan_mode_apply_if_idle()) return;
+	if(hal_bt_scan_mode_desired() != scan_mode_applied_active) return;
+	if(want)
 	{
 		static T_GAP_CAUSE last_err = GAP_CAUSE_SUCCESS;
 		T_GAP_CAUSE cause = le_scan_start();
 		if(cause == GAP_CAUSE_SUCCESS)
 		{
 			if(last_err != GAP_CAUSE_SUCCESS) ADDLOG_INFO(LOG_FEATURE_GENERAL, "BTProxy: scan resumed");
-			g_bt_proxy.scan_running = true;
+			scan_starting = true;
+			scan_restart_requested = false;
 		}
 		else if(cause != last_err)
-		{
 			ADDLOG_INFO(LOG_FEATURE_GENERAL, "BTProxy: scan start error %d (will retry)", cause);
-		}
 		last_err = cause;
-	}
-	else if(!want && g_bt_proxy.scan_running)
-	{
-		le_scan_stop();
-		g_bt_proxy.scan_running = false;
 	}
 }
 
@@ -1127,9 +1158,18 @@ static void hal_bt_on_dev_state(T_GAP_DEV_STATE new_state, uint16_t cause)
 		g_bt_proxy.stack_ready = true;
 		ADDLOG_INFO(LOG_FEATURE_GENERAL, "BTProxy: stack ready");
 	}
-	// keep our view of the controller in sync (e.g. scan stopped by the stack)
-	if(new_state.gap_scan_state == GAP_SCAN_STATE_IDLE) g_bt_proxy.scan_running = false;
-	else if(new_state.gap_scan_state == GAP_SCAN_STATE_SCANNING) g_bt_proxy.scan_running = true;
+	if(new_state.gap_scan_state == GAP_SCAN_STATE_IDLE)
+	{
+		g_bt_proxy.scan_running = false;
+		scan_starting = false;
+		scan_stopping = false;
+	}
+	else if(new_state.gap_scan_state == GAP_SCAN_STATE_SCANNING)
+	{
+		g_bt_proxy.scan_running = true;
+		scan_starting = false;
+		scan_stopping = false;
+	}
 	hal_bt_scan_apply();
 }
 
@@ -1286,6 +1326,12 @@ void HAL_BTProxy_Deinit(void)
 	if(!g_bt_proxy.init_done) return;
 
 	HAL_BTProxy_StopScan();
+	g_bt_proxy.scan_active = false;
+	g_bt_proxy.scan_running = false;
+	g_bt_proxy.scan_paused = false;
+	scan_starting = false;
+	scan_stopping = false;
+	scan_restart_requested = false;
 #if ENABLE_BT_PROXY_GATT
 	HAL_BTProxy_GattDisconnectAll();
 #endif
@@ -1311,25 +1357,34 @@ void HAL_BTProxy_GetMAC(uint8_t* mac)
 
 void HAL_BTProxy_SetScanMode(bool isActive)
 {
-	scan_mode = isActive == true ? GAP_SCAN_MODE_ACTIVE : GAP_SCAN_MODE_PASSIVE;
-	// Before the stack is ready, just remember it: hal_bt_task applies scan_mode
-	// during init. The new mode takes effect the next time scanning starts.
-	if(g_bt_proxy.stack_ready)
-	{
-		bool was_running = g_bt_proxy.scan_running;
-		if(was_running)
-		{
-			le_scan_stop();
-			g_bt_proxy.scan_running = false;
-		}
-		le_scan_set_param(GAP_PARAM_SCAN_MODE, sizeof(scan_mode), &scan_mode);
-		if(was_running) hal_bt_scan_apply();
-	}
+	scan_mode_configured_active = isActive;
+	scan_mode_requested_active = isActive;
+}
+
+void HAL_BTProxy_SetScanModeOverride(bool isActive)
+{
+	scan_mode_requested_active = isActive;
 }
 
 bool HAL_BTProxy_GetScanMode(void)
 {
-	return scan_mode == GAP_SCAN_MODE_ACTIVE;
+	return scan_mode_applied_active;
+}
+
+
+bool HAL_BTProxy_GetScannerState(bt_proxy_scanner_state_t* state)
+{
+	if(!state) return true;
+	state->active = (g_bt_proxy.scan_running || scan_starting || scan_stopping) ?
+		scan_mode_applied_active : hal_bt_scan_mode_desired();
+	state->configured_active = scan_mode_configured_active;
+	if(scan_stopping) state->state = BT_PROXY_SCAN_STOPPING;
+	else if(g_bt_proxy.scan_running) state->state = BT_PROXY_SCAN_ACTIVE;
+	else if(scan_starting || (g_bt_proxy.scan_active && !g_bt_proxy.stack_ready)) state->state = BT_PROXY_SCAN_STARTING;
+	else if(!g_bt_proxy.init_done) state->state = BT_PROXY_SCAN_IDLE;
+	else if(g_bt_proxy.scan_active && !g_bt_proxy.scan_paused) state->state = BT_PROXY_SCAN_FAILED;
+	else state->state = BT_PROXY_SCAN_IDLE;
+	return true;
 }
 
 void HAL_BTProxy_SetWindowInterval(uint16_t window, uint16_t interval)
@@ -1338,11 +1393,7 @@ void HAL_BTProxy_SetWindowInterval(uint16_t window, uint16_t interval)
 	scan_interval = (uint16_t)((interval * 16) / 10);
 	scan_window = (uint16_t)((window * 16) / 10);
 
-	if(g_bt_proxy.init_done)
-	{
-		le_scan_set_param(GAP_PARAM_SCAN_INTERVAL, sizeof(scan_interval), &scan_interval);
-		le_scan_set_param(GAP_PARAM_SCAN_WINDOW, sizeof(scan_window), &scan_window);
-	}
+	if(g_bt_proxy.init_done) scan_params_changed = true;
 }
 
 bool HAL_BTProxy_IsInit(void)
@@ -1366,9 +1417,10 @@ void HAL_BTProxy_OnEverySecond(void)
 			{
 				ADDLOG_INFO(LOG_FEATURE_GENERAL, "BTProxy: no advertisements for 60s, restarting scan");
 				g_bt_proxy.scan_idle_seconds = 0;
-				le_scan_stop();
-				g_bt_proxy.scan_running = false;
+				scan_restart_requested = true;
+#if !ENABLE_BT_PROXY_GATT
 				hal_bt_scan_apply();
+#endif
 			}
 		}
 		else
@@ -1377,6 +1429,9 @@ void HAL_BTProxy_OnEverySecond(void)
 		}
 	}
 	g_bt_proxy.scan_last_total = g_bt_proxy.scan_total_packets;
+#if !ENABLE_BT_PROXY_GATT
+	hal_bt_scan_apply();
+#endif
 }
 
 int HAL_BTProxy_GetScanStats(int* init_done, int* scan_active, int* total_packets, int* dropped_packets)
