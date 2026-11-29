@@ -72,7 +72,7 @@
 [submodule "sdk/ameba-rtos"]
 	path = sdk/ameba-rtos
 	url = https://github.com/Ameba-AIoT/ameba-rtos
-	branch = release/v1.1
+	branch = release/v1.3
 [submodule "sdk/OpenTXW81X"]
 	path = sdk/OpenTXW81X
 	url = https://github.com/NonPIayerCharacter/OpenTXW81X

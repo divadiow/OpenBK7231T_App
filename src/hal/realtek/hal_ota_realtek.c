@@ -73,9 +73,8 @@ extern uint8_t flash_size_8720;
 
 #elif PLATFORM_REALTEK_NEW
 
-#include "ameba_ota.h"
-extern uint32_t current_fw_idx;
-extern uint32_t IMG_ADDR[OTA_IMGID_MAX][2];
+#include "ameba_soc.h"
+#include "ota_api.h"
 extern uint8_t flash_size_8720;
 #undef DEFAULT_FLASH_LEN
 #define DEFAULT_FLASH_LEN (flash_size_8720 << 20)
@@ -900,131 +899,151 @@ update_ota_exit:
 	return 0;
 }
 #elif PLATFORM_REALTEK_NEW
+typedef struct {
+	http_request_t* request;
+	const char* buffered;
+	int buffered_len;
+	int remaining;
+} realtek_ota_upload_t;
+
+static bool realtek_ota_busy;
+static realtek_ota_upload_t* realtek_ota_upload;
+
+static int realtek_ota_read(u8* buffer, int len)
+{
+	realtek_ota_upload_t* upload = realtek_ota_upload;
+	if (len > upload->remaining)
+		len = upload->remaining;
+
+	int total = upload->buffered_len < len ? upload->buffered_len : len;
+	if (total > 0)
+	{
+		memcpy(buffer, upload->buffered, total);
+		upload->buffered += total;
+		upload->buffered_len -= total;
+	}
+
+	while (total < len)
+	{
+		int bytes = recv(upload->request->fd, buffer + total, len - total, 0);
+		if (bytes <= 0)
+			return -1;
+		total += bytes;
+	}
+
+	upload->remaining -= total;
+	return total;
+}
+
+static int realtek_ota_run(char* host, int port, char* resource, realtek_ota_upload_t* upload)
+{
+	// v1.3 determines the active slot from the remap saved by its bootloader.
+	u32 remap = RRAM_DEV->OTA_IMG_REMAP[OTA_IMGID_APP];
+	u32 app_address = ((remap >> 9) << 5) - 0x2000;
+	u32 ota1_address = 0;
+	u32 ota2_address = 0;
+	flash_get_layout_info(IMG_APP_OTA1, &ota1_address, NULL);
+	flash_get_layout_info(IMG_APP_OTA2, &ota2_address, NULL);
+	if (!(remap & RSIP_BIT_REMAP_x_ENABLE) ||
+		(app_address != ota1_address && app_address != ota2_address))
+	{
+		ADDLOG_ERROR(LOG_FEATURE_OTA, "Cannot identify active OTA slot. Use the v1.3 factory image.");
+		return OTA_ERR;
+	}
+
+	// The SDK shares its flash writer across OTA sessions.
+	taskENTER_CRITICAL();
+	bool busy = realtek_ota_busy;
+	realtek_ota_busy = true;
+	taskEXIT_CRITICAL();
+	if (busy)
+		return OTA_ERR;
+
+	ota_context_t ctx;
+	int ret = ota_init(&ctx, host, port, resource, upload ? OTA_USER : OTA_HTTP);
+	if (ret == OTA_OK)
+	{
+		realtek_ota_upload = upload;
+		if (upload)
+			ret = ota_register_user_read_func(&ctx, realtek_ota_read);
+		if (ret == OTA_OK)
+			ret = ota_start(&ctx);
+		realtek_ota_upload = NULL;
+		ota_deinit(&ctx);
+	}
+
+	if (ret == OTA_OK && upload && upload->remaining != 0)
+		ret = OTA_ERR;
+	if (ret == OTA_OK)
+		sys_clear_ota_signature(OTA_IMGID_APP);
+
+	taskENTER_CRITICAL();
+	realtek_ota_busy = false;
+	taskEXIT_CRITICAL();
+	return ret;
+}
+
+int HAL_RealtekOTAFromURL(const char* url)
+{
+	const char* host_start = url;
+	if (strncmp(url, "http://", 7) == 0)
+		host_start += 7;
+	const char* path = strchr(host_start, '/');
+	if (!path || !path[1] || path == host_start)
+		return -1;
+
+	char host[256];
+	char resource[256];
+	const char* port_start = memchr(host_start, ':', path - host_start);
+	size_t host_len = (port_start ? port_start : path) - host_start;
+	size_t resource_len = strlen(path + 1);
+	if (!host_len || host_len >= sizeof(host) || resource_len >= sizeof(resource))
+		return -1;
+
+	int port = 80;
+	if (port_start)
+	{
+		char* port_end;
+		unsigned long value = strtoul(port_start + 1, &port_end, 10);
+		if (port_end != path || !value || value > 65535)
+			return -1;
+		port = (int)value;
+	}
+
+	memcpy(host, host_start, host_len);
+	host[host_len] = '\0';
+	memcpy(resource, path + 1, resource_len + 1);
+	return realtek_ota_run(host, port, resource, NULL) == OTA_OK ? 0 : -1;
+}
+
 int http_rest_post_flash(http_request_t* request, int startaddr, int maxaddr)
 {
-	int total = 0;
-	int towrite = request->bodylen;
-	char* writebuf = request->bodystart;
-	int writelen = request->bodylen;
+	if (request->contentLength <= 0 || request->bodylen < 0 ||
+		request->bodylen > request->contentLength)
+		return http_rest_error(request, -1, "Invalid OTA upload length");
+
+	realtek_ota_upload_t upload = {
+		.request = request,
+		.buffered = request->bodystart,
+		.buffered_len = request->bodylen,
+		.remaining = request->contentLength,
+	};
 
 	ADDLOG_DEBUG(LOG_FEATURE_OTA, "OTA post len %d", request->contentLength);
-
-
-	// Bad implementation. While it somewhat works, it is not recommended to use. HTTP OTA is preferable.
-	int ret = 0;
-
-	if (request->contentLength > 0)
+	if (realtek_ota_run(NULL, 0, NULL, &upload) != OTA_OK)
 	{
-		towrite = request->contentLength;
-	}
-	else
-	{
-		ret = -1;
-		ADDLOG_ERROR(LOG_FEATURE_OTA, "Content-length is 0");
-		goto update_ota_exit;
+		ADDLOG_ERROR(LOG_FEATURE_OTA, "OTA failed");
+		return http_rest_error(request, -1, "error");
 	}
 
-	flash_get_layout_info(IMG_BOOT, &IMG_ADDR[OTA_IMGID_BOOT][OTA_INDEX_1], NULL);
-	flash_get_layout_info(IMG_BOOT_OTA2, &IMG_ADDR[OTA_IMGID_BOOT][OTA_INDEX_2], NULL);
-	flash_get_layout_info(IMG_APP_OTA1, &IMG_ADDR[OTA_IMGID_APP][OTA_INDEX_1], NULL);
-	flash_get_layout_info(IMG_APP_OTA2, &IMG_ADDR[OTA_IMGID_APP][OTA_INDEX_2], NULL);
-
-	ota_context ctx;
-	memset(&ctx, 0, sizeof(ota_context));
-	ctx.otactrl = malloc(sizeof(update_ota_ctrl_info));
-	memset(ctx.otactrl, 0, sizeof(update_ota_ctrl_info));
-
-	ctx.otaTargetHdr = malloc(sizeof(update_ota_target_hdr));
-	memset(ctx.otaTargetHdr, 0, sizeof(update_ota_target_hdr));
-	update_file_hdr* pOtaFileHdr = (update_file_hdr*)(writebuf);
-	ctx.otaTargetHdr->FileHdr.FwVer = pOtaFileHdr->FwVer;
-	ctx.otaTargetHdr->FileHdr.HdrNum = pOtaFileHdr->HdrNum;
-
-	uint32_t RevHdrLen = pOtaFileHdr->HdrNum * SUB_HEADER_LEN + HEADER_LEN;
-	if (writelen < RevHdrLen)
-	{
-		ADDLOG_ERROR(LOG_FEATURE_OTA, "failed to recv file header");
-		ret = -1;
-		goto update_ota_exit;
-	}
-
-	if (!get_ota_tartget_header(&ctx, writebuf, RevHdrLen))
-	{
-		ADDLOG_ERROR(LOG_FEATURE_OTA, "Get OTA header failed");
-		ret = -1;
-		goto update_ota_exit;
-	}
-	if (!ota_checkimage_layout(ctx.otaTargetHdr))
-	{
-		ADDLOG_ERROR(LOG_FEATURE_OTA, "ota_checkimage_layout failed");
-		ret = -1;
-		goto update_ota_exit;
-	}
-	ctx.otactrl->IsGetOTAHdr = 1;
-	writebuf += RevHdrLen;
-	// magic values to make it somewhat work.
-	writelen -= RevHdrLen;
-	towrite -= RevHdrLen;
-	ctx.otactrl->NextImgLen = towrite;
-	do
-	{
-		int size = download_packet_process(&ctx, writebuf, writelen);
-		download_percentage(&ctx, size, ctx.otactrl->ImageLen);
-		rtos_delay_milliseconds(10);
-		ADDLOG_DEBUG(LOG_FEATURE_OTA, "Writelen %i at %i", writelen, total);
-		total += writelen;
-		towrite -= writelen;
-
-		if (towrite > 0)
-		{
-			writebuf = request->received;
-			writelen = recv(request->fd, writebuf, 2048 < towrite ? 2048 : towrite, 0);
-			if (writelen < 0)
-			{
-				ADDLOG_ERROR(LOG_FEATURE_OTA, "recv returned %d - end of data - remaining %d", writelen, towrite);
-				ret = -1;
-				goto update_ota_exit;
-			}
-		}
-	} while ((towrite > 0) && (writelen >= 0));
-
-	//erase manifest
-	flash_erase_sector(&flash, ctx.otactrl->FlashAddr);
-
-	if (!verify_ota_checksum(ctx.otaTargetHdr, ctx.otactrl->targetIdx, ctx.otactrl->index))
-	{
-		ADDLOG_ERROR(LOG_FEATURE_OTA, "The checksum is wrong!");
-		ret = -1;
-		goto update_ota_exit;
-	}
-
-	if (!ota_update_manifest(ctx.otaTargetHdr, ctx.otactrl->targetIdx, ctx.otactrl->index))
-	{
-		ADDLOG_ERROR(LOG_FEATURE_OTA, "Change signature failed!");
-		ret = -1;
-		goto update_ota_exit;
-	}
-
-update_ota_exit:
-	ota_update_deinit(&ctx);
-	if (ret != -1)
-	{
-		ADDLOG_INFO(LOG_FEATURE_OTA, "OTA is successful");
-		sys_clear_ota_signature();
-		//sys_recover_ota_signature();
-	}
-	else
-	{
-		ADDLOG_ERROR(LOG_FEATURE_OTA, "OTA failed.");
-		return http_rest_error(request, ret, "error");
-	}
-	ADDLOG_DEBUG(LOG_FEATURE_OTA, "%d total bytes written", total);
+	ADDLOG_INFO(LOG_FEATURE_OTA, "OTA is successful");
 	http_setup(request, httpMimeTypeJson);
-	hprintf255(request, "{\"size\":%d}", total);
+	hprintf255(request, "{\"size\":%d}", request->contentLength);
 	poststr(request, NULL);
 	CFG_IncrementOTACount();
 	return 0;
 }
+
 #endif
 
 

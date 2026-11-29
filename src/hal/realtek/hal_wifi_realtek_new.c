@@ -101,13 +101,10 @@ void HAL_WiFi_SetupStatusCallback(void (*cb)(int code))
 	g_wifiStatusCallback = cb;
 }
 
-void obk_wifi_hdl_new(u8* buf, s32 buf_len, s32 flags, void* userdata)
+static void obk_wifi_hdl_new(u8* event_info)
 {
-	UNUSED(buf_len);
-	UNUSED(userdata);
-	u8 join_status = (u8)flags;
-	struct rtw_event_info_joinstatus_joinfail* fail_info = (struct rtw_event_info_joinstatus_joinfail*)buf;
-	struct rtw_event_info_joinstatus_disconn* disconn_info = (struct rtw_event_info_joinstatus_disconn*)buf;
+	const struct rtw_event_join_status_info* join_info = (const struct rtw_event_join_status_info*)event_info;
+	u8 join_status = join_info->status;
 
 	if(join_status == RTW_JOINSTATUS_SUCCESS)
 	{
@@ -119,7 +116,7 @@ void obk_wifi_hdl_new(u8* buf, s32 buf_len, s32 flags, void* userdata)
 
 	if(join_status == RTW_JOINSTATUS_FAIL)
 	{
-		switch(fail_info->fail_reason)
+		switch(join_info->priv.fail.fail_reason)
 		{
 			case -RTK_ERR_WIFI_CONN_INVALID_KEY:
 			case -RTK_ERR_WIFI_CONN_AUTH_PASSWORD_WRONG:
@@ -152,6 +149,11 @@ void obk_wifi_hdl_new(u8* buf, s32 buf_len, s32 flags, void* userdata)
 	}
 }
 
+struct rtw_event_hdl_func_t event_external_hdl[] = {
+	{ RTW_EVENT_JOIN_STATUS, obk_wifi_hdl_new },
+};
+u16 array_len_of_event_external_hdl = sizeof(event_external_hdl) / sizeof(event_external_hdl[0]);
+
 void ConnectToWiFiTask(void* args)
 {
 	struct rtw_network_info connect_param = { 0 };
@@ -166,7 +168,7 @@ void ConnectToWiFiTask(void* args)
 		g_wifiStatusCallback(WIFI_STA_CONNECTING);
 	}
 	wifi_connect(&connect_param, 1);
-	if(!g_bStaticIP) LwIP_DHCP(0, DHCP_START);
+	if(!g_bStaticIP) lwip_dhcp(STA_WLAN_INDEX, DHCP_START);
 	if(g_wifiStatusCallback != NULL)
 	{
 		g_wifiStatusCallback(WIFI_STA_CONNECTED);
@@ -182,7 +184,6 @@ void ConfigureSTA(obkStaticIP_t* ip)
 	struct ip_addr dnsserver;
 
 	wifi_set_autoreconnect(0);
-	wifi_reg_event_handler(RTW_EVENT_JOIN_STATUS, obk_wifi_hdl_new, NULL);
 
 	if(ip->localIPAddr[0] == 0)
 	{
@@ -231,7 +232,7 @@ int HAL_SetupWiFiOpenAccessPoint(const char* ssid)
 	struct ip_addr netmask;
 	struct ip_addr gw;
 	struct netif* pnetif = &xnetif[SOFTAP_WLAN_INDEX];
-	dhcps_deinit();
+	dhcps_deinit(pnetif);
 	wifi_stop_ap();
 	struct rtw_softap_info connect_param = { 0 };
 	memcpy(connect_param.ssid.val, ssid, strlen(ssid));

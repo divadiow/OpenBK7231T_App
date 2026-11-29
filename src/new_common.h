@@ -801,9 +801,7 @@ typedef uint32_t in_addr_t;
 #include "lwip/dns.h"
 #include "PinNames.h"
 #if PLATFORM_REALTEK_NEW
-#include "wifi_api_event.h"
-#include "wifi_api_types.h"
-#include "wifi_api_ext.h"
+#include "wifi_api.h"
 #include "kv.h"
 #if PLATFORM_RTL8721DA
 #include "autoconf_8721da.h"

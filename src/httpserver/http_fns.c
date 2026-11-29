@@ -52,7 +52,7 @@
 #elif PLATFORM_REALTEK_NEW
 #include "lwip_netconf.h"
 #include "ameba_soc.h"
-#include "ameba_ota.h"
+#include "sys_api.h"
 //SemaphoreHandle_t scan_hdl;
 extern uint32_t current_fw_idx;
 #elif defined(PLATFORM_ESPIDF) || PLATFORM_ESP8266
@@ -1644,8 +1644,7 @@ int http_fn_cfg_wifi(http_request_t* request) {
 		vSemaphoreDelete(scan_hdl);
 #elif PLATFORM_REALTEK_NEW
 
-		extern int wifi_get_scan_records(uint32_t* ap_num, struct rtw_scan_result* ap_list);
-		int32_t scan_result_handler(uint32_t records_num, void* user_data)
+		s32 scan_result_handler(u32 records_num, void* user_data)
 		{
 			(void)user_data;
 			struct rtw_scan_result* record;
@@ -3710,33 +3709,14 @@ int OTA_RequestDownloadFromHTTP(const char* s) {
 
 	ota_reboot();
 #elif PLATFORM_REALTEK_NEW
-	ota_context* ctx = NULL;
-	ctx = (ota_context*)malloc(sizeof(ota_context));
-	if(ctx == NULL) goto exit;
-	memset(ctx, 0, sizeof(ota_context));
-	char url[256] = { 0 };
-	char resource[256] = { 0 };
-	uint16_t port;
-	parser_url(s, &url, &port, &resource, 256);
-	int ret = ota_update_init(ctx, &url, port, &resource, OTA_HTTP);
-	if(ret != 0)
+	if (HAL_RealtekOTAFromURL(s) != 0)
 	{
-		addLogAdv(LOG_ERROR, LOG_FEATURE_HTTP, "ota_update_init failed");
-		goto exit;
+		addLogAdv(LOG_ERROR, LOG_FEATURE_HTTP, "OTA failed");
+		return -1;
 	}
-	ret = ota_update_start(ctx);
-	if(!ret)
-	{
-		addLogAdv(LOG_INFO, LOG_FEATURE_HTTP, "OTA finished");
-		sys_clear_ota_signature();
-		delay_ms(50);
-		sys_reset();
-	}
-exit:
-	ota_update_deinit(ctx);
-	addLogAdv(LOG_ERROR, LOG_FEATURE_HTTP, "OTA failed");
-	if(ctx) free(ctx);
-	return -1;
+	addLogAdv(LOG_INFO, LOG_FEATURE_HTTP, "OTA finished");
+	delay_ms(50);
+	sys_reset();
 #endif
 	return 0;
 }

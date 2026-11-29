@@ -47,5 +47,9 @@ void OTA_SetTotalBytes(int value);
 
 int HAL_FlashRead(char*buffer, int readlen, int startaddr);
 
+#if PLATFORM_REALTEK_NEW
+int HAL_RealtekOTAFromURL(const char* url);
+#endif
+
 #endif /* __OTA_H__ */
 

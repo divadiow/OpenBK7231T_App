@@ -378,11 +378,11 @@ prebuild_OpenECR6600: berry
 	fi
 
 prebuild_OpenRTL8721DA: berry
-	git submodule update --init --recursive --depth=1 sdk/ameba-rtos
+	git submodule update --init --depth=1 sdk/ameba-rtos
 ifdef GITHUB_ACTIONS
 	bash platforms/RTL8721DA/gh_prebuild.sh
 endif
-	if [ ! -e sdk/ameba-rtos/amebadplus_gcc_project/menuconfig/.config ]; then cd sdk/ameba-rtos/amebadplus_gcc_project && ./menuconfig.py -f ../../../platforms/RTL8721DA/default.conf; fi
+	if [ ! -e platforms/RTL8721DA/build_RTL8721Dx/menuconfig/.config ]; then cd platforms/RTL8721DA && python ../../sdk/ameba-rtos/ameba.py menuconfig RTL8721Dx --apply-file default.conf; fi
 	@if [ -e platforms/RTL8721DA/pre_build.sh ]; then \
 		echo "prebuild found for OpenRTL8721DA"; \
 		sh platforms/RTL8721DA/pre_build.sh; \
@@ -390,11 +390,11 @@ endif
 	fi
 
 prebuild_OpenRTL8720E: berry
-	git submodule update --init --recursive --depth=1 sdk/ameba-rtos
+	git submodule update --init --depth=1 sdk/ameba-rtos
 ifdef GITHUB_ACTIONS
 	bash platforms/RTL8720E/gh_prebuild.sh
 endif
-	if [ ! -e sdk/ameba-rtos/amebalite_gcc_project/menuconfig/.config ]; then cd sdk/ameba-rtos/amebalite_gcc_project && ./menuconfig.py -f ../../../platforms/RTL8720E/default.conf; fi
+	if [ ! -e platforms/RTL8720E/build_RTL8720E/menuconfig/.config ]; then cd platforms/RTL8720E && python ../../sdk/ameba-rtos/ameba.py menuconfig RTL8720E --apply-file default.conf; fi
 	@if [ -e platforms/RTL8720E/pre_build.sh ]; then \
 		echo "prebuild found for OpenRTL8720E"; \
 		sh platforms/RTL8720E/pre_build.sh; \
@@ -723,21 +723,21 @@ OpenRTL8720D: prebuild_OpenRTL8720D
 
 .PHONY: OpenRTL8721DA
 OpenRTL8721DA: prebuild_OpenRTL8721DA
-	cd sdk/ameba-rtos/amebadplus_gcc_project && APP_VERSION=$(APP_VERSION) OBK_VARIANT=$(OBK_VARIANT) ./build.py -a ../../../platforms/RTL8721DA
+	cd platforms/RTL8721DA && APP_VERSION=$(APP_VERSION) OBK_VARIANT=$(OBK_VARIANT) python ../../sdk/ameba-rtos/ameba.py build RTL8721Dx -a "$(abspath platforms/RTL8721DA)"
 	mkdir -p output/$(APP_VERSION)
-	cp sdk/ameba-rtos/amebadplus_gcc_project/km4_boot_all.bin /tmp/OpenRTL8721DA_$(APP_VERSION).bin
-	dd conv=notrunc bs=1K if=sdk/ameba-rtos/amebadplus_gcc_project/km0_km4_app.bin of=/tmp/OpenRTL8721DA_$(APP_VERSION).bin seek=80
+	cp platforms/RTL8721DA/build_RTL8721Dx/boot.bin /tmp/OpenRTL8721DA_$(APP_VERSION).bin
+	dd conv=notrunc bs=1K if=platforms/RTL8721DA/build_RTL8721Dx/app.bin of=/tmp/OpenRTL8721DA_$(APP_VERSION).bin seek=80
 	mv /tmp/OpenRTL8721DA_$(APP_VERSION).bin output/$(APP_VERSION)/
-	cp sdk/ameba-rtos/amebadplus_gcc_project/ota_all.bin output/$(APP_VERSION)/OpenRTL8721DA_$(APP_VERSION)_ota.img
+	cp platforms/RTL8721DA/build_RTL8721Dx/ota_all.bin output/$(APP_VERSION)/OpenRTL8721DA_$(APP_VERSION)_ota.img
 
 .PHONY: OpenRTL8720E
 OpenRTL8720E: prebuild_OpenRTL8720E
-	cd sdk/ameba-rtos/amebalite_gcc_project && APP_VERSION=$(APP_VERSION) OBK_VARIANT=$(OBK_VARIANT) ./build.py -a ../../../platforms/RTL8720E
+	cd platforms/RTL8720E && APP_VERSION=$(APP_VERSION) OBK_VARIANT=$(OBK_VARIANT) python ../../sdk/ameba-rtos/ameba.py build RTL8720E -a "$(abspath platforms/RTL8720E)"
 	mkdir -p output/$(APP_VERSION)
-	cp sdk/ameba-rtos/amebalite_gcc_project/km4_boot_all.bin /tmp/OpenRTL8720E_$(APP_VERSION).bin
-	dd conv=notrunc bs=1K if=sdk/ameba-rtos/amebalite_gcc_project/kr4_km4_app.bin of=/tmp/OpenRTL8720E_$(APP_VERSION).bin seek=80
+	cp platforms/RTL8720E/build_RTL8720E/boot.bin /tmp/OpenRTL8720E_$(APP_VERSION).bin
+	dd conv=notrunc bs=1K if=platforms/RTL8720E/build_RTL8720E/app.bin of=/tmp/OpenRTL8720E_$(APP_VERSION).bin seek=80
 	mv /tmp/OpenRTL8720E_$(APP_VERSION).bin output/$(APP_VERSION)/
-	cp sdk/ameba-rtos/amebalite_gcc_project/ota_all.bin output/$(APP_VERSION)/OpenRTL8720E_$(APP_VERSION)_ota.img
+	cp platforms/RTL8720E/build_RTL8720E/ota_all.bin output/$(APP_VERSION)/OpenRTL8720E_$(APP_VERSION)_ota.img
 
 .PHONY: OpenBK7238
 # The SDK's sys_config_bk7238.h hard-wires the 2 MB partition table. BK7238 boards
@@ -983,8 +983,8 @@ clean:
 	-test -d ./sdk/OpenRTL8710A_B && $(MAKE) -C sdk/OpenRTL8710A_B/project/obk_ameba1/GCC-RELEASE clean
 	-test -d ./sdk/OpenRTL8720D && $(MAKE) -C sdk/OpenRTL8720D/project/OpenBeken/GCC-RELEASE/project_hp clean
 	-test -d ./sdk/OpenRTL8720D && $(MAKE) -C sdk/OpenRTL8720D/project/OpenBeken/GCC-RELEASE/project_lp clean
-	-test -d ./sdk/ameba-rtos && cd sdk/ameba-rtos/amebadplus_gcc_project && ./build.py -a ../../../platforms/RTL8721DA -c
-	-test -d ./sdk/ameba-rtos && cd sdk/ameba-rtos/amebalite_gcc_project && ./build.py -a ../../../platforms/RTL8720E -c
+	-test -d platforms/RTL8721DA/build_RTL8721Dx && cd platforms/RTL8721DA && python ../../sdk/ameba-rtos/ameba.py clean RTL8721Dx
+	-test -d platforms/RTL8720E/build_RTL8720E && cd platforms/RTL8720E && python ../../sdk/ameba-rtos/ameba.py clean RTL8720E
 	-test -d ./sdk/beken_freertos_sdk && $(MAKE) -C sdk/beken_freertos_sdk clean
 	-test -d ./sdk/OpenTXW81X && $(MAKE) -C sdk/OpenTXW81X/project clean
 	-test -d ./sdk/OpenRDA5981 && $(MAKE) -C sdk/OpenRDA5981 clean
