@@ -45,6 +45,7 @@ target_compile_options(
 target_link_options(
 	${c_MCU_PROJ_CONFIG} INTERFACE
 	-Wl,--wrap=vApplicationIdleHook
+	-Wl,--wrap=lfs_mount
 )
 
 target_include_directories(

@@ -8,6 +8,7 @@
 #include "ameba_soc.h"
 #include "os_wrapper.h"
 #include "lwip_netconf.h"
+#include "littlefs_adapter.h"
 #include <string.h>
 
 TaskHandle_t g_sys_task_handle1;
@@ -17,6 +18,17 @@ uint8_t flash_size_8720;
 extern void wifi_fast_connect_enable(unsigned char enable);
 extern int (*p_wifi_do_fast_connect)(void);
 __attribute__((weak)) flash_t flash;
+
+extern struct lfs_config g_nor_lfs_cfg;
+int __real_lfs_mount(lfs_t* lfs, const struct lfs_config* config);
+
+int __wrap_lfs_mount(lfs_t* lfs, const struct lfs_config* config)
+{
+	// Keep the v1.1 file limit so existing SDK VFS volumes can mount.
+	if (lfs == &g_lfs && config == &g_nor_lfs_cfg)
+		g_nor_lfs_cfg.file_max = 0;
+	return __real_lfs_mount(lfs, config);
+}
 
 #if PLATFORM_RTL8720E
 

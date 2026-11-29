@@ -250,7 +250,11 @@ int HAL_SetupWiFiOpenAccessPoint(const char* ssid)
 	IP4_ADDR(ip_2_ip4(&gw), 192, 168, 4, 1);
 	netifapi_netif_set_addr(pnetif, ip_2_ip4(&ipaddr), ip_2_ip4(&netmask), ip_2_ip4(&gw));
 
-	dhcps_init(pnetif);
+	if (!dhcps_init(pnetif) || dhcps_start(pnetif) != ERR_OK)
+	{
+		dhcps_deinit(pnetif);
+		ADDLOG_ERROR(LOG_FEATURE_GENERAL, "Failed to start AP DHCP server");
+	}
 	return 0;
 }
 
