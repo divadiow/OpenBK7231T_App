@@ -69,6 +69,22 @@ static void hal_bt_gap_callback(void* param)
 	}
 }
 
+// The SDK wakes the BLE task before publishing STARTING or STOPING.
+// Defer that task switch so an early completion cannot be overwritten.
+static void HAL_BTScan_Start(void)
+{
+	taskENTER_CRITICAL();
+	ln_ble_scan_start(&le_scan_mgr_info_get()->scan_param);
+	taskEXIT_CRITICAL();
+}
+
+static void HAL_BTScan_Stop(void)
+{
+	taskENTER_CRITICAL();
+	ln_ble_scan_stop();
+	taskEXIT_CRITICAL();
+}
+
 static void HAL_BTScan_EnsureStackReady()
 {
 	if(g_bleStackReady)
@@ -116,9 +132,9 @@ static void HAL_BTScan_EnsureStackReady()
 	//ln_ble_init_actv_creat();
 
 	rtos_delay_milliseconds(10);
-	ln_ble_scan_start(&le_scan_mgr_info_get()->scan_param);
+	HAL_BTScan_Start();
 	rtos_delay_milliseconds(10);
-	ln_ble_scan_stop();
+	HAL_BTScan_Stop();
 	g_bleStackReady = 1;
 	ADDLOG_INFO(LOG_FEATURE_GENERAL, "BLE scan stack initialized");
 }
@@ -150,7 +166,7 @@ void HAL_BTProxy_StartScan()
 		{
 			scan_p->prop |= GAPM_SCAN_PROP_ACTIVE_1M_BIT | GAPM_SCAN_PROP_ACTIVE_CODED_BIT;
 		}
-		ln_ble_scan_start(&le_scan_mgr_info_get()->scan_param);
+		HAL_BTScan_Start();
 	}
 }
 
@@ -163,7 +179,7 @@ static void HAL_BTProxy_StopScanInternal(bool restart_after_stop)
 		scan_restart_pending = restart_after_stop;
 		scan_stop_requested = true;
 		scanner_state = BT_PROXY_SCAN_STOPPING;
-		ln_ble_scan_stop();
+		HAL_BTScan_Stop();
 	}
 	else if(sdk_state == LE_SCAN_STATE_STOPING)
 	{
