@@ -2588,16 +2588,6 @@ MqttPublishItem_t* get_queue_tail(MqttPublishItem_t* head) {
 	return head;
 }
 
-MqttPublishItem_t* find_queue_reusable_item(MqttPublishItem_t* head) {
-	while (head != NULL) {
-		if (MQTT_QUEUE_ITEM_IS_REUSABLE(head)) {
-			return head;
-		}
-		head = head->next;
-	}
-	return head;
-}
-
 /// @brief Queue an entry for publish and execute a command after the publish.
 /// @param topic 
 /// @param channel 
@@ -2606,6 +2596,7 @@ MqttPublishItem_t* find_queue_reusable_item(MqttPublishItem_t* head) {
 /// @param command Command to execute after the publish
 void MQTT_QueuePublishWithCommand(const char* topic, const char* channel, const char* value, int flags, PostPublishCommands command) {
 	MqttPublishItem_t* newItem;
+	MqttPublishItem_t** slot;
 	bool newNode = false;
 	size_t topicLength;
 	size_t channelLength;
@@ -2634,7 +2625,11 @@ void MQTT_QueuePublishWithCommand(const char* topic, const char* channel, const 
 	//Queue data for publish. This might be a new item in the queue or an existing item. This is done to prevent
 	//memory fragmentation. The total queue length is limited to MQTT_MAX_QUEUE_SIZE.
 
-	newItem = g_MqttPublishQueueHead != NULL ? find_queue_reusable_item(g_MqttPublishQueueHead) : NULL;
+	slot = &g_MqttPublishQueueHead;
+	while (*slot != NULL && !MQTT_QUEUE_ITEM_IS_REUSABLE(*slot)) {
+		slot = &(*slot)->next;
+	}
+	newItem = *slot;
 	if (newItem == NULL) {
 		newItem = os_malloc(sizeof(MqttPublishItem_t));
 		if (newItem == NULL) {
@@ -2667,12 +2662,7 @@ void MQTT_QueuePublishWithCommand(const char* topic, const char* channel, const 
 	}
 
 	if (newNode) {
-		if (g_MqttPublishQueueHead == NULL) {
-			g_MqttPublishQueueHead = newItem;
-		}
-		else {
-			get_queue_tail(g_MqttPublishQueueHead)->next = newItem; //Append new item
-		}
+		*slot = newItem;
 	}
 
 	//strcpy does copy ending null character.
