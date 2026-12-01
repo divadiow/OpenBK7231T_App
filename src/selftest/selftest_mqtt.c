@@ -2,6 +2,24 @@
 
 #include "selftest_local.h"
 #include "../hal/hal_wifi.h"
+#include "../mqtt/new_mqtt.h"
+#if LINUX
+#include <pthread.h>
+#include <stdlib.h>
+
+typedef struct {
+	pthread_barrier_t *start;
+	const char *channel;
+	const char *value;
+} mqttQueueProducerArgs_t;
+
+static void *MQTT_QueueProducerThread(void *context) {
+	mqttQueueProducerArgs_t *args = context;
+	pthread_barrier_wait(args->start);
+	MQTT_QueuePublish("queueDevice", args->channel, args->value, 0);
+	return NULL;
+}
+#endif
 
 void SIM_ClearAndPrepareForMQTTTesting(const char *clientName, const char *groupName) {
 	SIM_ClearOBK(0);
@@ -828,6 +846,97 @@ void Test_MQTT_Average() {
 	SIM_ClearMQTTHistory();
 }
 
+void Test_MQTT_QueuedValueStorage() {
+	SIM_ClearAndPrepareForMQTTTesting("queueDevice", "bekens");
+	for (int i = 0; i < (MQTT_MAX_QUEUE_SIZE + MQTT_QUEUED_ITEMS_PUBLISHED_AT_ONCE - 1) /
+		MQTT_QUEUED_ITEMS_PUBLISHED_AT_ONCE; i++) {
+		PublishQueuedItems();
+	}
+	SIM_ClearMQTTHistory();
+
+	// Queueing copies all three strings before the caller can reuse its buffers.
+	char topic[MQTT_PUBLISH_ITEM_TOPIC_LENGTH + 1];
+	char channel[MQTT_PUBLISH_ITEM_CHANNEL_LENGTH + 1];
+	char expectedTopic[sizeof(topic) + sizeof(channel)];
+	char value[MQTT_PUBLISH_ITEM_VALUE_LENGTH + 1];
+	char expectedValue[sizeof(value)];
+	memset(topic, 't', sizeof(topic) - 1);
+	topic[sizeof(topic) - 1] = 0;
+	memset(channel, 'c', sizeof(channel) - 1);
+	channel[sizeof(channel) - 1] = 0;
+	snprintf(expectedTopic, sizeof(expectedTopic), "%s/%s", topic, channel);
+	memset(expectedValue, 'v', sizeof(expectedValue) - 1);
+	expectedValue[sizeof(expectedValue) - 1] = 0;
+	strcpy(value, expectedValue);
+	MQTT_QueuePublish(topic, channel, value, 0);
+	topic[0] = 'x';
+	channel[0] = 'x';
+	value[0] = 'x';
+	SELFTEST_ASSERT(PublishQueuedItems() == OBK_PUBLISH_OK);
+	SELFTEST_ASSERT_HAD_MQTT_PUBLISH_STR(expectedTopic, expectedValue, false);
+
+	// A shorter value can reuse the node after the maximum-size publish.
+	SIM_ClearMQTTHistory();
+	MQTT_QueuePublish("queueDevice", "short", "ok", 0);
+	SELFTEST_ASSERT(PublishQueuedItems() == OBK_PUBLISH_OK);
+	SELFTEST_ASSERT_HAD_MQTT_PUBLISH_STR("queueDevice/short", "ok", false);
+
+	// The pending limit stays at 32, with three messages sent per drain call.
+	SIM_ClearMQTTHistory();
+	for (int i = 0; i < MQTT_MAX_QUEUE_SIZE; i++) {
+		char slot[16];
+		snprintf(slot, sizeof(slot), "slot%d", i);
+		MQTT_QueuePublish("queueDevice", slot, "queued", 0);
+	}
+	MQTT_QueuePublish("queueDevice", "slot32", "rejected", 0);
+	PublishQueuedItems();
+	SELFTEST_ASSERT_HAD_MQTT_PUBLISH_STR("queueDevice/slot0", "queued", false);
+	SELFTEST_ASSERT_HAD_MQTT_PUBLISH_STR("queueDevice/slot1", "queued", false);
+	SELFTEST_ASSERT_HAD_MQTT_PUBLISH_STR("queueDevice/slot2", "queued", false);
+	SELFTEST_ASSERT(!SIM_CheckMQTTHistoryForString("queueDevice/slot3", "queued", false));
+	for (int i = 1; i < (MQTT_MAX_QUEUE_SIZE + MQTT_QUEUED_ITEMS_PUBLISHED_AT_ONCE - 1) /
+		MQTT_QUEUED_ITEMS_PUBLISHED_AT_ONCE; i++) {
+		PublishQueuedItems();
+	}
+	for (int i = 0; i < MQTT_MAX_QUEUE_SIZE; i++) {
+		char slot[16];
+		char publishedTopic[32];
+		snprintf(slot, sizeof(slot), "slot%d", i);
+		snprintf(publishedTopic, sizeof(publishedTopic), "queueDevice/%s", slot);
+		SELFTEST_ASSERT_HAD_MQTT_PUBLISH_STR(publishedTopic, "queued", false);
+	}
+	SELFTEST_ASSERT(!SIM_CheckMQTTHistoryForString("queueDevice/slot32", "rejected", false));
+	SIM_ClearMQTTHistory();
+
+#if LINUX
+	// Two producers must reserve separate reusable nodes, even when both grow.
+	for (int length = 512; length <= 1024; length *= 2) {
+		char left[1025];
+		char right[1025];
+		pthread_t firstThread, secondThread;
+		pthread_barrier_t start;
+		mqttQueueProducerArgs_t firstArgs = { &start, "left", left };
+		mqttQueueProducerArgs_t secondArgs = { &start, "right", right };
+		memset(left, 'L', length);
+		left[length] = 0;
+		memset(right, 'R', length);
+		right[length] = 0;
+		MQTT_QueuePublish("queueDevice", "hold", "hold", 0);
+		if (pthread_barrier_init(&start, NULL, 2) != 0) abort();
+		if (pthread_create(&firstThread, NULL, MQTT_QueueProducerThread, &firstArgs) != 0) abort();
+		if (pthread_create(&secondThread, NULL, MQTT_QueueProducerThread, &secondArgs) != 0) abort();
+		if (pthread_join(firstThread, NULL) != 0) abort();
+		if (pthread_join(secondThread, NULL) != 0) abort();
+		if (pthread_barrier_destroy(&start) != 0) abort();
+		PublishQueuedItems();
+		SELFTEST_ASSERT_HAD_MQTT_PUBLISH_STR("queueDevice/hold", "hold", false);
+		SELFTEST_ASSERT_HAD_MQTT_PUBLISH_STR("queueDevice/left", left, false);
+		SELFTEST_ASSERT_HAD_MQTT_PUBLISH_STR("queueDevice/right", right, false);
+		SIM_ClearMQTTHistory();
+	}
+#endif
+}
+
 void Test_MQTT(){
 	Test_MQTT_Misc();
 	Test_MQTT_Get_And_Reply();
@@ -840,6 +949,7 @@ void Test_MQTT(){
 	Test_MQTT_Topic_With_Slash();
 	Test_MQTT_Topic_With_Slashes();
 	Test_MQTT_Average();
+	Test_MQTT_QueuedValueStorage();
 }
 
 #endif
