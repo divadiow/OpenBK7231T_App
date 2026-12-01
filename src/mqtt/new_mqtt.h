@@ -24,6 +24,7 @@ extern ip_addr_t mqtt_ip;
 extern mqtt_client_t* mqtt_client;
 
 void MQTT_init();
+void MQTT_QueueInit();
 int MQTT_RunQuickTick();
 int MQTT_RunEverySecondUpdate();
 void MQTT_BroadcastTasmotaTeleSTATE();
@@ -98,9 +99,10 @@ typedef enum PostPublishCommands_e {
 /// @brief Publish queue item
 typedef struct MqttPublishItem
 {
-	char topic[MQTT_PUBLISH_ITEM_TOPIC_LENGTH];
-	char channel[MQTT_PUBLISH_ITEM_CHANNEL_LENGTH];
-	char value[MQTT_PUBLISH_ITEM_VALUE_LENGTH];
+	char topic[MQTT_PUBLISH_ITEM_TOPIC_LENGTH + 1];
+	char channel[MQTT_PUBLISH_ITEM_CHANNEL_LENGTH + 1];
+	char* value;
+	size_t valueCapacity;
 	int flags;
 	struct MqttPublishItem* next;
 	PostPublishCommands command;

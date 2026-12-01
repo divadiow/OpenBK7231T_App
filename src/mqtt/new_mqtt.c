@@ -4,6 +4,9 @@
 #if ENABLE_MQTT 
 
 #include "new_mqtt.h"
+#if WINDOWS && LINUX
+#include <pthread.h>
+#endif
 #include "../new_common.h"
 #include "../new_pins.h"
 #include "../new_cfg.h"
@@ -301,6 +304,65 @@ int get_received(char **topic, int *topiclen, unsigned char **data, int *datalen
 
 #define MQTT_QUEUE_ITEM_IS_REUSABLE(x)  (x->topic[0] == 0)
 #define MQTT_QUEUE_ITEM_SET_REUSABLE(x) (x->topic[0] = 0)
+extern int g_MqttPublishItemsQueued;
+
+#if WINDOWS && LINUX
+static pthread_mutex_t g_mqtt_queue_mutex = PTHREAD_MUTEX_INITIALIZER;
+#elif WINDOWS
+static SRWLOCK g_mqtt_queue_mutex = SRWLOCK_INIT;
+#else
+static SemaphoreHandle_t g_mqtt_queue_mutex = 0;
+#endif
+static bool g_mqtt_queue_draining = false;
+
+void MQTT_QueueInit()
+{
+#if !WINDOWS
+	if (g_mqtt_queue_mutex == 0) {
+		g_mqtt_queue_mutex = xSemaphoreCreateMutex();
+	}
+#endif
+}
+
+static bool MQTT_QueueLock()
+{
+#if WINDOWS && LINUX
+	return pthread_mutex_lock(&g_mqtt_queue_mutex) == 0;
+#elif WINDOWS
+	AcquireSRWLockExclusive(&g_mqtt_queue_mutex);
+	return true;
+#else
+	if (g_mqtt_queue_mutex == 0) {
+		return false;
+	}
+	while (xSemaphoreTake(g_mqtt_queue_mutex, 1000) != pdTRUE) {
+		// Wait for the current queue operation to finish.
+	}
+	return true;
+#endif
+}
+
+static void MQTT_QueueUnlock()
+{
+#if WINDOWS && LINUX
+	pthread_mutex_unlock(&g_mqtt_queue_mutex);
+#elif WINDOWS
+	ReleaseSRWLockExclusive(&g_mqtt_queue_mutex);
+#else
+	xSemaphoreGive(g_mqtt_queue_mutex);
+#endif
+}
+
+static bool MQTT_QueueHasPendingItems()
+{
+	bool hasPendingItems;
+	if (!MQTT_QueueLock()) {
+		return false;
+	}
+	hasPendingItems = g_MqttPublishItemsQueued > 0;
+	MQTT_QueueUnlock();
+	return hasPendingItems;
+}
 
 MqttPublishItem_t* g_MqttPublishQueueHead = NULL;
 int g_MqttPublishItemsQueued = 0;   //Items in the queue waiting to be published. This is not the queue length.
@@ -2038,6 +2100,7 @@ void MQTT_InitCallbacks() {
  // called from user_main
 void MQTT_init()
 {
+	MQTT_QueueInit();
 	// WINDOWS must support reinit
 #ifdef WINDOWS
 	mqtt_client = 0;
@@ -2446,7 +2509,7 @@ int MQTT_RunEverySecondUpdate()
 		// The item indexes start at negative values for special items
 		// and then covers Channel indexes up to CHANNEL_MAX
 		//Handle only queued items. Don't need to do this separately if entire state is being published.
-		if ((g_MqttPublishItemsQueued > 0) && !g_bPublishAllStatesNow)
+		if (MQTT_QueueHasPendingItems() && !g_bPublishAllStatesNow)
 		{
 			PublishQueuedItems();
 			return 1;
@@ -2543,8 +2606,15 @@ MqttPublishItem_t* find_queue_reusable_item(MqttPublishItem_t* head) {
 /// @param command Command to execute after the publish
 void MQTT_QueuePublishWithCommand(const char* topic, const char* channel, const char* value, int flags, PostPublishCommands command) {
 	MqttPublishItem_t* newItem;
+	bool newNode = false;
+	size_t valueLength;
+	int queuedCount;
+	if (!MQTT_QueueLock()) {
+		return;
+	}
 	if (g_MqttPublishItemsQueued >= MQTT_MAX_QUEUE_SIZE) {
 		addLogAdv(LOG_ERROR, LOG_FEATURE_MQTT, "Unable to queue! %i items already present", g_MqttPublishItemsQueued);
+		MQTT_QueueUnlock();
 		return;
 	}
 
@@ -2553,15 +2623,22 @@ void MQTT_QueuePublishWithCommand(const char* topic, const char* channel, const 
 		(strlen(value) > MQTT_PUBLISH_ITEM_VALUE_LENGTH)) {
 		addLogAdv(LOG_ERROR, LOG_FEATURE_MQTT, "Unable to queue! Topic (%i), channel (%i) or value (%i) exceeds size limit",
 			strlen(topic), strlen(channel), strlen(value));
+		MQTT_QueueUnlock();
 		return;
 	}
+	valueLength = strlen(value);
 
 	//Queue data for publish. This might be a new item in the queue or an existing item. This is done to prevent
 	//memory fragmentation. The total queue length is limited to MQTT_MAX_QUEUE_SIZE.
 
 	if (g_MqttPublishQueueHead == NULL) {
-		g_MqttPublishQueueHead = newItem = os_malloc(sizeof(MqttPublishItem_t));
-		newItem->next = NULL;
+		newItem = os_malloc(sizeof(MqttPublishItem_t));
+		if (newItem == NULL) {
+			MQTT_QueueUnlock();
+			return;
+		}
+		memset(newItem, 0, sizeof(MqttPublishItem_t));
+		newNode = true;
 	}
 	else {
 		newItem = find_queue_reusable_item(g_MqttPublishQueueHead);
@@ -2571,9 +2648,43 @@ void MQTT_QueuePublishWithCommand(const char* topic, const char* channel, const 
 			if(newItem == NULL)
 			{
 				//addLogAdv(LOG_ERROR, LOG_FEATURE_MQTT, "os_malloc failed for MqttPublishItem_t");
+				MQTT_QueueUnlock();
 				return;
 			}
-			newItem->next = NULL;
+			memset(newItem, 0, sizeof(MqttPublishItem_t));
+			newNode = true;
+		}
+	}
+
+	if (valueLength + 1 > newItem->valueCapacity) {
+		char* newValue = os_malloc(valueLength + 1);
+		if (newValue == NULL) {
+			if (newNode) {
+				os_free(newItem);
+			}
+			MQTT_QueueUnlock();
+			return;
+		}
+		memcpy(newValue, value, valueLength + 1);
+		if (newNode) {
+			newItem->value = newValue;
+			newItem->valueCapacity = valueLength + 1;
+		}
+		else {
+			os_free(newItem->value);
+			newItem->value = newValue;
+			newItem->valueCapacity = valueLength + 1;
+		}
+	}
+	else {
+		memcpy(newItem->value, value, valueLength + 1);
+	}
+
+	if (newNode) {
+		if (g_MqttPublishQueueHead == NULL) {
+			g_MqttPublishQueueHead = newItem;
+		}
+		else {
 			get_queue_tail(g_MqttPublishQueueHead)->next = newItem; //Append new item
 		}
 	}
@@ -2581,23 +2692,29 @@ void MQTT_QueuePublishWithCommand(const char* topic, const char* channel, const 
 	//strcpy does copy ending null character.
 	strcpy(newItem->topic, topic);
 	strcpy(newItem->channel, channel);
-	strcpy(newItem->value, value);
 	newItem->command = command;
 	newItem->flags = flags;
 
 	g_MqttPublishItemsQueued++;
-	addLogAdv(LOG_INFO, LOG_FEATURE_MQTT, "Queued topic=%s/%s, %i items in queue", newItem->topic, newItem->channel, g_MqttPublishItemsQueued);
+	queuedCount = g_MqttPublishItemsQueued;
+	addLogAdv(LOG_INFO, LOG_FEATURE_MQTT, "Queued topic=%s/%s, %i items in queue", newItem->topic, newItem->channel, queuedCount);
+	MQTT_QueueUnlock();
 }
 
 /// @brief Add the specified command to the last entry in the queue.
 /// @param command 
 void MQTT_InvokeCommandAtEnd(PostPublishCommands command) {
+	if (!MQTT_QueueLock()) {
+		return;
+	}
 	MqttPublishItem_t* tail = get_queue_tail(g_MqttPublishQueueHead);
 	if (tail == NULL){
+		MQTT_QueueUnlock();
 		addLogAdv(LOG_ERROR, LOG_FEATURE_MQTT, "InvokeCommandAtEnd invoked but queue is empty");
 	}
 	else {
 		tail->command = command;
+		MQTT_QueueUnlock();
 	}
 }
 
@@ -2615,40 +2732,81 @@ void MQTT_QueuePublish(const char* topic, const char* channel, const char* value
 /// @return 
 OBK_Publish_Result PublishQueuedItems() {
 	OBK_Publish_Result result = OBK_PUBLISH_WAS_NOT_REQUIRED;
-
 	int count = 0;
-	MqttPublishItem_t* head = g_MqttPublishQueueHead;
+	MqttPublishItem_t* head;
+	MqttPublishItem_t* item;
+	PostPublishCommands command;
+
+	if (!MQTT_QueueLock()) {
+		return result;
+	}
+	if (g_mqtt_queue_draining) {
+		MQTT_QueueUnlock();
+		return result;
+	}
+	g_mqtt_queue_draining = true;
+	head = g_MqttPublishQueueHead;
+	MQTT_QueueUnlock();
 
 	//The next actionable item might not be at the front. The queue size is limited to MQTT_QUEUED_ITEMS_PUBLISHED_AT_ONCE
 	//so this traversal is fast.
 	//addLogAdv(LOG_INFO,LOG_FEATURE_MQTT,"PublishQueuedItems g_MqttPublishItemsQueued=%i",g_MqttPublishItemsQueued );
-	while ((head != NULL) && (count < MQTT_QUEUED_ITEMS_PUBLISHED_AT_ONCE) && (g_MqttPublishItemsQueued > 0)) {
-		if (!MQTT_QUEUE_ITEM_IS_REUSABLE(head)) {  //Skip reusable entries
-			count++;
-			result = MQTT_PublishTopicToClient(mqtt_client, head->topic, head->channel, head->value, head->flags, false);
-			MQTT_QUEUE_ITEM_SET_REUSABLE(head); //Flag item as reusable
-			g_MqttPublishItemsQueued--;   //decrement queued count
-
-			//Stop if last publish failed
-			if (result != OBK_PUBLISH_OK) break;
-
-			switch (head->command) {
-			case None:
-				break;
-			case PublishAll:
-				MQTT_PublishWholeDeviceState_Internal(true);
-				break;
-			case PublishChannels:
-				MQTT_PublishOnlyDeviceChannelsIfPossible();
-				break;
-			}
+	while (count < MQTT_QUEUED_ITEMS_PUBLISHED_AT_ONCE) {
+		if (!MQTT_QueueLock()) {
+			break;
 		}
-		else {
-			//addLogAdv(LOG_INFO,LOG_FEATURE_MQTT,"PublishQueuedItems item skipped reusable");
+		if (g_MqttPublishItemsQueued <= 0) {
+			MQTT_QueueUnlock();
+			break;
+		}
+		while (head != NULL && MQTT_QUEUE_ITEM_IS_REUSABLE(head)) {
+			head = head->next;
+		}
+		if (head == NULL) {
+			MQTT_QueueUnlock();
+			break;
+		}
+		item = head;
+		MQTT_QueueUnlock();
+
+		count++;
+		result = MQTT_PublishTopicToClient(mqtt_client, item->topic, item->channel, item->value, item->flags, false);
+
+		// Keep the node occupied during publication so producers cannot reuse its payload.
+		while (!MQTT_QueueLock()) {
+			// The queue mutex was initialized before producers started; retry transient take failures.
+		}
+		command = item->command;
+		MQTT_QUEUE_ITEM_SET_REUSABLE(item); //Flag item as reusable
+		g_MqttPublishItemsQueued--;   //decrement queued count
+		MQTT_QueueUnlock();
+
+		//Stop if last publish failed
+		if (result != OBK_PUBLISH_OK) break;
+
+		switch (command) {
+		case None:
+			break;
+		case PublishAll:
+			MQTT_PublishWholeDeviceState_Internal(true);
+			break;
+		case PublishChannels:
+			MQTT_PublishOnlyDeviceChannelsIfPossible();
+			break;
 		}
 
-		head = head->next;
+		if (!MQTT_QueueLock()) {
+			break;
+		}
+		head = item->next;
+		MQTT_QueueUnlock();
 	}
+
+	while (!MQTT_QueueLock()) {
+		// The queue mutex was initialized before producers started; retry transient take failures.
+	}
+	g_mqtt_queue_draining = false;
+	MQTT_QueueUnlock();
 
 	return result;
 }

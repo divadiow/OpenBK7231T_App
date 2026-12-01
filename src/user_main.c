@@ -1700,6 +1700,10 @@ void Main_Init()
 	g_unsafeInitDone = false;
 	bk_printf("%s, version %s\r\n", DEVICENAME_PREFIX_FULL, USER_SW_VER);
 
+#if ENABLE_MQTT
+	MQTT_QueueInit();
+#endif
+
 #ifdef WINDOWS
 #if ENABLE_LED_BASIC
 	// on windows, Main_Init may happen multiple time so we need to reset variables
