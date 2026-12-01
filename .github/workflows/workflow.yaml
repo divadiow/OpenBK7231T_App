@@ -23,6 +23,8 @@ jobs:
     steps:
       - name: Source checkout
         uses: actions/checkout@v5
+      - name: Verify compressed UI assets
+        run: python3 build_scripts/compress_http_assets.py --check
       - name: Semantic Release
         id: semantic
         if: github.ref == 'refs/heads/main' || github.ref_name == 'alpha'
