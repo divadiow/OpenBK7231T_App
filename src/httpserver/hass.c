@@ -30,6 +30,16 @@ const char *g_template_lowMidHigh = "{% if value == '0' %}\n"
 			"	Unknown\n"
 			"{% endif %}";
 
+// Discovery keys are string literals, so cJSON can reference them directly.
+static cJSON* hass_add_string_to_object(cJSON* object, const char* key, const char* value) {
+	cJSON* item = cJSON_CreateString(value);
+	if (cJSON_AddItemToObjectCS(object, key, item)) {
+		return item;
+	}
+	cJSON_Delete(item);
+	return NULL;
+}
+
 /// @brief Populates HomeAssistant unique id for the entity.
 /// @param type Entity type
 /// @param index Entity index (Ignored for RGB)
@@ -243,17 +253,17 @@ void hass_populate_device_config_channel(ENTITY_TYPE type, char* uniq_id, HassDe
 cJSON* hass_build_device_node(cJSON* ids) {
 	cJSON* dev = cJSON_CreateObject();
 	cJSON_AddItemToObject(dev, "ids", ids);     //identifiers
-	cJSON_AddStringToObject(dev, "name", CFG_GetShortDeviceName());
+	hass_add_string_to_object(dev, "name", CFG_GetShortDeviceName());
 
 #ifdef USER_SW_VER
-	cJSON_AddStringToObject(dev, "sw", USER_SW_VER);   //sw_version
+	hass_add_string_to_object(dev, "sw", USER_SW_VER);   //sw_version
 #endif
 
-	cJSON_AddStringToObject(dev, "mf", MANUFACTURER);   //manufacturer
-	cJSON_AddStringToObject(dev, "mdl", PLATFORM_MCU_NAME);  //Using chipset for model
+	hass_add_string_to_object(dev, "mf", MANUFACTURER);   //manufacturer
+	hass_add_string_to_object(dev, "mdl", PLATFORM_MCU_NAME);  //Using chipset for model
 
 	sprintf(g_hassBuffer, "http://%s/index", HAL_GetMyIPString());
-	cJSON_AddStringToObject(dev, "cu", g_hassBuffer);  //configuration_url
+	hass_add_string_to_object(dev, "cu", g_hassBuffer);  //configuration_url
 
 	return dev;
 }
@@ -294,8 +304,8 @@ HassDeviceInfo* hass_createSelectEntity(const char* state_topic, const char* com
 	// Set entity properties. `name` and `uniq_id` already exist, so replace the
 	// name rather than adding a second one, and leave identity to uniq_id.
 	cJSON_ReplaceItemInObject(info->root, "name", cJSON_CreateString(title));
-	cJSON_AddStringToObject(info->root, "state_topic", state_topic);
-	cJSON_AddStringToObject(info->root, "command_topic", command_topic);
+	hass_add_string_to_object(info->root, "state_topic", state_topic);
+	hass_add_string_to_object(info->root, "command_topic", command_topic);
 
 	// Create options array from provided options
 	cJSON* select_options = cJSON_CreateArray();
@@ -355,21 +365,21 @@ HassDeviceInfo* hass_createGarageEntity(const char* state_topic, const char* com
 	const char *title) {
 	HassDeviceInfo* info = hass_init_device_info(HASS_GARAGE, 0, NULL, NULL, 0, title);
 
-	cJSON_AddStringToObject(info->root, "name", title);
-	cJSON_AddStringToObject(info->root, "unique_id", title);
-	cJSON_AddStringToObject(info->root, "device_class", "garage");
-	cJSON_AddStringToObject(info->root, "state_topic", state_topic);
-	cJSON_AddStringToObject(info->root, "command_topic", command_topic);
+	hass_add_string_to_object(info->root, "name", title);
+	hass_add_string_to_object(info->root, "unique_id", title);
+	hass_add_string_to_object(info->root, "device_class", "garage");
+	hass_add_string_to_object(info->root, "state_topic", state_topic);
+	hass_add_string_to_object(info->root, "command_topic", command_topic);
 	// publish [Topic] [Value]
 	// publish 1 open
 	// publish 1 closed
 	// publish 1 opening  
 	// obk0696FB33/[Topic]/get
-	cJSON_AddStringToObject(info->root, "payload_open", "OPEN");
-	cJSON_AddStringToObject(info->root, "payload_close", "CLOSE");
-	cJSON_AddStringToObject(info->root, "payload_stop", "STOP");
-	cJSON_AddStringToObject(info->root, "state_open", "open");
-	cJSON_AddStringToObject(info->root, "state_closed", "closed");
+	hass_add_string_to_object(info->root, "payload_open", "OPEN");
+	hass_add_string_to_object(info->root, "payload_close", "CLOSE");
+	hass_add_string_to_object(info->root, "payload_stop", "STOP");
+	hass_add_string_to_object(info->root, "state_open", "open");
+	hass_add_string_to_object(info->root, "state_closed", "closed");
 
 	sprintf(info->channel, "cover/%s/config", info->unique_id);
 	return info;
@@ -384,8 +394,8 @@ HassDeviceInfo* hass_createSelectEntityIndexedCustom(int index, const char* stat
 	// one `name`, and do not re-add unique_id - Home Assistant derives it from
 	// uniq_id and would overwrite anything added here anyway.
 	cJSON_ReplaceItemInObject(info->root, "name", cJSON_CreateString(title));
-	cJSON_AddStringToObject(info->root, "state_topic", state_topic);
-	cJSON_AddStringToObject(info->root, "command_topic", command_topic);
+	hass_add_string_to_object(info->root, "state_topic", state_topic);
+	hass_add_string_to_object(info->root, "command_topic", command_topic);
 
 	cJSON* select_options = cJSON_CreateArray();
 	for (int i = 0; i < numoptions; i++) {
@@ -393,8 +403,8 @@ HassDeviceInfo* hass_createSelectEntityIndexedCustom(int index, const char* stat
 	}
 	cJSON_AddItemToObject(info->root, "options", select_options);
 
-	cJSON_AddStringToObject(info->root, "value_template", value_template);
-	cJSON_AddStringToObject(info->root, "command_template", command_template);
+	hass_add_string_to_object(info->root, "value_template", value_template);
+	hass_add_string_to_object(info->root, "command_template", command_template);
 
 	// Availability is already published by hass_init_device_info as avty_t, which
 	// Home Assistant expands to availability_topic. Re-adding it here duplicated
@@ -417,13 +427,13 @@ HassDeviceInfo* hass_createHVAC(float min, float max, float step, const char **f
 	cJSON_ReplaceItemInObject(info->root, "name", cJSON_CreateString("Smart Thermostat"));
 
 	// Set temperature unit
-	cJSON_AddStringToObject(info->root, "temperature_unit", "C");
+	hass_add_string_to_object(info->root, "temperature_unit", "C");
 
 	// Set temperature topics
-	cJSON_AddStringToObject(info->root, "current_temperature_topic", "~/CurrentTemperature/get");
+	hass_add_string_to_object(info->root, "current_temperature_topic", "~/CurrentTemperature/get");
 	sprintf(g_hassBuffer, "cmnd/%s/TargetTemperature", CFG_GetMQTTClientId());
-	cJSON_AddStringToObject(info->root, "temperature_command_topic", g_hassBuffer);
-	cJSON_AddStringToObject(info->root, "temperature_state_topic", "~/TargetTemperature/get");
+	hass_add_string_to_object(info->root, "temperature_command_topic", g_hassBuffer);
+	hass_add_string_to_object(info->root, "temperature_state_topic", "~/TargetTemperature/get");
 
 	// Set temperature range and step
 	cJSON_AddNumberToObject(info->root, "min_temp", min);
@@ -431,9 +441,9 @@ HassDeviceInfo* hass_createHVAC(float min, float max, float step, const char **f
 	cJSON_AddNumberToObject(info->root, "temp_step", step);
 
 	// Set mode topics
-	cJSON_AddStringToObject(info->root, "mode_state_topic", "~/ACMode/get");
+	hass_add_string_to_object(info->root, "mode_state_topic", "~/ACMode/get");
 	sprintf(g_hassBuffer, "cmnd/%s/ACMode", CFG_GetMQTTClientId());
-	cJSON_AddStringToObject(info->root, "mode_command_topic", g_hassBuffer);
+	hass_add_string_to_object(info->root, "mode_command_topic", g_hassBuffer);
 
 	// Add supported modes
 	cJSON* modes = cJSON_CreateArray();
@@ -446,9 +456,9 @@ HassDeviceInfo* hass_createHVAC(float min, float max, float step, const char **f
 
 	if (fanOptions && numFanOptions) {
 		// Add fan mode topics
-		cJSON_AddStringToObject(info->root, "fan_mode_state_topic", "~/FanMode/get");
+		hass_add_string_to_object(info->root, "fan_mode_state_topic", "~/FanMode/get");
 		sprintf(g_hassBuffer, "cmnd/%s/FanMode", CFG_GetMQTTClientId());
-		cJSON_AddStringToObject(info->root, "fan_mode_command_topic", g_hassBuffer);
+		hass_add_string_to_object(info->root, "fan_mode_command_topic", g_hassBuffer);
 
 		// Add supported fan modes
 		cJSON* fan_modes = cJSON_CreateArray();
@@ -460,9 +470,9 @@ HassDeviceInfo* hass_createHVAC(float min, float max, float step, const char **f
 	}
 	if (numSwingHOptions) {
 		// Add Swing Horizontal
-		cJSON_AddStringToObject(info->root, "swing_horizontal_mode_state_topic", "~/SwingH/get");
+		hass_add_string_to_object(info->root, "swing_horizontal_mode_state_topic", "~/SwingH/get");
 		sprintf(g_hassBuffer, "cmnd/%s/SwingH", CFG_GetMQTTClientId());
-		cJSON_AddStringToObject(info->root, "swing_horizontal_mode_command_topic", g_hassBuffer);
+		hass_add_string_to_object(info->root, "swing_horizontal_mode_command_topic", g_hassBuffer);
 
 		cJSON* swingH_modes = cJSON_CreateArray();
 		for (int i = 0; i < numSwingHOptions; i++) {
@@ -473,9 +483,9 @@ HassDeviceInfo* hass_createHVAC(float min, float max, float step, const char **f
 	}
 	if (numSwingOptions) {
 		// Add Swing Vertical
-		cJSON_AddStringToObject(info->root, "swing_mode_state_topic", "~/SwingV/get");
+		hass_add_string_to_object(info->root, "swing_mode_state_topic", "~/SwingV/get");
 		sprintf(g_hassBuffer, "cmnd/%s/SwingV", CFG_GetMQTTClientId());
-		cJSON_AddStringToObject(info->root, "swing_mode_command_topic", g_hassBuffer);
+		hass_add_string_to_object(info->root, "swing_mode_command_topic", g_hassBuffer);
 
 		cJSON* swing_modes = cJSON_CreateArray();
 		for (int i = 0; i < numSwingOptions; i++) {
@@ -506,26 +516,26 @@ HassDeviceInfo* hass_createShutter(int index) {
 
 	//cJSON_AddStringToObject(info->root, "name", title);
 	//cJSON_AddStringToObject(info->root, "unique_id", title);
-	cJSON_AddStringToObject(info->root, "device_class", "garage");
+	hass_add_string_to_object(info->root, "device_class", "garage");
 
 	if (0) {
 		sprintf(buffer, "~/shutterState%i/get", index);
-		cJSON_AddStringToObject(info->root, "state_topic", buffer);
+		hass_add_string_to_object(info->root, "state_topic", buffer);
 	}
 	sprintf(buffer, "cmnd/%s/ShutterMove%d", CFG_GetMQTTClientId(), index);
-	cJSON_AddStringToObject(info->root, "command_topic", buffer);
+	hass_add_string_to_object(info->root, "command_topic", buffer);
 
-	cJSON_AddStringToObject(info->root, "state_open", "open");
-	cJSON_AddStringToObject(info->root, "state_closed", "closed");
-	cJSON_AddStringToObject(info->root, "payload_open", "OPEN");
-	cJSON_AddStringToObject(info->root, "payload_close", "CLOSE");
-	cJSON_AddStringToObject(info->root, "payload_stop", "STOP");
+	hass_add_string_to_object(info->root, "state_open", "open");
+	hass_add_string_to_object(info->root, "state_closed", "closed");
+	hass_add_string_to_object(info->root, "payload_open", "OPEN");
+	hass_add_string_to_object(info->root, "payload_close", "CLOSE");
+	hass_add_string_to_object(info->root, "payload_stop", "STOP");
 
 	if (1) {
 		sprintf(buffer, "~/shutterPos%i/get", index);
-		cJSON_AddStringToObject(info->root, "position_topic", buffer);
+		hass_add_string_to_object(info->root, "position_topic", buffer);
 		sprintf(buffer, "cmnd/%s/ShutterMove%d", CFG_GetMQTTClientId(), index);
-		cJSON_AddStringToObject(info->root, "set_position_topic", buffer);
+		hass_add_string_to_object(info->root, "set_position_topic", buffer);
 
 		cJSON_AddNumberToObject(info->root, "position_open", 100);
 		cJSON_AddNumberToObject(info->root, "position_closed", 0);
@@ -682,8 +692,8 @@ HassDeviceInfo* hass_init_device_info(ENTITY_TYPE type, int index, const char* p
 			strcat(g_hassBuffer, "_");
 		strcat(g_hassBuffer, title);
 	}
-	cJSON_AddStringToObject(info->root, "name", g_hassBuffer);
-	cJSON_AddStringToObject(info->root, "~", CFG_GetMQTTClientId());      //base topic
+	hass_add_string_to_object(info->root, "name", g_hassBuffer);
+	hass_add_string_to_object(info->root, "~", CFG_GetMQTTClientId());      //base topic
 	// remove availability information for sensor to keep last value visible on Home Assistant
 	bool flagavty = false;
 	flagavty = CFG_HasFlag(OBK_FLAG_NOT_PUBLISH_AVAILABILITY);
@@ -693,17 +703,17 @@ HassDeviceInfo* hass_init_device_info(ENTITY_TYPE type, int index, const char* p
 #endif
 	{
 		if (!flagavty) {
-			cJSON_AddStringToObject(info->root, "avty_t", "~/connected");   //availability_topic, `online` value is broadcasted
+			hass_add_string_to_object(info->root, "avty_t", "~/connected");   //availability_topic, `online` value is broadcasted
 		}
 	}
 
 	if (!isSensor && type != HASS_TEXTFIELD && type != HASS_GARAGE) {	//Sensors (except binary_sensor) don't use payload 
 		if(type == HASS_BUTTON) {
-			cJSON_AddStringToObject(info->root, "payload_press", payload_on);
+			hass_add_string_to_object(info->root, "payload_press", payload_on);
 		}
 		else if(type != HASS_TEXTFIELD){
-			cJSON_AddStringToObject(info->root, "pl_on", payload_on);    //payload_on
-			cJSON_AddStringToObject(info->root, "pl_off", payload_off);   //payload_off	
+			hass_add_string_to_object(info->root, "pl_on", payload_on);    //payload_on
+			hass_add_string_to_object(info->root, "pl_off", payload_off);   //payload_off
 		}
 	}
 
@@ -711,10 +721,10 @@ HassDeviceInfo* hass_init_device_info(ENTITY_TYPE type, int index, const char* p
 		// Sorry, you can't do that on stack
 		//char value_template[1024];
 		CMD_GenEnumValueTemplate(g_enums[index], g_hassBuffer, sizeof(g_hassBuffer));
-		cJSON_AddStringToObject(info->root, "value_template", g_hassBuffer);
+		hass_add_string_to_object(info->root, "value_template", g_hassBuffer);
 	}
 
-	cJSON_AddStringToObject(info->root, "uniq_id", info->unique_id);  //unique_id
+	hass_add_string_to_object(info->root, "uniq_id", info->unique_id);  //unique_id
 	cJSON_AddNumberToObject(info->root, "qos", 1);
 
 	addLogAdv(LOG_DEBUG, LOG_FEATURE_HASS, "root=%p", info->root);
@@ -726,15 +736,15 @@ HassDeviceInfo* hass_init_textField_info(int index) {
 	info = hass_init_device_info(HASS_TEXTFIELD, index, NULL, NULL, 0, NULL);
 
 	sprintf(g_hassBuffer, "~/%i/get", index);
-	cJSON_AddStringToObject(info->root, "stat_t", g_hassBuffer);   //state_topic
+	hass_add_string_to_object(info->root, "stat_t", g_hassBuffer);   //state_topic
 
 	sprintf(g_hassBuffer, "~/%i/set", index);
-	cJSON_AddStringToObject(info->root, "cmd_t", g_hassBuffer);    //command_topic
+	hass_add_string_to_object(info->root, "cmd_t", g_hassBuffer);    //command_topic
 
-	cJSON_AddStringToObject(info->root, "platform", "mqtt");       // required by HA
-	cJSON_AddStringToObject(info->root, "mode", "text");           // optional, default is "text"
+	hass_add_string_to_object(info->root, "platform", "mqtt");       // required by HA
+	hass_add_string_to_object(info->root, "mode", "text");           // optional, default is "text"
 	cJSON_AddBoolToObject(info->root, "ret", true);                // retain = true, optional
-	cJSON_AddStringToObject(info->root, "entity_category", "config"); // optional, makes it a config-type field
+	hass_add_string_to_object(info->root, "entity_category", "config"); // optional, makes it a config-type field
 
 	return info;
 }
@@ -758,9 +768,9 @@ HassDeviceInfo* hass_createToggle(const char *label, const char *stateTopic, con
 	sprintf(info->channel, "switch/%s/config", uniq_id);
 	STR_ReplaceWhiteSpacesWithUnderscore(info->channel);
 
-	cJSON_AddStringToObject(info->root, "stat_t", stateTopic);
+	hass_add_string_to_object(info->root, "stat_t", stateTopic);
 	sprintf(g_hassBuffer, "cmnd/%s/%s", CFG_GetMQTTClientId(), command);
-	cJSON_AddStringToObject(info->root, "cmd_t", g_hassBuffer);
+	hass_add_string_to_object(info->root, "cmd_t", g_hassBuffer);
 
 	return info;
 }
@@ -779,9 +789,9 @@ HassDeviceInfo* hass_init_relay_device_info(int index, ENTITY_TYPE type, bool bT
 	}
 
 	sprintf(g_hassBuffer, "~/%i/get", index);
-	cJSON_AddStringToObject(info->root, "stat_t", g_hassBuffer);   //state_topic
+	hass_add_string_to_object(info->root, "stat_t", g_hassBuffer);   //state_topic
 	sprintf(g_hassBuffer, "~/%i/set", index);
-	cJSON_AddStringToObject(info->root, "cmd_t", g_hassBuffer);    //command_topic
+	hass_add_string_to_object(info->root, "cmd_t", g_hassBuffer);    //command_topic
 
 	return info;
 }
@@ -802,12 +812,12 @@ HassDeviceInfo* hass_init_light_device_info(ENTITY_TYPE type) {
 	switch (type) {
 	case LIGHT_RGBCW:
 	case LIGHT_RGB:
-		cJSON_AddStringToObject(info->root, "rgb_cmd_tpl", "{{'#%02x%02x%02x0000'|format(red,green,blue)}}");  //rgb_command_template
-		cJSON_AddStringToObject(info->root, "rgb_val_tpl", "{{ value[0:2]|int(base=16) }},{{ value[2:4]|int(base=16) }},{{ value[4:6]|int(base=16) }}");  //rgb_value_template
+		hass_add_string_to_object(info->root, "rgb_cmd_tpl", "{{'#%02x%02x%02x0000'|format(red,green,blue)}}");  //rgb_command_template
+		hass_add_string_to_object(info->root, "rgb_val_tpl", "{{ value[0:2]|int(base=16) }},{{ value[2:4]|int(base=16) }},{{ value[4:6]|int(base=16) }}");  //rgb_value_template
 
-		cJSON_AddStringToObject(info->root, "rgb_stat_t", "~/led_basecolor_rgb/get"); //rgb_state_topic
+		hass_add_string_to_object(info->root, "rgb_stat_t", "~/led_basecolor_rgb/get"); //rgb_state_topic
 		sprintf(g_hassBuffer, "cmnd/%s/led_basecolor_rgb", clientId);
-		cJSON_AddStringToObject(info->root, "rgb_cmd_t", g_hassBuffer);  //rgb_command_topic
+		hass_add_string_to_object(info->root, "rgb_cmd_t", g_hassBuffer);  //rgb_command_topic
 		break;
 
 	case LIGHT_ON_OFF:
@@ -821,7 +831,7 @@ HassDeviceInfo* hass_init_light_device_info(ENTITY_TYPE type) {
 		//Using `last` (the default) will send any style (brightness, color, etc) topics first and then a payload_on to the command_topic. 
 		//Using `first` will send the payload_on and then any style topics. 
 		//Using `brightness` will only send brightness commands instead of the payload_on to turn the light on.
-		cJSON_AddStringToObject(info->root, "on_cmd_type", "first");	//on_command_type
+		hass_add_string_to_object(info->root, "on_cmd_type", "first");	//on_command_type
 		break;
 
 	default:
@@ -830,33 +840,33 @@ HassDeviceInfo* hass_init_light_device_info(ENTITY_TYPE type) {
 
 	if ((type == LIGHT_PWMCW) || (type == LIGHT_RGBCW)) {
 		sprintf(g_hassBuffer, "cmnd/%s/led_temperature", clientId);
-		cJSON_AddStringToObject(info->root, "clr_temp_cmd_t", g_hassBuffer);    //color_temp_command_topic
+		hass_add_string_to_object(info->root, "clr_temp_cmd_t", g_hassBuffer);    //color_temp_command_topic
 
-		cJSON_AddStringToObject(info->root, "clr_temp_stat_t", "~/led_temperature/get");    //color_temp_state_topic
+		hass_add_string_to_object(info->root, "clr_temp_stat_t", "~/led_temperature/get");    //color_temp_state_topic
 
 		sprintf(g_hassBuffer, "%.0f", led_temperature_min);
-		cJSON_AddStringToObject(info->root, "min_mirs", g_hassBuffer);    //min_mireds
+		hass_add_string_to_object(info->root, "min_mirs", g_hassBuffer);    //min_mireds
 
 		sprintf(g_hassBuffer, "%.0f", led_temperature_max);
-		cJSON_AddStringToObject(info->root, "max_mirs", g_hassBuffer);    //max_mireds
+		hass_add_string_to_object(info->root, "max_mirs", g_hassBuffer);    //max_mireds
 	}
 
-	cJSON_AddStringToObject(info->root, "stat_t", "~/led_enableAll/get");  //state_topic
+	hass_add_string_to_object(info->root, "stat_t", "~/led_enableAll/get");  //state_topic
 	sprintf(g_hassBuffer, "cmnd/%s/led_enableAll", clientId);
-	cJSON_AddStringToObject(info->root, "cmd_t", g_hassBuffer);  //command_topic
+	hass_add_string_to_object(info->root, "cmd_t", g_hassBuffer);  //command_topic
 
-	cJSON_AddStringToObject(info->root, "bri_stat_t", "~/led_dimmer/get");  //brightness_state_topic
+	hass_add_string_to_object(info->root, "bri_stat_t", "~/led_dimmer/get");  //brightness_state_topic
 	sprintf(g_hassBuffer, "cmnd/%s/led_dimmer", clientId);
-	cJSON_AddStringToObject(info->root, "bri_cmd_t", g_hassBuffer);  //brightness_command_topic
+	hass_add_string_to_object(info->root, "bri_cmd_t", g_hassBuffer);  //brightness_command_topic
 
 	cJSON_AddNumberToObject(info->root, "bri_scl", brightness_scale);	//brightness_scale
 
 #if ENABLE_DRIVER_PIXELANIM
 	if((DRV_IsRunning("SM16703P") || DRV_IsRunning("DMX")) && DRV_IsRunning("PixelAnim"))
 	{
-		cJSON_AddStringToObject(info->root, "fx_stat_t", "~/currentAnim/get");
+		hass_add_string_to_object(info->root, "fx_stat_t", "~/currentAnim/get");
 		sprintf(g_hassBuffer, "cmnd/%s/anim", CFG_GetMQTTClientId());
-		cJSON_AddStringToObject(info->root, "fx_cmd_t", g_hassBuffer);
+		hass_add_string_to_object(info->root, "fx_cmd_t", g_hassBuffer);
 
 		char entry[64];
 		cJSON* fxmodes = cJSON_CreateArray();
@@ -896,7 +906,7 @@ HassDeviceInfo* hass_init_binary_sensor_device_info(int index, bool bInverse) {
 	HassDeviceInfo* info = hass_init_device_info(BINARY_SENSOR, index, payload_on, payload_off, 0, NULL);
 
 	sprintf(g_hassBuffer, "~/%i/get", index);
-	cJSON_AddStringToObject(info->root, "stat_t", g_hassBuffer);   //state_topic
+	hass_add_string_to_object(info->root, "stat_t", g_hassBuffer);   //state_topic
 
 	return info;
 }
@@ -922,29 +932,29 @@ HassDeviceInfo* hass_init_energy_sensor_device_info(int index, int asensdataseti
 	if (index == OBK_FREQUENCY && !BL_HasEnergySensorReadingEx(asensdatasetix, index)) return info;
 	info = hass_init_device_info(ENERGY_METER_SENSOR, index, NULL, NULL, asensdatasetix, NULL);
 
-	cJSON_AddStringToObject(info->root, "dev_cla", DRV_GetEnergySensorNamesEx(asensdatasetix,index)->hass_dev_class);   //device_class=voltage,current,power, energy, timestamp
+	hass_add_string_to_object(info->root, "dev_cla", DRV_GetEnergySensorNamesEx(asensdatasetix,index)->hass_dev_class);   //device_class=voltage,current,power, energy, timestamp
 	//20241024 XJIKKA unit_of_meas is set bellow (was set twice)
 	//cJSON_AddStringToObject(info->root, "unit_of_meas", DRV_GetEnergySensorNames(index)->units);   //unit_of_measurement. Sets as empty string if not present. HA doesn't seem to mind
 	sprintf(g_hassBuffer, "~/%s/get", DRV_GetEnergySensorNamesEx(asensdatasetix, index)->name_mqtt);
-	cJSON_AddStringToObject(info->root, "stat_t", g_hassBuffer);
+	hass_add_string_to_object(info->root, "stat_t", g_hassBuffer);
 
 	if (!strcmp(DRV_GetEnergySensorNamesEx(asensdatasetix, index)->hass_dev_class, "energy")) {
 		//state_class can be measurement, total or total_increasing. Energy values should be total_increasing.
-		cJSON_AddStringToObject(info->root, "stat_cla", "total_increasing");
-		cJSON_AddStringToObject(info->root, "unit_of_meas", CFG_HasFlag(OBK_FLAG_MQTT_ENERGY_IN_KWH) ? "kWh" : "Wh");
+		hass_add_string_to_object(info->root, "stat_cla", "total_increasing");
+		hass_add_string_to_object(info->root, "unit_of_meas", CFG_HasFlag(OBK_FLAG_MQTT_ENERGY_IN_KWH) ? "kWh" : "Wh");
 	} else {
 		//20241024 XJIKKA skip measurement for timestamp - HASS log:
 		//HASS:	energy_clear_date (<class 'homeassistant.components.mqtt.sensor.MqttSensor'>) is using state class 'measurement' 
 		//		which is impossible considering device class ('timestamp') it is using; expected None; 
 		if (strcmp(DRV_GetEnergySensorNamesEx(asensdatasetix, index)->hass_dev_class,"timestamp")) {
-			cJSON_AddStringToObject(info->root, "stat_cla", "measurement");
+			hass_add_string_to_object(info->root, "stat_cla", "measurement");
 		}
 		//20241024 XJIKKA if unit is not set (drv_bl_shared.c @ "power_factor"), mqtt value unit_of_meas was empty - HASS log:
 		//HASS:	sensor...power_factor is using native unit of measurement '' which is not a valid unit 
 		//		for the device class ('power_factor') it is using; expected one of ['no unit of measurement', '%']; 
 		//solution is to skip empty 
 		if (strlen(DRV_GetEnergySensorNamesEx(asensdatasetix, index)->units)>0) {
-			cJSON_AddStringToObject(info->root, "unit_of_meas", DRV_GetEnergySensorNames(index)->units);
+			hass_add_string_to_object(info->root, "unit_of_meas", DRV_GetEnergySensorNames(index)->units);
 		}
 	}
 	// if (index == OBK_CONSUMPTION_STATS) { //hide this as its not working anyway at present
@@ -959,13 +969,13 @@ HassDeviceInfo* hass_init_button_device_info(char* title,char* cmd_id, char* pre
 	const char* clientId = CFG_GetMQTTClientId();
 	info = hass_init_device_info(HASS_BUTTON, 0, press_payload, NULL, 0, title);
 	if (type == HASS_CATEGORY_DIAGNOSTIC){
-		cJSON_AddStringToObject(info->root, "entity_category", "diagnostic");
+		hass_add_string_to_object(info->root, "entity_category", "diagnostic");
 	}
 	else {
-		cJSON_AddStringToObject(info->root, "entity_category", "config");
+		hass_add_string_to_object(info->root, "entity_category", "config");
 	}
 	sprintf(g_hassBuffer, "cmnd/%s/%s", clientId, cmd_id);
-	cJSON_AddStringToObject(info->root, "command_topic", g_hassBuffer);
+	hass_add_string_to_object(info->root, "command_topic", g_hassBuffer);
 	return info;
 }
 
@@ -1002,14 +1012,14 @@ HassDeviceInfo* hass_init_light_singleColor_onChannels(int toggle, int dimmer, i
 	dev_info = hass_init_device_info(LIGHT_PWM, toggle, "1", "0", 0, NULL);
 
 	sprintf(g_hassBuffer, "~/%i/get", toggle);
-	cJSON_AddStringToObject(dev_info->root, "stat_t", g_hassBuffer);  //state_topic
+	hass_add_string_to_object(dev_info->root, "stat_t", g_hassBuffer);  //state_topic
 	sprintf(g_hassBuffer, "~/%i/set", toggle);
-	cJSON_AddStringToObject(dev_info->root, "cmd_t", g_hassBuffer);  //command_topic
+	hass_add_string_to_object(dev_info->root, "cmd_t", g_hassBuffer);  //command_topic
 
 	sprintf(g_hassBuffer, "~/%i/get", dimmer);
-	cJSON_AddStringToObject(dev_info->root, "bri_stat_t", g_hassBuffer);  //brightness_state_topic
+	hass_add_string_to_object(dev_info->root, "bri_stat_t", g_hassBuffer);  //brightness_state_topic
 	sprintf(g_hassBuffer, "~/%i/set", dimmer);
-	cJSON_AddStringToObject(dev_info->root, "bri_cmd_t", g_hassBuffer);  //brightness_command_topic
+	hass_add_string_to_object(dev_info->root, "bri_cmd_t", g_hassBuffer);  //brightness_command_topic
 
 	cJSON_AddNumberToObject(dev_info->root, "bri_scl", brightness_scale);	//brightness_scale
 
@@ -1027,201 +1037,201 @@ HassDeviceInfo* hass_init_sensor_device_info(ENTITY_TYPE type, int channel, int 
 	switch (type) {
 	case HASS_PERCENT:
 		// backlog setChannelType 5 Percent; scheduleHADiscovery
-		cJSON_AddStringToObject(info->root, "unit_of_meas", "%");
-		cJSON_AddStringToObject(info->root, "stat_cla", "measurement");
+		hass_add_string_to_object(info->root, "unit_of_meas", "%");
+		hass_add_string_to_object(info->root, "stat_cla", "measurement");
 
 		// State topic for reading the percentage value
 		sprintf(g_hassBuffer, "~/%d/get", channel);
-		cJSON_AddStringToObject(info->root, "stat_t", g_hassBuffer);
+		hass_add_string_to_object(info->root, "stat_t", g_hassBuffer);
 
 		// Command topic for writing the percentage value
 		sprintf(g_hassBuffer, "~/%d/set", channel);
-		cJSON_AddStringToObject(info->root, "cmd_t", g_hassBuffer);
+		hass_add_string_to_object(info->root, "cmd_t", g_hassBuffer);
 
 		// Value template to ensure the value is between 0 and 100
 		//cJSON_AddStringToObject(info->root, "val_tpl", "{{ value | float | round(0) | max(0) | min(100) }}");
 
 
 		// Add number-specific properties for the slider
-		cJSON_AddStringToObject(info->root, "mode", "slider"); // Use slider mode in HA
+		hass_add_string_to_object(info->root, "mode", "slider"); // Use slider mode in HA
 		cJSON_AddNumberToObject(info->root, "min", 0);        // Minimum value
 		cJSON_AddNumberToObject(info->root, "max", 100);      // Maximum value
 		cJSON_AddNumberToObject(info->root, "step", 1);       // Step value for slider
 		break;
 	case TEMPERATURE_SENSOR:
-		cJSON_AddStringToObject(info->root, "dev_cla", "temperature");
-		cJSON_AddStringToObject(info->root, "unit_of_meas", "°C");
+		hass_add_string_to_object(info->root, "dev_cla", "temperature");
+		hass_add_string_to_object(info->root, "unit_of_meas", "°C");
 
 		sprintf(g_hassBuffer, "~/%d/get", channel);
-		cJSON_AddStringToObject(info->root, "stat_t", g_hassBuffer);
+		hass_add_string_to_object(info->root, "stat_t", g_hassBuffer);
 		break;
 	case HUMIDITY_SENSOR:
-		cJSON_AddStringToObject(info->root, "dev_cla", "humidity");
-		cJSON_AddStringToObject(info->root, "unit_of_meas", "%");
+		hass_add_string_to_object(info->root, "dev_cla", "humidity");
+		hass_add_string_to_object(info->root, "unit_of_meas", "%");
 		sprintf(g_hassBuffer, "~/%d/get", channel);
-		cJSON_AddStringToObject(info->root, "stat_t", g_hassBuffer);
+		hass_add_string_to_object(info->root, "stat_t", g_hassBuffer);
 		break;
 	case SMOKE_SENSOR:
 		// there is no "smoke" class!
 		//cJSON_AddStringToObject(info->root, "dev_cla", "smoke");
-		cJSON_AddStringToObject(info->root, "unit_of_meas", "%");
+		hass_add_string_to_object(info->root, "unit_of_meas", "%");
 		sprintf(g_hassBuffer, "~/%d/get", channel);
-		cJSON_AddStringToObject(info->root, "stat_t", g_hassBuffer);
+		hass_add_string_to_object(info->root, "stat_t", g_hassBuffer);
 		break;
 	case CO2_SENSOR:
-		cJSON_AddStringToObject(info->root, "dev_cla", "carbon_dioxide");
-		cJSON_AddStringToObject(info->root, "unit_of_meas", "ppm");
+		hass_add_string_to_object(info->root, "dev_cla", "carbon_dioxide");
+		hass_add_string_to_object(info->root, "unit_of_meas", "ppm");
 		sprintf(g_hassBuffer, "~/%d/get", channel);
-		cJSON_AddStringToObject(info->root, "stat_t", g_hassBuffer);
+		hass_add_string_to_object(info->root, "stat_t", g_hassBuffer);
 		break; 
 	case PRESSURE_SENSOR:
-		cJSON_AddStringToObject(info->root, "dev_cla", "pressure");
-		cJSON_AddStringToObject(info->root, "unit_of_meas", "hPa");
+		hass_add_string_to_object(info->root, "dev_cla", "pressure");
+		hass_add_string_to_object(info->root, "unit_of_meas", "hPa");
 		sprintf(g_hassBuffer, "~/%d/get", channel);
-		cJSON_AddStringToObject(info->root, "stat_t", g_hassBuffer);
+		hass_add_string_to_object(info->root, "stat_t", g_hassBuffer);
 		break;
 	case TVOC_SENSOR:
-		cJSON_AddStringToObject(info->root, "dev_cla", "volatile_organic_compounds");
-		cJSON_AddStringToObject(info->root, "unit_of_meas", "ppb");
+		hass_add_string_to_object(info->root, "dev_cla", "volatile_organic_compounds");
+		hass_add_string_to_object(info->root, "unit_of_meas", "ppb");
 		sprintf(g_hassBuffer, "~/%d/get", channel);
-		cJSON_AddStringToObject(info->root, "stat_t", g_hassBuffer);
+		hass_add_string_to_object(info->root, "stat_t", g_hassBuffer);
 		break;
 	case ILLUMINANCE_SENSOR:
-		cJSON_AddStringToObject(info->root, "dev_cla", "illuminance");
-		cJSON_AddStringToObject(info->root, "unit_of_meas", "lx");
+		hass_add_string_to_object(info->root, "dev_cla", "illuminance");
+		hass_add_string_to_object(info->root, "unit_of_meas", "lx");
 		sprintf(g_hassBuffer, "~/%d/get", channel);
-		cJSON_AddStringToObject(info->root, "stat_t", g_hassBuffer);
+		hass_add_string_to_object(info->root, "stat_t", g_hassBuffer);
 		break;
 	case BATTERY_SENSOR:
-		cJSON_AddStringToObject(info->root, "dev_cla", "battery");
-		cJSON_AddStringToObject(info->root, "unit_of_meas", "%");
-		cJSON_AddStringToObject(info->root, "stat_t", "~/battery/get");
+		hass_add_string_to_object(info->root, "dev_cla", "battery");
+		hass_add_string_to_object(info->root, "unit_of_meas", "%");
+		hass_add_string_to_object(info->root, "stat_t", "~/battery/get");
 		break;
 	case BATTERY_CHANNEL_SENSOR:
-		cJSON_AddStringToObject(info->root, "dev_cla", "battery");
-		cJSON_AddStringToObject(info->root, "unit_of_meas", "%");
+		hass_add_string_to_object(info->root, "dev_cla", "battery");
+		hass_add_string_to_object(info->root, "unit_of_meas", "%");
 		sprintf(g_hassBuffer, "~/%d/get", channel);
-		cJSON_AddStringToObject(info->root, "stat_t", g_hassBuffer);
+		hass_add_string_to_object(info->root, "stat_t", g_hassBuffer);
 		break;
 	case BATTERY_VOLTAGE_SENSOR:
-		cJSON_AddStringToObject(info->root, "dev_cla", "voltage");
-		cJSON_AddStringToObject(info->root, "unit_of_meas", "mV");
-		cJSON_AddStringToObject(info->root, "stat_t", "~/voltage/get");
+		hass_add_string_to_object(info->root, "dev_cla", "voltage");
+		hass_add_string_to_object(info->root, "unit_of_meas", "mV");
+		hass_add_string_to_object(info->root, "stat_t", "~/voltage/get");
 		break;
 	case VOLTAGE_SENSOR:
-		cJSON_AddStringToObject(info->root, "dev_cla", "voltage");
-		cJSON_AddStringToObject(info->root, "unit_of_meas", "V");
+		hass_add_string_to_object(info->root, "dev_cla", "voltage");
+		hass_add_string_to_object(info->root, "unit_of_meas", "V");
 		sprintf(g_hassBuffer, "~/%d/get", channel);
-		cJSON_AddStringToObject(info->root, "stat_t", g_hassBuffer);
+		hass_add_string_to_object(info->root, "stat_t", g_hassBuffer);
 		break;
 	case CURRENT_SENSOR:
-		cJSON_AddStringToObject(info->root, "dev_cla", "current");
-		cJSON_AddStringToObject(info->root, "unit_of_meas", "A");
+		hass_add_string_to_object(info->root, "dev_cla", "current");
+		hass_add_string_to_object(info->root, "unit_of_meas", "A");
 		sprintf(g_hassBuffer, "~/%d/get", channel);
-		cJSON_AddStringToObject(info->root, "stat_t", g_hassBuffer);
+		hass_add_string_to_object(info->root, "stat_t", g_hassBuffer);
 		break;
 	case POWER_SENSOR:
-		cJSON_AddStringToObject(info->root, "dev_cla", "power");
-		cJSON_AddStringToObject(info->root, "unit_of_meas", "W");
+		hass_add_string_to_object(info->root, "dev_cla", "power");
+		hass_add_string_to_object(info->root, "unit_of_meas", "W");
 		sprintf(g_hassBuffer, "~/%d/get", channel);
-		cJSON_AddStringToObject(info->root, "stat_t", g_hassBuffer);
+		hass_add_string_to_object(info->root, "stat_t", g_hassBuffer);
 		break;
 	case ENERGY_SENSOR:
-		cJSON_AddStringToObject(info->root, "dev_cla", "energy");
-		cJSON_AddStringToObject(info->root, "unit_of_meas", "kWh");
+		hass_add_string_to_object(info->root, "dev_cla", "energy");
+		hass_add_string_to_object(info->root, "unit_of_meas", "kWh");
 		sprintf(g_hassBuffer, "~/%d/get", channel);
-		cJSON_AddStringToObject(info->root, "stat_cla", "total_increasing");
-		cJSON_AddStringToObject(info->root, "stat_t", g_hassBuffer);
+		hass_add_string_to_object(info->root, "stat_cla", "total_increasing");
+		hass_add_string_to_object(info->root, "stat_t", g_hassBuffer);
 		break;
 	case POWERFACTOR_SENSOR:
-		cJSON_AddStringToObject(info->root, "dev_cla", "power_factor");
+		hass_add_string_to_object(info->root, "dev_cla", "power_factor");
 		//cJSON_AddStringToObject(info->root, "unit_of_meas", "W");
 		sprintf(g_hassBuffer, "~/%d/get", channel);
-		cJSON_AddStringToObject(info->root, "stat_t", g_hassBuffer);
+		hass_add_string_to_object(info->root, "stat_t", g_hassBuffer);
 		break;
 	case FREQUENCY_SENSOR:
-		cJSON_AddStringToObject(info->root, "dev_cla", "frequency");
-		cJSON_AddStringToObject(info->root, "unit_of_meas", "Hz");
+		hass_add_string_to_object(info->root, "dev_cla", "frequency");
+		hass_add_string_to_object(info->root, "unit_of_meas", "Hz");
 		sprintf(g_hassBuffer, "~/%d/get", channel);
-		cJSON_AddStringToObject(info->root, "stat_t", g_hassBuffer);
+		hass_add_string_to_object(info->root, "stat_t", g_hassBuffer);
 		break;
 	case HASS_READONLYENUM:
 		sprintf(g_hassBuffer, "~/%d/get", channel);
-		cJSON_AddStringToObject(info->root, "stat_t", g_hassBuffer);
+		hass_add_string_to_object(info->root, "stat_t", g_hassBuffer);
 		// str sensor can't have state_class, so return before it gets set
 		return info;
 	case CUSTOM_SENSOR:
 		sprintf(g_hassBuffer, "~/%d/get", channel);
-		cJSON_AddStringToObject(info->root, "stat_t", g_hassBuffer);
+		hass_add_string_to_object(info->root, "stat_t", g_hassBuffer);
 		break;
 	case READONLYLOWMIDHIGH_SENSOR:
 		sprintf(g_hassBuffer, "~/%d/get", channel);
-		cJSON_AddStringToObject(info->root, "stat_t", g_hassBuffer);
-		cJSON_AddStringToObject(info->root, "val_tpl", g_template_lowMidHigh);
+		hass_add_string_to_object(info->root, "stat_t", g_hassBuffer);
+		hass_add_string_to_object(info->root, "val_tpl", g_template_lowMidHigh);
 		break;
 	case WATER_QUALITY_PH:
-		cJSON_AddStringToObject(info->root, "dev_cla", "ph");
+		hass_add_string_to_object(info->root, "dev_cla", "ph");
 		//cJSON_AddStringToObject(info->root, "unit_of_meas", "Ph");
 		sprintf(g_hassBuffer, "~/%d/get", channel);
-		cJSON_AddStringToObject(info->root, "stat_t", g_hassBuffer);
+		hass_add_string_to_object(info->root, "stat_t", g_hassBuffer);
 		break;
 	case WATER_QUALITY_ORP:
-		cJSON_AddStringToObject(info->root, "unit_of_meas", "mV");
+		hass_add_string_to_object(info->root, "unit_of_meas", "mV");
 		sprintf(g_hassBuffer, "~/%d/get", channel);
-		cJSON_AddStringToObject(info->root, "stat_t", g_hassBuffer);
+		hass_add_string_to_object(info->root, "stat_t", g_hassBuffer);
 		break;
 	case WATER_QUALITY_TDS:
-		cJSON_AddStringToObject(info->root, "unit_of_meas", "ppm");
+		hass_add_string_to_object(info->root, "unit_of_meas", "ppm");
 		sprintf(g_hassBuffer, "~/%d/get", channel);
-		cJSON_AddStringToObject(info->root, "stat_t", g_hassBuffer);
+		hass_add_string_to_object(info->root, "stat_t", g_hassBuffer);
 		break;
 	case HASS_TEMP:
-		cJSON_AddStringToObject(info->root, "dev_cla", "temperature");
-		cJSON_AddStringToObject(info->root, "stat_t", "~/temp");
-		cJSON_AddStringToObject(info->root, "unit_of_meas", "°C");
-		cJSON_AddStringToObject(info->root, "entity_category", "diagnostic");
+		hass_add_string_to_object(info->root, "dev_cla", "temperature");
+		hass_add_string_to_object(info->root, "stat_t", "~/temp");
+		hass_add_string_to_object(info->root, "unit_of_meas", "°C");
+		hass_add_string_to_object(info->root, "entity_category", "diagnostic");
 		break;
 	case HASS_RSSI:
-		cJSON_AddStringToObject(info->root, "dev_cla", "signal_strength");
-		cJSON_AddStringToObject(info->root, "stat_t", "~/rssi");
-		cJSON_AddStringToObject(info->root, "unit_of_meas", "dBm");
-		cJSON_AddStringToObject(info->root, "entity_category", "diagnostic");
+		hass_add_string_to_object(info->root, "dev_cla", "signal_strength");
+		hass_add_string_to_object(info->root, "stat_t", "~/rssi");
+		hass_add_string_to_object(info->root, "unit_of_meas", "dBm");
+		hass_add_string_to_object(info->root, "entity_category", "diagnostic");
 		break;
 	case HASS_UPTIME:
-		cJSON_AddStringToObject(info->root, "dev_cla", "duration");
-		cJSON_AddStringToObject(info->root, "stat_t", "~/uptime");
-		cJSON_AddStringToObject(info->root, "unit_of_meas", "s");
-		cJSON_AddStringToObject(info->root, "entity_category", "diagnostic");
-		cJSON_AddStringToObject(info->root, "stat_cla", "total_increasing");
+		hass_add_string_to_object(info->root, "dev_cla", "duration");
+		hass_add_string_to_object(info->root, "stat_t", "~/uptime");
+		hass_add_string_to_object(info->root, "unit_of_meas", "s");
+		hass_add_string_to_object(info->root, "entity_category", "diagnostic");
+		hass_add_string_to_object(info->root, "stat_cla", "total_increasing");
 		break;
 	case HASS_BUILD:
-		cJSON_AddStringToObject(info->root, "stat_t", "~/build");
-		cJSON_AddStringToObject(info->root, "entity_category", "diagnostic");
+		hass_add_string_to_object(info->root, "stat_t", "~/build");
+		hass_add_string_to_object(info->root, "entity_category", "diagnostic");
 		break;
 	case HASS_SSID:
-		cJSON_AddStringToObject(info->root, "stat_t", "~/ssid");
-		cJSON_AddStringToObject(info->root, "entity_category", "diagnostic");
-		cJSON_AddStringToObject(info->root, "icon", "mdi:access-point-network");
+		hass_add_string_to_object(info->root, "stat_t", "~/ssid");
+		hass_add_string_to_object(info->root, "entity_category", "diagnostic");
+		hass_add_string_to_object(info->root, "icon", "mdi:access-point-network");
 		break;
 	case HASS_IP:
-		cJSON_AddStringToObject(info->root, "stat_t", "~/ip");
-		cJSON_AddStringToObject(info->root, "entity_category", "diagnostic");
-		cJSON_AddStringToObject(info->root, "icon", "mdi:ip-network");
+		hass_add_string_to_object(info->root, "stat_t", "~/ip");
+		hass_add_string_to_object(info->root, "entity_category", "diagnostic");
+		hass_add_string_to_object(info->root, "icon", "mdi:ip-network");
 		break;
 	default:
 		sprintf(g_hassBuffer, "~/%d/get", channel);
-		cJSON_AddStringToObject(info->root, "stat_t", g_hassBuffer);
+		hass_add_string_to_object(info->root, "stat_t", g_hassBuffer);
 		return NULL;
 	}
 
 	if (type != READONLYLOWMIDHIGH_SENSOR && type != HASS_BUILD && type != HASS_SSID && type != HASS_IP && !cJSON_HasObjectItem(info->root, "stat_cla")) {
-		cJSON_AddStringToObject(info->root, "stat_cla", "measurement");
+		hass_add_string_to_object(info->root, "stat_cla", "measurement");
 	}
 
 
 	if (decPlaces != -1 && decOffset != -1 && divider != -1 && type != HASS_PERCENT) {
 		//https://www.home-assistant.io/integrations/sensor.mqtt/ refers to value_template (val_tpl)
-		cJSON_AddStringToObject(info->root, "val_tpl", hass_generate_multiplyAndRound_template(decPlaces, decOffset, divider));
+		hass_add_string_to_object(info->root, "val_tpl", hass_generate_multiplyAndRound_template(decPlaces, decOffset, divider));
 	}
 
 	return info;
