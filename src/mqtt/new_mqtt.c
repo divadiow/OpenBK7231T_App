@@ -2626,7 +2626,7 @@ void MQTT_QueuePublishWithCommand(const char* topic, const char* channel, const 
 	//memory fragmentation. The total queue length is limited to MQTT_MAX_QUEUE_SIZE.
 
 	slot = &g_MqttPublishQueueHead;
-	while (*slot != NULL && !MQTT_QUEUE_ITEM_IS_REUSABLE(*slot)) {
+	while (*slot != NULL && !MQTT_QUEUE_ITEM_IS_REUSABLE((*slot))) {
 		slot = &(*slot)->next;
 	}
 	newItem = *slot;
