@@ -66,7 +66,15 @@ commandResult_t SetTimeZoneOfs(const void *context, const char *cmd, const char 
 			arg++;
 			useSign = -1;
 		}
-		sscanf(arg, "%i:%i", &a, &b);
+		char *end;
+		a = (int)strtol(arg, &end, 0);
+		b = 0;
+		if (end != arg && *end == ':') {
+			const char *minutes = end + 1;
+			long parsedMinutes = strtol(minutes, &end, 0);
+			if (end != minutes)
+				b = (int)parsedMinutes;
+		}
 		g_UTCoffset = useSign * (a * 60 * 60 + b * 60);
 	}
 	else {

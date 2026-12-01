@@ -22,20 +22,21 @@ static int tok_flags = 0;
 #define g_bAllowExpand (!(tok_flags&TOKENIZER_DONT_EXPAND))
 
 int str_to_ip(const char *s, byte *ip) {
-#if PLATFORM_W600 || PLATFORM_LN882H || PLATFORM_REALTEK || PLATFORM_ECR6600 || PLATFORM_TR6260 \
- || PLATFORM_XRADIO || PLATFORM_TXW81X || PLATFORM_LN8825 || PLATFORM_ESP8266 || PLATFORM_ESPIDF || PLATFORM_GD32VW553 || PLATFORM_MT7687
-	// %hhu is a C99 thing, and newlib-nano/mculib don't support it
-	int tmp_ip[4];
-	int res; 
-	res = sscanf(s, IP_STRING_FORMAT, &tmp_ip[0], &tmp_ip[1], &tmp_ip[2], &tmp_ip[3]);
-	ip[0]=tmp_ip[0];
-	ip[1]=tmp_ip[1];
-	ip[2]=tmp_ip[2];
-	ip[3]=tmp_ip[3];
-	return res;
-#else
-	return sscanf(s, IP_STRING_FORMAT, &ip[0], &ip[1], &ip[2], &ip[3]);
-#endif
+	int count = 0;
+	int i;
+	for (i = 0; i < 4; i++) {
+		char *end;
+		unsigned long value = strtoul(s, &end, 10);
+		if (end == s)
+			break;
+		ip[i] = (byte)value;
+		count++;
+		s = end;
+		if (i == 3 || *s != '.')
+			break;
+		s++;
+	}
+	return count;
 }
 void convert_IP_to_string(char *o, unsigned char *ip) {
 	sprintf(o, IP_STRING_FORMAT, ip[0], ip[1], ip[2], ip[3]);
@@ -265,7 +266,7 @@ int Tokenizer_GetArgInteger(int i) {
 	if (s == 0)
 		return 0;
 	if(s[0] == '0' && s[1] == 'x') {
-		sscanf(s, "%x", &ret);
+		ret = (int)strtoul(s, NULL, 16);
 		return ret;
 	}
 #if !ENABLE_EXPAND_CONSTANT

@@ -338,6 +338,25 @@ int TIME_RemoveEvent(int id) {
 // addClockEvent 15:06:00 0xff 123 POWER TOGGLE
 // Example: do event every Wednesday at sunrise
 // addClockEvent sunrise 0x08 12 POWER OFF
+static int parse_scanset_decimal(const char **cursor, int *value, int width) {
+	const char *start = *cursor;
+	char field[4] = { 0, 0, 0, 0 };
+	int length = 0;
+	while (*start == ' ' || *start == '\t' || *start == '\r' || *start == '\n' || *start == '\v' || *start == '\f')
+		start++;
+	while (length < width && start[length]) {
+		field[length] = start[length];
+		length++;
+	}
+	char *end;
+	long parsed = strtol(field, &end, 10);
+	if (end == field)
+		return 0;
+	*value = (int)parsed;
+	*cursor = start + (end - field);
+	return 1;
+}
+
 commandResult_t CMD_TIME_AddEvent(const void *context, const char *cmd, const char *args, int cmdFlags) {
 	int hour, minute = 0, second = 0;
 	const char *s;
@@ -360,14 +379,25 @@ commandResult_t CMD_TIME_AddEvent(const void *context, const char *cmd, const ch
 	s = Tokenizer_GetArg(0);
 	flags = Tokenizer_GetArgInteger(1);
 
-	if (sscanf(s, "%2d:%2d:%2d", &hour, &minute, &second) >= 2) {
-		// hour, minute and second has correct value parsed
-	}
+	{
+		const char *cursor = s;
+		int parsed = parse_scanset_decimal(&cursor, &hour, 2);
+		if (parsed && *cursor == ':') {
+			cursor++;
+			parsed += parse_scanset_decimal(&cursor, &minute, 2);
+			if (parsed == 2 && *cursor == ':') {
+				cursor++;
+				parsed += parse_scanset_decimal(&cursor, &second, 2);
+			}
+		}
+		if (parsed >= 2) {
+			// hour, minute and second has correct value parsed
+		}
 #if ENABLE_TIME_SUNRISE_SUNSET
 //#include <string.h>
 //	else if (strcasestr(s, "sunrise")) {	// eg W800 won't have strcasestr, so use wal_stricmp from new_common
-	else if (! wal_stricmp(s, "sunrise")) {
-		sunflags |= SUNRISE_FLAG;
+		else if (! wal_stricmp(s, "sunrise")) {
+			sunflags |= SUNRISE_FLAG;
 	}
 //	else if (strcasestr(s, "sunset")) {
 	else if (! wal_stricmp(s, "sunset")) {
@@ -381,6 +411,7 @@ commandResult_t CMD_TIME_AddEvent(const void *context, const char *cmd, const ch
 		second = hour % 60;
 		minute = (hour / 60) % 60;
 		hour = (hour / 3600) % 24;
+	}
 	}
 
 	id = Tokenizer_GetArgInteger(2);

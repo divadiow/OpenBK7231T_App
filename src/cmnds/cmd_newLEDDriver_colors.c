@@ -98,8 +98,27 @@ commandResult_t commandSetPaletteColor(const void *context, const char *cmd, con
 	if (s[1] == 'x') {
 		s += 2;
 	}
-	sscanf(s, "%02hhx%02hhx%02hhx", 
-		&g_color[index][0], &g_color[index][1], &g_color[index][2]);
+	{
+		int component;
+		for (component = 0; component < 3 && *s; component++) {
+			char pair[3] = { 0, 0, 0 };
+			char *end;
+			const char *field = s;
+			int length = 0;
+			while (*field == ' ' || *field == '\t' || *field == '\r' ||
+				*field == '\n' || *field == '\v' || *field == '\f')
+				field++;
+			while (length < 2 && field[length]) {
+				pair[length] = field[length];
+				length++;
+			}
+			unsigned long value = strtoul(pair, &end, 16);
+			if (end == pair)
+				break;
+			g_color[index][component] = (byte)value;
+			s = field + (end - pair);
+		}
+	}
 
 	return CMD_RES_OK;
 }

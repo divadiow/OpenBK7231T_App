@@ -543,12 +543,14 @@ static commandResult_t CMD_Flags(const void* context, const char* cmd, const cha
 	// On Windows simulator it's 8 as well
 	//ADDLOG_INFO(LOG_FEATURE_CMD, "CMD_Flags: sizeof(newValue) = %i", sizeof(u.newValue));
 	if (args && *args) {
-		if (1 != sscanf(args, "%lld", &u.newValue)) {
+		char *end;
+		unsigned long long parsed = strtoull(args, &end, 10);
+		if (end == args) {
 			//ADDLOG_INFO(LOG_FEATURE_CMD, "Argument/sscanf error!");
 			return CMD_RES_BAD_ARGUMENT;
 		}
 		//ADDLOG_INFO(LOG_FEATURE_CMD, "CMD_Flags: 0-31: %X 32-63: %2 = %X", u.ints[0], u.ints[1]);
-		u.newValue = (uint64_t)strtoull(args, NULL, 10);
+		u.newValue = (uint64_t)parsed;
 		//ADDLOG_INFO(LOG_FEATURE_CMD, "CMD_Flags (new): 0-31: %X 32-63: %2 = %X", u.ints[0], u.ints[1]);
 	} else {
 		return CMD_RES_NOT_ENOUGH_ARGUMENTS;

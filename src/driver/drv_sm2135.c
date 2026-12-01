@@ -83,14 +83,16 @@ commandResult_t CMD_LEDDriver_WriteRGBCW(const void *context, const char *cmd, c
 	while (*c){
 		char tmp[3];
 		int r;
+		char *end;
 		tmp[0] = *(c++);
 		if (!*c)
 			break;
 		tmp[1] = *(c++);
 		tmp[2] = '\0';
-		r = sscanf(tmp, "%x", &val);
+		val = (int)strtoul(tmp, &end, 16);
+		r = end != tmp;
 		if (!r) {
-			ADDLOG_ERROR(LOG_FEATURE_CMD, "No sscanf hex result from %s", tmp);
+			ADDLOG_ERROR(LOG_FEATURE_CMD, "No hex result from %s", tmp);
 			break;
 		}
 

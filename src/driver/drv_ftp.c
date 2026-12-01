@@ -328,8 +328,29 @@ static void ftp_get_pasv_ip(uint8_t ip_out[4]) {
 	}
 	const char *my_ip = HAL_GetMyIPString();
 	int a = 192, b = 168, c = 0, d = 134;
-	if (my_ip && sscanf(my_ip, "%d.%d.%d.%d", &a, &b, &c, &d) == 4 &&
-	    (a != 0 || b != 0 || c != 0 || d != 0)) {
+	int ipParsed = 0;
+	if (my_ip) {
+		char *end;
+		long values[4];
+		const char *p = my_ip;
+		int parsed = 1;
+		for (int i = 0; i < 4; i++) {
+			values[i] = strtol(p, &end, 10);
+			if (end == p || (i < 3 && *end != '.')) {
+				parsed = 0;
+				break;
+			}
+			p = i < 3 ? end + 1 : end;
+		}
+		if (parsed) {
+			a = (int)values[0];
+			b = (int)values[1];
+			c = (int)values[2];
+			d = (int)values[3];
+			ipParsed = 1;
+		}
+	}
+	if (ipParsed && (a != 0 || b != 0 || c != 0 || d != 0)) {
 		ip_out[0] = (uint8_t)a;
 		ip_out[1] = (uint8_t)b;
 		ip_out[2] = (uint8_t)c;
@@ -786,7 +807,20 @@ static void ftp_handle_command(char *line) {
 
 	if (strcmp(cmd, "PORT") == 0) {
 		unsigned h1, h2, h3, h4, p1, p2;
-		if (sscanf(arg, "%u,%u,%u,%u,%u,%u", &h1, &h2, &h3, &h4, &p1, &p2) == 6) {
+		unsigned *values[] = { &h1, &h2, &h3, &h4, &p1, &p2 };
+		const char *p = arg;
+		char *end;
+		int parsed = 1;
+		for (int i = 0; i < 6; i++) {
+			unsigned long value = strtoul(p, &end, 10);
+			if (end == p || (i < 5 && *end != ',')) {
+				parsed = 0;
+				break;
+			}
+			*values[i] = (unsigned)value;
+			p = i < 5 ? end + 1 : end;
+		}
+		if (parsed) {
 			ftp_close_data();
 			g_ftp.portIp[0]  = (uint8_t)h1;
 			g_ftp.portIp[1]  = (uint8_t)h2;

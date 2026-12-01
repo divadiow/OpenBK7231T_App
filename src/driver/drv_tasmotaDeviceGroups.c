@@ -747,7 +747,11 @@ commandResult_t CMD_DGR_SendRGBCW(const void *context, const char *cmd, const ch
 				break;
 			tmp[1] = *(c++);
 			tmp[2] = '\0';
-			r = sscanf(tmp, "%x", &val);
+			char *end;
+			unsigned long parsed = strtoul(tmp, &end, 16);
+			r = end != tmp;
+			if (r)
+				val = (int)parsed;
 			rgbcw[i] = val;
 			i++;
 		}

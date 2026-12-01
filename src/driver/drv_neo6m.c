@@ -10,6 +10,8 @@
 #include "../httpserver/new_http.h"
 #include "../libraries/obktime/obktime.h"
 #include "drv_deviceclock.h"
+#include <ctype.h>
+#include <stdlib.h>
 
 /* --------------------------------------------------------------------------
  * Configuration / state
@@ -158,6 +160,37 @@ static float nmea_to_decimal(float nmea_val)
 // Data format: "$GPRMC,142953.00,A,5213.00212,N,02101.98018,E,0.105,,200724,,,A*71"
 // Fields:       $GPRMC,HHMMSS[.SSS],A,BBBB.BBBB,b,LLLLL.LLLL,l,GG.G,RR.R,DDMMYY,M.M,m,F*PP
 
+static int NEO6M_ParseIntField(const char **input, int width, int *value) {
+    const char *p = *input;
+    char field[3];
+    char *end;
+    int length = 0;
+
+    while (isspace((unsigned char)*p))
+        p++;
+    if (width == 0) {
+        long parsed = strtol(p, &end, 10);
+        if (end == p)
+            return 0;
+        *value = (int)parsed;
+        *input = end;
+        return 1;
+    }
+    while (length < width && p[length]) {
+        field[length] = p[length];
+        length++;
+    }
+    if (length == 0)
+        return 0;
+    field[length] = '\0';
+    long parsed = strtol(field, &end, 10);
+    if (end == field)
+        return 0;
+    *value = (int)parsed;
+    *input = p + (end - field);
+    return 1;
+}
+
 static void parseGPS(char *data)
 {
     if (!data) {
@@ -213,8 +246,28 @@ static void parseGPS(char *data)
     }
 
     // Parse time and date fields
-    bool timeread = (sscanf(Nvalue[NMEA_TIME], "%2d%2d%2d.%d", &s_gps.H, &s_gps.M, &s_gps.S, &s_gps.SS) >= 3);
-    bool dateread = (sscanf(Nvalue[NMEA_DATE], "%2d%2d%2d",    &s_gps.DD, &s_gps.MM, &s_gps.YY) == 3);
+    const char *timeText = Nvalue[NMEA_TIME];
+    int timeFields = NEO6M_ParseIntField(&timeText, 2, &s_gps.H);
+    if (timeFields == 1 && NEO6M_ParseIntField(&timeText, 2, &s_gps.M)) {
+        timeFields++;
+        if (NEO6M_ParseIntField(&timeText, 2, &s_gps.S)) {
+            timeFields++;
+            if (*timeText == '.') {
+                timeText++;
+                if (NEO6M_ParseIntField(&timeText, 0, &s_gps.SS))
+                    timeFields++;
+            }
+        }
+    }
+    const char *dateText = Nvalue[NMEA_DATE];
+    int dateFields = NEO6M_ParseIntField(&dateText, 2, &s_gps.DD);
+    if (dateFields == 1 && NEO6M_ParseIntField(&dateText, 2, &s_gps.MM)) {
+        dateFields++;
+        if (NEO6M_ParseIntField(&dateText, 2, &s_gps.YY))
+            dateFields++;
+    }
+    bool timeread = timeFields >= 3;
+    bool dateread = dateFields == 3;
     s_gps.YY += 2000;
 
     s_gps.locked = (Nvalue[NMEA_LOCK][0] == 'A');

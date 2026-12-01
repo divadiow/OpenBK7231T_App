@@ -16,6 +16,7 @@
 #include "../driver/drv_deviceclock.h"
 #include "../driver/drv_tuyaMCU.h"
 #include "../hal/hal_ota.h"
+#include <ctype.h>
 #include <math.h>
 #ifndef WINDOWS
 #include <lwip/dns.h>
@@ -2698,16 +2699,83 @@ int mbedtls_hardclock_poll(void* data, unsigned char* output, size_t len, size_t
 #ifdef MBEDTLS_PLATFORM_GMTIME_R_ALT
 static bool log_gmtime_alt = true;
 struct tm* cvt_date(char const* date, char const* time, struct tm* t);
+
+static int mqtt_parse_int_width2(const char **input, int *value) {
+	const char *p = *input;
+	char field[3];
+	char *end;
+	int length = 0;
+	while (isspace((unsigned char)*p))
+		p++;
+	while (length < 2 && p[length]) {
+		field[length] = p[length];
+		length++;
+	}
+	if (length == 0)
+		return 0;
+	field[length] = '\0';
+	long parsed = strtol(field, &end, 10);
+	if (end == field)
+		return 0;
+	*value = (int)parsed;
+	*input = p + (end - field);
+	return 1;
+}
+
 struct tm* cvt_date(char const* date, char const* time, struct tm* t)
 {
-	char s_month[5];
-	int year;
 	static const char month_names[] = "JanFebMarAprMayJunJulAugSepOctNovDec";
-	sscanf(date, "%s %d %d", s_month, &t->tm_mday, &year);
-	sscanf(time, "%2d %*c %2d %*c %2d", &t->tm_hour, &t->tm_min, &t->tm_sec);
-	// Find where is s_month in month_names. Deduce month value.
-	t->tm_mon = (strstr(month_names, s_month) - month_names) / 3;
-	t->tm_year = year - 1900;
+	const char *p = date;
+	char s_month[4];
+	int month = -1;
+	while (isspace((unsigned char)*p))
+		p++;
+	for (int i = 0; i < 3 && p[i] && !isspace((unsigned char)p[i]); i++)
+		s_month[i] = p[i];
+	if (p[0] && p[1] && p[2] && !isspace((unsigned char)p[2]) &&
+	    (!p[3] || isspace((unsigned char)p[3]))) {
+		s_month[3] = '\0';
+		for (int i = 0; i < 12; i++) {
+			if (memcmp(s_month, month_names + i * 3, 3) == 0) {
+				month = i;
+				break;
+			}
+		}
+	}
+	while (*p && !isspace((unsigned char)*p))
+		p++;
+	char *end;
+	long day = strtol(p, &end, 10);
+	if (month >= 0 && end != p) {
+		char *year_end;
+		long year = strtol(end, &year_end, 10);
+		if (year_end != end) {
+			const char *timeText = time;
+			int hour, minute, second;
+			if (mqtt_parse_int_width2(&timeText, &hour)) {
+				while (isspace((unsigned char)*timeText))
+					timeText++;
+				if (*timeText) {
+					timeText++;
+					if (mqtt_parse_int_width2(&timeText, &minute)) {
+						while (isspace((unsigned char)*timeText))
+							timeText++;
+						if (*timeText) {
+							timeText++;
+							if (mqtt_parse_int_width2(&timeText, &second)) {
+								t->tm_mon = month;
+								t->tm_mday = (int)day;
+								t->tm_year = (int)year - 1900;
+								t->tm_hour = hour;
+								t->tm_min = minute;
+								t->tm_sec = second;
+							}
+						}
+					}
+				}
+			}
+		}
+	}
 	return t;
 }
 struct tm* mbedtls_platform_gmtime_r(const mbedtls_time_t* tt, struct tm* tm_buf) {

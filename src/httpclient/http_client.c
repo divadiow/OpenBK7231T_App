@@ -11,6 +11,8 @@
 #include "../cmnds/cmd_public.h"
 #include "../logging/logging.h"
 #include "http_client.h"
+#include <stdlib.h>
+#include <ctype.h>
 
 #if ENABLE_SEND_POSTANDGET
 
@@ -92,6 +94,111 @@ static int httpclient_retrieve_content(httpclient_t *client, char *data, int len
                                        httpclient_data_t *client_data);
 static int httpclient_response_parse(httpclient_t *client, char *data, int len, uint32_t timeout,
                                      httpclient_data_t *client_data);
+
+static int httpclient_scan_integer(const char **text, int base, long *value)
+{
+	char *end;
+	*value = strtol(*text, &end, base);
+	if (end == *text) {
+		const char *p = *text;
+		while (*p && isspace((unsigned char)*p))
+			p++;
+		if (*p == '\0')
+			return -1;
+		return 0;
+	}
+	*text = end;
+	return 1;
+}
+
+static int httpclient_scan_unsigned(const char **text, int base, unsigned long *value)
+{
+	const char *p = *text;
+	int negative = 0;
+	int digits = 0;
+	unsigned long parsed = 0;
+
+	while (*p && isspace((unsigned char)*p))
+		p++;
+	if (*p == '\0')
+		return -1;
+	if (*p == '+' || *p == '-') {
+		negative = *p == '-';
+		p++;
+	}
+	if (base == 16 && p[0] == '0' && (p[1] == 'x' || p[1] == 'X')) {
+		if (isxdigit((unsigned char)p[2])) {
+			p += 2;
+		}
+		else {
+			*value = 0;
+			*text = p + 1;
+			return 1;
+		}
+	}
+	while (isxdigit((unsigned char)*p)) {
+		unsigned char c = (unsigned char)*p++;
+		unsigned int digit = c <= '9' ? c - '0' :
+			(c <= 'F' ? c - 'A' + 10 : c - 'a' + 10);
+		parsed = parsed * 16 + digit;
+		digits++;
+	}
+	if (!digits)
+		return 0;
+	*value = negative ? 0UL - parsed : parsed;
+	*text = p;
+	return 1;
+}
+
+static int httpclient_scan_response_status(const char *line, int *status)
+{
+	const char *p = line;
+	long major, minor, code;
+	int result;
+
+	if (strncmp(p, "HTTP/", 5) != 0)
+		return 0;
+	p += 5;
+	result = httpclient_scan_integer(&p, 10, &major);
+	if (result != 1)
+		return result;
+	if (*p++ != '.')
+		return 0;
+	result = httpclient_scan_integer(&p, 10, &minor);
+	if (result != 1)
+		return result;
+	result = httpclient_scan_integer(&p, 10, &code);
+	if (result != 1)
+		return result;
+	*status = (int)code;
+	return 1;
+}
+
+static int httpclient_scan_header(const char *line, char key[32], char value[32])
+{
+	int key_len = 0;
+	int value_len = 0;
+
+	if (*line == '\0')
+		return -1;
+	while (*line && *line != ':' && key_len < 31)
+		key[key_len++] = *line++;
+	key[key_len] = '\0';
+	if (key_len == 0)
+		return 0;
+	if (*line != ':')
+		return 1;
+
+	line++;
+	while (*line && isspace((unsigned char)*line))
+		line++;
+	if (*line == '\0')
+		return 1;
+	while (*line && *line != '\r' && *line != '\n' && value_len < 31)
+		value[value_len++] = *line++;
+	value[value_len] = '\0';
+	return value_len ? 2 : 1;
+}
 
 static void httpclient_base64enc(char *out, const char *in)
 {
@@ -229,16 +336,15 @@ int httpclient_parse_host(const char *url, char *host, int *port, uint32_t maxho
     // parse port from host, and truncate host if found.
     port_ptr = strchr(host, ':');
     if (port_ptr){
-		int p;
-		int num;
+		char *end;
+		long value;
 
         *port_ptr = 0;
         port_ptr++;
-        p = 0;
-        num = sscanf(port_ptr, "%d", &p);
-        if (num == 1){
-            *port = p;
-        }
+		value = strtol(port_ptr, &end, 10);
+		if (end != port_ptr) {
+			*port = (int)value;
+		}
         ADDLOG_INFO(LOG_FEATURE_HTTP_CLIENT, "Host split into %s port %d", host, *port);
     }
 
@@ -630,7 +736,11 @@ int httpclient_retrieve_content_old(httpclient_t *client, char *data, int len, u
                 }
             } while (!foundCrlf);
             data[crlf_pos] = '\0';
-            n = sscanf(data, "%x", &readLen);/* chunk length */
+            const char *chunk_length = data;
+            unsigned long parsed_length;
+            n = httpclient_scan_unsigned(&chunk_length, 16, &parsed_length);
+            if (n == 1)
+				readLen = (uint32_t)parsed_length;
             client_data->retrieve_len = readLen;
             client_data->response_content_len += client_data->retrieve_len;
             if (n != 1) {
@@ -759,7 +869,7 @@ int httpclient_response_parse(httpclient_t *client, char *data, int len, uint32_
     data[crlf_pos] = '\0';
 
     /* Parse HTTP response */
-    if (sscanf(data, "HTTP/%*d.%*d %d %*[^\r\n]", &(client->response_code)) != 1) {
+    if (httpclient_scan_response_status(data, &client->response_code) != 1) {
         /* Cannot match string, error */
         ADDLOG_ERROR(LOG_FEATURE_HTTP_CLIENT, "Not a correct HTTP answer: %s", data);
         return ERROR_HTTP_UNRESOLVED_DNS;
@@ -815,11 +925,14 @@ int httpclient_response_parse(httpclient_t *client, char *data, int len, uint32_
 
         data[crlf_pos] = '\0';
 
-        n = sscanf(data, "%31[^:]: %31[^\r\n]", key, value);
+        n = httpclient_scan_header(data, key, value);
         if (n == 2) {
             ADDLOG_DEBUG(LOG_FEATURE_HTTP_CLIENT, "Read header: %s: %s", key, value);
             if (!strcmp(key, "Content-Length")) {
-                sscanf(value, "%d", (int *)&(client_data->response_content_len));
+				const char *content_length = value;
+				long parsed_length;
+				if (httpclient_scan_integer(&content_length, 10, &parsed_length) == 1)
+					client_data->response_content_len = (uint32_t)(int)parsed_length;
                 client_data->retrieve_len = client_data->response_content_len;
             } else if (!strcmp(key, "Transfer-Encoding")) {
                 if (!strcmp(value, "Chunked") || !strcmp(value, "chunked")) {

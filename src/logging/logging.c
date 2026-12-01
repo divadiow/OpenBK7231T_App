@@ -726,21 +726,26 @@ static void log2lfs_thread(beken_thread_arg_t arg)
     // caution: we made cnt an unsigned int, so it won't accept "negative numbers" in sscanf (using %u instead of %d)
     // to compare them, make sure to cast cnt to int
     // else highest will be casted as unsigned, resulting in a huge number if it was negative!!!
-    char t = '0';
     lfs_dir_t dir;
     struct lfs_info info;
-    char scanfmt[32];
-    // since we might have some "timestamp" files, dont use date as number - check after the number there's the '.' from ".txt"
-    snprintf(scanfmt, sizeof(scanfmt), "%s_%%u%%ctxt", g_lfsLogPrefix);
     if (lfs_dir_open(&lfs, &dir, "/") >= 0) {
         while (lfs_dir_read(&lfs, &dir, &info) > 0) {
-            t = '0';
+            size_t prefixLength = strlen(g_lfsLogPrefix);
+            size_t nameLength = strlen(info.name);
+            const char *number = info.name;
             if (info.type == LFS_TYPE_REG &&
-                sscanf(info.name, scanfmt, &cnt, &t) == 2 &&
-                t == '.' &&
-                (int)cnt > highest) {
-                    highest = (int)cnt;
+                nameLength > prefixLength &&
+                strncmp(number, g_lfsLogPrefix, prefixLength) == 0 &&
+                number[prefixLength] == '_') {
+                number += prefixLength + 1;
+                char *end;
+                unsigned long parsed = strtoul(number, &end, 10);
+                if (end != number && *end == '.') {
+                    cnt = (unsigned int)parsed;
+                    if ((int)cnt > highest)
+                        highest = (int)cnt;
                 }
+            }
         }
         lfs_dir_close(&lfs, &dir);
     }
@@ -1035,7 +1040,10 @@ commandResult_t log_command(const void* context, const char* cmd, const char* ar
 	do {
 		if (!stricmp(cmd, "loglevel")) {
 			int res, level;
-			res = sscanf(args, "%d", &level);
+			char *end;
+			long parsed = strtol(args, &end, 10);
+			res = end != args;
+			level = (int)parsed;
 			if (res == 1) {
 				if ((level >= 0) && (level <= 9)) {
 					g_loglevel = level;
@@ -1056,7 +1064,17 @@ commandResult_t log_command(const void* context, const char* cmd, const char* ar
 		if (!stricmp(cmd, "logfeature")) {
 			int res, feat;
 			int val = 1;
-			res = sscanf(args, "%d %d", &feat, &val);
+			char *end, *secondEnd;
+			long parsed = strtol(args, &end, 10);
+			res = end != args;
+			feat = (int)parsed;
+			if (res) {
+				long parsedValue = strtol(end, &secondEnd, 10);
+				if (secondEnd != end) {
+					val = (int)parsedValue;
+					res = 2;
+				}
+			}
 			if (res >= 1) {
 				if ((feat >= 0) && (feat < LOG_FEATURE_MAX)) {
 					logfeatures &= ~(1 << feat);
@@ -1093,7 +1111,10 @@ commandResult_t log_command(const void* context, const char* cmd, const char* ar
 		}
 		if (!stricmp(cmd, "logdelay")) {
 			int res, delay;
-			res = sscanf(args, "%d", &delay);
+			char *end;
+			long parsed = strtol(args, &end, 10);
+			res = end != args;
+			delay = (int)parsed;
 			if (res == 1) {
 				log_delay = delay;
 			}

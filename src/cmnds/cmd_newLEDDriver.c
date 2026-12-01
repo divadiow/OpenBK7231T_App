@@ -1500,11 +1500,24 @@ commandResult_t LED_SetBaseColor(const void *context, const char *cmd, const cha
 			}
 			else if (strchr(c, ',')) {
 				// parse format like: 255,50,0
-				int r, g, b;
-				sscanf(c, "%d,%d,%d", &r, &g, &b);
-				led_baseColors[0] = r;
-				led_baseColors[1] = g;
-				led_baseColors[2] = b;
+				char *end;
+				long r = strtol(c, &end, 10);
+				long g = 0, b = 0;
+				if (end != c && *end == ',') {
+					const char *next = end + 1;
+					g = strtol(next, &end, 10);
+					if (end == next || *end != ',')
+						g = 0;
+					else {
+						const char *last = end + 1;
+						b = strtol(last, &end, 10);
+						if (end == last)
+							b = 0;
+					}
+				}
+				led_baseColors[0] = (int)r;
+				led_baseColors[1] = (int)g;
+				led_baseColors[2] = (int)b;
 			} else {
 				while (*c && g_numBaseColors < 5){
 					char tmp[3];
@@ -1514,7 +1527,10 @@ commandResult_t LED_SetBaseColor(const void *context, const char *cmd, const cha
 						break;
 					tmp[1] = *(c++);
 					tmp[2] = '\0';
-					r = sscanf(tmp, "%x", &val);
+					char *end;
+					unsigned long parsed = strtoul(tmp, &end, 16);
+					r = end != tmp;
+					val = (int)parsed;
 					if (!r) {
 						ADDLOG_ERROR(LOG_FEATURE_CMD, "BASECOLOR no sscanf hex result from %s", tmp);
 						break;

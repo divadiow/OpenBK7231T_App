@@ -1,4 +1,5 @@
 #include "../new_common.h"
+#include <stdlib.h>
 #include "http_fns.h"
 #include "../new_pins.h"
 #include "../new_cfg.h"
@@ -1172,7 +1173,13 @@ int JSON_ProcessCommandReply(const char* cmd, const char* arg, void* request, js
 	else if (!wal_strnicmp(cmd, "Dp", 2)) {
 		int id = -1;
 		if (isdigit((int)cmd[2])) {
-			sscanf(cmd + 2, "%i", &id);
+			char *end;
+			long parsed_id = strtol(cmd + 2, &end, 0);
+			if (end != cmd + 2)
+				id = (int)parsed_id;
+			else if (cmd[2] == '0' && (cmd[3] == 'x' || cmd[3] == 'X')
+				&& !isxdigit((unsigned char)cmd[4]))
+				id = 0;
 		}
 		http_obk_json_dps(id,request, printer);
 #if ENABLE_MQTT

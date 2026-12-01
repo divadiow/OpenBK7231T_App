@@ -1,6 +1,8 @@
 #include "../obk_config.h"
 
 #include "../new_common.h"
+#include <stdlib.h>
+#include <ctype.h>
 #include "../logging/logging.h"
 #include "../httpserver/new_http.h"
 #include "../new_pins.h"
@@ -1383,14 +1385,53 @@ static int http_rest_post_reboot(http_request_t* request) {
 	return 0;
 }
 
+static int http_rest_scan_hex(const char **text, unsigned int *value) {
+	const char *p = *text;
+	int negative = 0;
+	int digits = 0;
+	unsigned int parsed = 0;
+
+	while (*p && isspace((unsigned char)*p))
+		p++;
+	if (*p == '+' || *p == '-') {
+		negative = *p == '-';
+		p++;
+	}
+	if (p[0] == '0' && (p[1] == 'x' || p[1] == 'X')) {
+		if (isxdigit((unsigned char)p[2]))
+			p += 2;
+		else {
+			*value = 0;
+			*text = p + 1;
+			return 1;
+		}
+	}
+	while (isxdigit((unsigned char)*p)) {
+		unsigned char c = (unsigned char)*p++;
+		unsigned int digit = c <= '9' ? c - '0' :
+			(c <= 'F' ? c - 'A' + 10 : c - 'a' + 10);
+		parsed = parsed * 16 + digit;
+		digits++;
+	}
+	if (!digits)
+		return 0;
+	*value = negative ? 0U - parsed : parsed;
+	*text = p;
+	return 1;
+}
+
 static int http_rest_get_flash_advanced(http_request_t* request) {
 	char* params = request->url + 10;
 	int startaddr = 0;
 	int len = 0;
-	int sres;
-	sres = sscanf(params, "%x-%x", &startaddr, &len);
-	if (sres == 2) {
-		return http_rest_get_flash(request, startaddr, len);
+	const char *p = params;
+	unsigned int parsed_start;
+	unsigned int parsed_length;
+	if (http_rest_scan_hex(&p, &parsed_start) && *p++ == '-'
+		&& http_rest_scan_hex(&p, &parsed_length)) {
+			startaddr = (int)parsed_start;
+			len = (int)parsed_length;
+			return http_rest_get_flash(request, startaddr, len);
 	}
 	return http_rest_error(request, -1, "invalid url");
 }
@@ -1398,9 +1439,11 @@ static int http_rest_get_flash_advanced(http_request_t* request) {
 static int http_rest_post_flash_advanced(http_request_t* request) {
 	char* params = request->url + 10;
 	int startaddr = 0;
-	int sres;
-	sres = sscanf(params, "%x", &startaddr);
-	if (sres == 1 && startaddr >= START_ADR_OF_BK_PARTITION_OTA) {
+	const char *p = params;
+	unsigned int parsed_start;
+	if (http_rest_scan_hex(&p, &parsed_start))
+		startaddr = (int)parsed_start;
+	if (p != params && startaddr >= START_ADR_OF_BK_PARTITION_OTA) {
 		// allow up to end of flash
 		return http_rest_post_flash(request, startaddr, DEFAULT_FLASH_LEN);
 	}

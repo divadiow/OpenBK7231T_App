@@ -154,7 +154,15 @@ static commandResult_t CMD_BTProxyConnect(const void* context, const char* cmd, 
 	const char* mac = Tokenizer_GetArg(0);
 	if(!mac) return CMD_RES_NOT_ENOUGH_ARGUMENTS;
 	unsigned int b[6];
-	if(sscanf(mac, "%x:%x:%x:%x:%x:%x", &b[0], &b[1], &b[2], &b[3], &b[4], &b[5]) != 6) return CMD_RES_BAD_ARGUMENT;
+	const char *p = mac;
+	for (int i = 0; i < 6; i++) {
+		char *end;
+		unsigned long value = strtoul(p, &end, 16);
+		if (end == p || (i < 5 && *end != ':'))
+			return CMD_RES_BAD_ARGUMENT;
+		b[i] = (unsigned int)value;
+		p = i < 5 ? end + 1 : end;
+	}
 	uint64_t addr = 0;
 	for(int i = 0; i < 6; i++) addr = (addr << 8) | (b[i] & 0xFF);
 	int type = Tokenizer_GetArgIntegerDefault(1, 0);

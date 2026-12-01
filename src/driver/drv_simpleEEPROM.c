@@ -14,6 +14,7 @@ EEPROM_Read 0 32
 #include "drv_uart.h"
 #include "../httpserver/new_http.h"
 #include "../hal/hal_pins.h"
+#include <ctype.h>
 
 #define EEPROM_ADDR (0x50<<1)
 #define EEPROM_PAGE 16
@@ -94,6 +95,22 @@ commandResult_t EEPROM_ReadCmd(const void*ctx, const char*cmd, const char*args, 
 }
 
 
+static int EEP_ParseHexByte(const char *text, unsigned int *value) {
+	const char *p = text;
+	char field[3];
+	char *end;
+	while (isspace((unsigned char)*p))
+		p++;
+	field[0] = p[0];
+	field[1] = p[0] ? p[1] : '\0';
+	field[2] = '\0';
+	unsigned long parsed = strtoul(field, &end, 16);
+	if (end == field)
+		return 0;
+	*value = (unsigned int)parsed;
+	return 1;
+}
+
 commandResult_t EEPROM_WriteHexCmd(const void*ctx, const char*cmd, const char*args, int f) {
 	Tokenizer_TokenizeString(args, TOKENIZER_ALLOW_QUOTES);
 	if (Tokenizer_GetArgsCount() < 2)
@@ -107,7 +124,7 @@ commandResult_t EEPROM_WriteHexCmd(const void*ctx, const char*cmd, const char*ar
 	int count = 0;
 	while (p[0] && p[1]) {
 		unsigned int b;
-		if (sscanf(p, "%02x", &b) != 1) break;
+		if (!EEP_ParseHexByte(p, &b)) break;
 		count++;
 		p += 2;
 		while (*p == ' ')
@@ -125,7 +142,7 @@ commandResult_t EEPROM_WriteHexCmd(const void*ctx, const char*cmd, const char*ar
 	int len = 0;
 	while (p[0] && p[1] && len < count) {
 		unsigned int b;
-		if (sscanf(p, "%02x", &b) != 1) break;
+		if (!EEP_ParseHexByte(p, &b)) break;
 		buf[len++] = b;
 		p += 2;
 		while (*p == ' ')
