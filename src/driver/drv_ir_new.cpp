@@ -4,6 +4,8 @@
 #if ENABLE_DRIVER_IRREMOTEESP
 // drv_ir_new.cpp - IRremoteESP8266
 
+#include <stdlib.h>
+
 extern "C" {
 	// these cause error: conflicting declaration of 'int bk_wlan_mcu_suppress_and_sleep(unsigned int)' with 'C' linkage
 #include "../new_common.h"
@@ -614,13 +616,18 @@ extern "C" commandResult_t IR_Param(const void *context, const char *cmd, const 
 	//       your remote's message some of the time, but not all of the time.
 	int kTolerancePercentage = 25;  // kTolerance is normally 25%
 
-	int res = sscanf(args_in, "%d %d", &kMinUnknownSize, &kTolerancePercentage);
+	char *end;
+	char *secondEnd;
+	long minUnknownSize = strtol(args_in, &end, 10);
+	long tolerancePercentage = strtol(end, &secondEnd, 10);
 
-	if(res!=2)
+	if (end == args_in || secondEnd == end)
 	{
 		ADDLOG_ERROR(LOG_FEATURE_IR, (char *)"IRParam invalid parameters %s", args_in);
 		return CMD_RES_BAD_ARGUMENT;
 	}
+	kMinUnknownSize = (int)minUnknownSize;
+	kTolerancePercentage = (int)tolerancePercentage;
 	ourReceiver->setUnknownThreshold(kMinUnknownSize);
 	ourReceiver->setTolerance(kTolerancePercentage);
 
