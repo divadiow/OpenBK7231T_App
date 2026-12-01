@@ -847,6 +847,12 @@ static int http_tasmota_json_status_generic(void* request, jsonCb_t printer) {
 // drv_tuyaMCU.c
 int http_obk_json_dps(int id, void* request, jsonCb_t printer);
 
+static void JSON_PrintStringObject(void *request, jsonCb_t printer, const char *key, const char *value) {
+	printer(request, "{");
+	JSON_PrintKeyValue_String(request, printer, key, value, false);
+	printer(request, "}");
+}
+
 int JSON_ProcessCommandReply(const char* cmd, const char* arg, void* request, jsonCb_t printer, int flags) {
 	int i;
 	long int* pAllGenericFlags = (long int*)&g_cfg.genericFlags;
@@ -883,19 +889,13 @@ int JSON_ProcessCommandReply(const char* cmd, const char* arg, void* request, js
 		// <value> = set MQTT status prefix and restart
 		// Prefix3 	1 = Reset MQTT telemetry prefix to firmware default (PUB_PREFIX2) and restart
 		// <value> = set MQTT telemetry prefix and restart
-		printer(request, "{");
-		JSON_PrintKeyValue_String(request, printer, "Prefix1", "cmnd", false);
-		printer(request, "}");
+		JSON_PrintStringObject(request, printer, "Prefix1", "cmnd");
 	}
 	else if (!wal_strnicmp(cmd, "Prefix2", 7)) {
-		printer(request, "{");
-		JSON_PrintKeyValue_String(request, printer, "Prefix2", "stat", false);
-		printer(request, "}");
+		JSON_PrintStringObject(request, printer, "Prefix2", "stat");
 	}
 	else if (!wal_strnicmp(cmd, "Prefix3", 7)) {
-		printer(request, "{");
-		JSON_PrintKeyValue_String(request, printer, "Prefix3", "tele", false);
-		printer(request, "}");
+		JSON_PrintStringObject(request, printer, "Prefix3", "tele");
 	}
 	else if (!wal_strnicmp(cmd, "StateText1", 10)) {
 		//TODO 
@@ -904,49 +904,31 @@ int JSON_ProcessCommandReply(const char* cmd, const char* arg, void* request, js
 		//	2 = ON state text
 		//	3 = TOGGLE state text
 		//	4 = HOLD state text
-		printer(request, "{");
-		JSON_PrintKeyValue_String(request, printer, "StateText1", "OFF", false);
-		printer(request, "}");
+		JSON_PrintStringObject(request, printer, "StateText1", "OFF");
 	}
 	else if (!wal_strnicmp(cmd, "StateText2", 10)) {
-		printer(request, "{");
-		JSON_PrintKeyValue_String(request, printer, "StateText2", "ON", false);
-		printer(request, "}");
+		JSON_PrintStringObject(request, printer, "StateText2", "ON");
 	}
 	else if (!wal_strnicmp(cmd, "StateText3", 10)) {
-		printer(request, "{");
-		JSON_PrintKeyValue_String(request, printer, "StateText3", "TOGGLE", false);
-		printer(request, "}");
+		JSON_PrintStringObject(request, printer, "StateText3", "TOGGLE");
 	}
 	else if (!wal_strnicmp(cmd, "StateText4", 10)) {
-		printer(request, "{");
-		JSON_PrintKeyValue_String(request, printer, "StateText4", "HOLD", false);
-		printer(request, "}");
+		JSON_PrintStringObject(request, printer, "StateText4", "HOLD");
 	}
 	else if (!wal_strnicmp(cmd, "FullTopic", 9)) {
-		printer(request, "{");
-		JSON_PrintKeyValue_String(request, printer, "FullTopic", "%%prefix%%/%%topic%%", false);
-		printer(request, "}");
+		JSON_PrintStringObject(request, printer, "FullTopic", "%%prefix%%/%%topic%%");
 	}
 	else if (!wal_strnicmp(cmd, "SwitchTopic", 11)) {
-		printer(request, "{");
-		JSON_PrintKeyValue_String(request, printer, "SwitchTopic", "0", false);
-		printer(request, "}");
+		JSON_PrintStringObject(request, printer, "SwitchTopic", "0");
 	}
 	else if (!wal_strnicmp(cmd, "ButtonTopic", 11)) {
-		printer(request, "{");
-		JSON_PrintKeyValue_String(request, printer, "ButtonTopic", "0", false);
-		printer(request, "}");
+		JSON_PrintStringObject(request, printer, "ButtonTopic", "0");
 	}
 	else if (!wal_strnicmp(cmd, "MqttRetry", 9)) {
-		printer(request, "{");
-		JSON_PrintKeyValue_String(request, printer, "MqttRetry", "1", false);
-		printer(request, "}");
+		JSON_PrintStringObject(request, printer, "MqttRetry", "1");
 	}
 	else if (!wal_strnicmp(cmd, "TelePeriod", 10)) {
-		printer(request, "{");
-		JSON_PrintKeyValue_String(request, printer, "TelePeriod", "300", false);
-		printer(request, "}");
+		JSON_PrintStringObject(request, printer, "TelePeriod", "300");
 	}
 #if ENABLE_LED_BASIC
 	else if (!wal_strnicmp(cmd, "CT", 2)) {
@@ -1119,9 +1101,7 @@ int JSON_ProcessCommandReply(const char* cmd, const char* arg, void* request, js
 		// OBK-specific
 		char tmp[16];
 		LED_GetBaseColorString(tmp);
-		printer(request, "{");
-		JSON_PrintKeyValue_String(request, printer, "led_basecolor_rgb", tmp, false);
-		printer(request, "}");
+		JSON_PrintStringObject(request, printer, "led_basecolor_rgb", tmp);
 	}
 #endif
 	else if (!wal_strnicmp(cmd, "MQTTClient", 10)) {
@@ -1140,9 +1120,7 @@ int JSON_ProcessCommandReply(const char* cmd, const char* arg, void* request, js
 		printer(request, "}");
 	}
 	else if (!wal_strnicmp(cmd, "MqttPassword", 12)) {
-		printer(request, "{");
-		JSON_PrintKeyValue_String(request, printer, "MqttPassword", "****", false);
-		printer(request, "}");
+		JSON_PrintStringObject(request, printer, "MqttPassword", "****");
 	}
 	else if (!wal_strnicmp(cmd, "SSID1", 5)) {
 		printer(request, "{");
