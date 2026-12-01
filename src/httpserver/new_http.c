@@ -953,104 +953,74 @@ int HTTP_ProcessPacket(http_request_t *request)
 	}
 #endif
 
-	if (http_checkUrlBase(urlStr, ""))
-		return http_fn_empty_url(request);
-
-	if (http_checkUrlBase(urlStr, "testmsg"))
-		return http_fn_testmsg(request);
-	if (http_checkUrlBase(urlStr, "index"))
-		return http_fn_index(request);
-
-	if (http_checkUrlBase(urlStr, "about"))
-		return http_fn_about(request);
-
+#if ENABLE_DRIVER_DS1820_FULL
+	// Avoid including the driver header's unused typedefs here.
+	extern int http_fn_cfg_ds18b20(http_request_t * request);
+#endif
+	static const struct {
+		const char *path;
+		int (*handler)(http_request_t *);
+	} routes[] = {
+		{ "", http_fn_empty_url },
+		{ "testmsg", http_fn_testmsg },
+		{ "index", http_fn_index },
+		{ "about", http_fn_about },
 #if ENABLE_HTTP_MQTT
-	if (http_checkUrlBase(urlStr, "cfg_mqtt"))
-		return http_fn_cfg_mqtt(request);
-	if (http_checkUrlBase(urlStr, "cfg_mqtt_set"))
-		return http_fn_cfg_mqtt_set(request);
+		{ "cfg_mqtt", http_fn_cfg_mqtt },
+		{ "cfg_mqtt_set", http_fn_cfg_mqtt_set },
 #endif
 #if ENABLE_HTTP_IP
-	if (http_checkUrlBase(urlStr, "cfg_ip"))
-		return http_fn_cfg_ip(request);
+		{ "cfg_ip", http_fn_cfg_ip },
 #endif
-#if (ENABLE_DRIVER_DS1820_FULL)
-	// including "../driver/drv_ds1820_simple.h" will complain about typedefs not used here
-	// so lets declare it "extern"
-	extern int http_fn_cfg_ds18b20(http_request_t * request);
-	if (http_checkUrlBase(urlStr, "cfg_ds18b20"))
-		return http_fn_cfg_ds18b20(request);
+#if ENABLE_DRIVER_DS1820_FULL
+		{ "cfg_ds18b20", http_fn_cfg_ds18b20 },
 #endif
-
 #if ENABLE_HTTP_WEBAPP
-	if (http_checkUrlBase(urlStr, "cfg_webapp"))
-		return http_fn_cfg_webapp(request);
-	if (http_checkUrlBase(urlStr, "cfg_webapp_set"))
-		return http_fn_cfg_webapp_set(request);
+		{ "cfg_webapp", http_fn_cfg_webapp },
+		{ "cfg_webapp_set", http_fn_cfg_webapp_set },
 #endif
-
-	if (http_checkUrlBase(urlStr, "cfg_wifi"))
-		return http_fn_cfg_wifi(request);
+		{ "cfg_wifi", http_fn_cfg_wifi },
 #if ENABLE_HTTP_NAMES
-	if (http_checkUrlBase(urlStr, "cfg_name"))
-		return http_fn_cfg_name(request);
+		{ "cfg_name", http_fn_cfg_name },
 #endif
-	if (http_checkUrlBase(urlStr, "cfg_wifi_set"))
-		return http_fn_cfg_wifi_set(request);
-
-	if (http_checkUrlBase(urlStr, "cfg_loglevel_set"))
-		return http_fn_cfg_loglevel_set(request);
+		{ "cfg_wifi_set", http_fn_cfg_wifi_set },
+		{ "cfg_loglevel_set", http_fn_cfg_loglevel_set },
 #if ENABLE_HTTP_MAC
-	if (http_checkUrlBase(urlStr, "cfg_mac"))
-		return http_fn_cfg_mac(request);
+		{ "cfg_mac", http_fn_cfg_mac },
 #endif
-	if (http_checkUrlBase(urlStr, "cmd_tool"))
-		return http_fn_cmd_tool(request);
-
+		{ "cmd_tool", http_fn_cmd_tool },
 #if ENABLE_HTTP_STARTUP
-	if (http_checkUrlBase(urlStr, "startup_command"))
-		return http_fn_startup_command(request);
+		{ "startup_command", http_fn_startup_command },
 #endif
 #if ENABLE_HTTP_FLAGS
-	if (http_checkUrlBase(urlStr, "cfg_generic"))
-		return http_fn_cfg_generic(request);
+		{ "cfg_generic", http_fn_cfg_generic },
 #endif
 #if ENABLE_HTTP_STARTUP
-	if (http_checkUrlBase(urlStr, "cfg_startup"))
-		return http_fn_cfg_startup(request);
+		{ "cfg_startup", http_fn_cfg_startup },
 #endif
 #if ENABLE_HTTP_DGR
-	if (http_checkUrlBase(urlStr, "cfg_dgr"))
-		return http_fn_cfg_dgr(request);
+		{ "cfg_dgr", http_fn_cfg_dgr },
 #endif
-
 #if ENABLE_HA_DISCOVERY
-	if (http_checkUrlBase(urlStr, "ha_cfg"))
-		return http_fn_ha_cfg(request);
-	if (http_checkUrlBase(urlStr, "ha_discovery"))
-		return http_fn_ha_discovery(request);
+		{ "ha_cfg", http_fn_ha_cfg },
+		{ "ha_discovery", http_fn_ha_discovery },
 #endif
-	if (http_checkUrlBase(urlStr, "cfg"))
-		return http_fn_cfg(request);
-
-	if (http_checkUrlBase(urlStr, "cfg_pins"))
-		return http_fn_cfg_pins(request);
+		{ "cfg", http_fn_cfg },
+		{ "cfg_pins", http_fn_cfg_pins },
 #if ENABLE_HTTP_PING
-	if (http_checkUrlBase(urlStr, "cfg_ping"))
-		return http_fn_cfg_ping(request);
+		{ "cfg_ping", http_fn_cfg_ping },
 #endif
-
-	if (http_checkUrlBase(urlStr, "ota"))
-		return http_fn_ota(request);
-	if (http_checkUrlBase(urlStr, "ota_exec"))
-		return http_fn_ota_exec(request);
-	if (http_checkUrlBase(urlStr, "cm"))
-		return http_fn_cm(request);
-
+		{ "ota", http_fn_ota },
+		{ "ota_exec", http_fn_ota_exec },
+		{ "cm", http_fn_cm },
 #if ENABLE_TIME_PMNTP
-	if (http_checkUrlBase(urlStr, "pmntp"))
-		return http_fn_pmntp(request); // poor mans NTP
+		{ "pmntp", http_fn_pmntp }, // poor mans NTP
 #endif
+	};
+	for (i = 0; i < (int)(sizeof(routes) / sizeof(routes[0])); i++) {
+		if (http_checkUrlBase(urlStr, routes[i].path))
+			return routes[i].handler(request);
+	}
 	return http_fn_other(request);
 }
 
