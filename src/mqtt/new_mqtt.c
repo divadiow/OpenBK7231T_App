@@ -2607,8 +2607,9 @@ MqttPublishItem_t* find_queue_reusable_item(MqttPublishItem_t* head) {
 void MQTT_QueuePublishWithCommand(const char* topic, const char* channel, const char* value, int flags, PostPublishCommands command) {
 	MqttPublishItem_t* newItem;
 	bool newNode = false;
+	size_t topicLength;
+	size_t channelLength;
 	size_t valueLength;
-	int queuedCount;
 	if (!MQTT_QueueLock()) {
 		return;
 	}
@@ -2617,43 +2618,32 @@ void MQTT_QueuePublishWithCommand(const char* topic, const char* channel, const 
 		MQTT_QueueUnlock();
 		return;
 	}
+	topicLength = strlen(topic);
+	channelLength = strlen(channel);
+	valueLength = strlen(value);
 
-	if ((strlen(topic) > MQTT_PUBLISH_ITEM_TOPIC_LENGTH) ||
-		(strlen(channel) > MQTT_PUBLISH_ITEM_CHANNEL_LENGTH) ||
-		(strlen(value) > MQTT_PUBLISH_ITEM_VALUE_LENGTH)) {
+	if ((topicLength > MQTT_PUBLISH_ITEM_TOPIC_LENGTH) ||
+		(channelLength > MQTT_PUBLISH_ITEM_CHANNEL_LENGTH) ||
+		(valueLength > MQTT_PUBLISH_ITEM_VALUE_LENGTH)) {
 		addLogAdv(LOG_ERROR, LOG_FEATURE_MQTT, "Unable to queue! Topic (%i), channel (%i) or value (%i) exceeds size limit",
-			strlen(topic), strlen(channel), strlen(value));
+			(int)topicLength, (int)channelLength, (int)valueLength);
 		MQTT_QueueUnlock();
 		return;
 	}
-	valueLength = strlen(value);
 
 	//Queue data for publish. This might be a new item in the queue or an existing item. This is done to prevent
 	//memory fragmentation. The total queue length is limited to MQTT_MAX_QUEUE_SIZE.
 
-	if (g_MqttPublishQueueHead == NULL) {
+	newItem = g_MqttPublishQueueHead != NULL ? find_queue_reusable_item(g_MqttPublishQueueHead) : NULL;
+	if (newItem == NULL) {
 		newItem = os_malloc(sizeof(MqttPublishItem_t));
 		if (newItem == NULL) {
 			MQTT_QueueUnlock();
 			return;
 		}
-		memset(newItem, 0, sizeof(MqttPublishItem_t));
+		newItem->valueCapacity = 0;
+		newItem->next = NULL;
 		newNode = true;
-	}
-	else {
-		newItem = find_queue_reusable_item(g_MqttPublishQueueHead);
-
-		if (newItem == NULL) {
-			newItem = os_malloc(sizeof(MqttPublishItem_t));
-			if(newItem == NULL)
-			{
-				//addLogAdv(LOG_ERROR, LOG_FEATURE_MQTT, "os_malloc failed for MqttPublishItem_t");
-				MQTT_QueueUnlock();
-				return;
-			}
-			memset(newItem, 0, sizeof(MqttPublishItem_t));
-			newNode = true;
-		}
 	}
 
 	if (valueLength + 1 > newItem->valueCapacity) {
@@ -2666,15 +2656,11 @@ void MQTT_QueuePublishWithCommand(const char* topic, const char* channel, const 
 			return;
 		}
 		memcpy(newValue, value, valueLength + 1);
-		if (newNode) {
-			newItem->value = newValue;
-			newItem->valueCapacity = valueLength + 1;
-		}
-		else {
+		if (!newNode) {
 			os_free(newItem->value);
-			newItem->value = newValue;
-			newItem->valueCapacity = valueLength + 1;
 		}
+		newItem->value = newValue;
+		newItem->valueCapacity = valueLength + 1;
 	}
 	else {
 		memcpy(newItem->value, value, valueLength + 1);
@@ -2696,8 +2682,7 @@ void MQTT_QueuePublishWithCommand(const char* topic, const char* channel, const 
 	newItem->flags = flags;
 
 	g_MqttPublishItemsQueued++;
-	queuedCount = g_MqttPublishItemsQueued;
-	addLogAdv(LOG_INFO, LOG_FEATURE_MQTT, "Queued topic=%s/%s, %i items in queue", newItem->topic, newItem->channel, queuedCount);
+	addLogAdv(LOG_INFO, LOG_FEATURE_MQTT, "Queued topic=%s/%s, %i items in queue", newItem->topic, newItem->channel, g_MqttPublishItemsQueued);
 	MQTT_QueueUnlock();
 }
 
@@ -2753,10 +2738,6 @@ OBK_Publish_Result PublishQueuedItems() {
 	//addLogAdv(LOG_INFO,LOG_FEATURE_MQTT,"PublishQueuedItems g_MqttPublishItemsQueued=%i",g_MqttPublishItemsQueued );
 	while (count < MQTT_QUEUED_ITEMS_PUBLISHED_AT_ONCE) {
 		if (!MQTT_QueueLock()) {
-			break;
-		}
-		if (g_MqttPublishItemsQueued <= 0) {
-			MQTT_QueueUnlock();
 			break;
 		}
 		while (head != NULL && MQTT_QUEUE_ITEM_IS_REUSABLE(head)) {
