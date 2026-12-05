@@ -1172,17 +1172,22 @@ static int http_rest_post_pins(http_request_t* request) {
 	//https://github.com/zserge/jsmn/blob/master/example/simple.c
 	//jsmn_parser p;
 	jsmn_parser* p = os_malloc(sizeof(jsmn_parser));
-	//jsmntok_t t[128]; /* We expect no more than 128 tokens */
-#define TOKEN_COUNT 128
-	jsmntok_t* t = os_malloc(sizeof(jsmntok_t) * TOKEN_COUNT);
+	// 64 roles, 64 channels and the optional settings need 137 tokens.
+	enum { PIN_TOKEN_COUNT = 256 };
+	jsmntok_t* t = os_malloc(sizeof(jsmntok_t) * PIN_TOKEN_COUNT);
 	char* json_str = request->bodystart;
 	int json_len = strlen(json_str);
 
+	if (!p || !t) {
+		os_free(p);
+		os_free(t);
+		return http_rest_error(request, 500, "Out of memory");
+	}
 	memset(p, 0, sizeof(jsmn_parser));
-	memset(t, 0, sizeof(jsmntok_t) * TOKEN_COUNT);
+	memset(t, 0, sizeof(jsmntok_t) * PIN_TOKEN_COUNT);
 
 	jsmn_init(p);
-	r = jsmn_parse(p, json_str, json_len, t, TOKEN_COUNT);
+	r = jsmn_parse(p, json_str, json_len, t, PIN_TOKEN_COUNT);
 	if (r < 0) {
 		ADDLOG_ERROR(LOG_FEATURE_API, "Failed to parse JSON: %d", r);
 		sprintf(tmp, "Failed to parse JSON: %d\n", r);

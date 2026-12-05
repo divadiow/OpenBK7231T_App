@@ -137,6 +137,30 @@ void Test_CFG_Via_HTTP() {
 	SELFTEST_ASSERT(strlen(g_savedArgs) == strlen(g_loremIpsum3));
 	SELFTEST_ASSERT_STRING(g_savedArgs, g_loremIpsum3);
 
+	// A complete 64-pin template needs 137 JSON tokens, including its settings.
+	PIN_SetPinRoleForPinIndex(0, IOR_None);
+	PIN_SetPinChannelForPinIndex(0, 0);
+	CFG_SetFlag(6, false);
+	CMD_ExecuteCommand("setChannel 5 0", 0);
+	strcpy(tmp, "{\"roles\":[");
+	for (int i = 0; i < 64; i++) {
+		char value[16];
+		snprintf(value, sizeof(value), "%s%d", i ? "," : "", i == 0 ? IOR_Relay : IOR_None);
+		strcat(tmp, value);
+	}
+	strcat(tmp, "],\"channels\":[5");
+	for (int i = 1; i < 64; i++) {
+		strcat(tmp, ",0");
+	}
+	strcat(tmp, "],\"deviceFlag\":6,\"deviceCommand\":\"addChannel 5 1\"}");
+	Test_FakeHTTPClientPacket_POST_withJSONReply("api/pins", tmp);
+	SELFTEST_ASSERT_JSON_VALUE_INTEGER(0, "success", 200);
+	SELFTEST_ASSERT_INTEGER(PIN_GetPinRoleForPinIndex(0), IOR_Relay);
+	SELFTEST_ASSERT_INTEGER(PIN_GetPinChannelForPinIndex(0), 5);
+	SELFTEST_ASSERT_FLAG(6, true);
+	SELFTEST_ASSERT_CHANNEL(5, 1);
+	SELFTEST_ASSERT_STRING(CFG_GetShortStartupCommand(), "addChannel 5 1");
+
 	// a /cm command over 123 chars takes the malloc path, which used to run it twice
 	strcpy(tmp, "cm?cmnd=addChannel%205%201");
 	while (strlen(tmp) < 450)
