@@ -849,7 +849,6 @@ int http_obk_json_dps(int id, void* request, jsonCb_t printer);
 
 int JSON_ProcessCommandReply(const char* cmd, const char* arg, void* request, jsonCb_t printer, int flags) {
 	int i;
-	long int* pAllGenericFlags = (long int*)&g_cfg.genericFlags;
 
 	if (!wal_strnicmp(cmd, "POWER", 5)) {
 
@@ -1156,8 +1155,10 @@ int JSON_ProcessCommandReply(const char* cmd, const char* arg, void* request, js
 		printer(request, "}");
 	}
 	else if (!wal_strnicmp(cmd, "Flags", 5)) {
+		char flagsValue[21];
+		uint64_to_str(CFG_GetFlags64(), flagsValue);
 		printer(request, "{");
-		printer(request, "\"Flags\":\"%ld\"", *pAllGenericFlags);
+		printer(request, "\"Flags\":\"%s\"", flagsValue);
 		printer(request, "}");
 	}
 	else if (!wal_strnicmp(cmd, "Ch", 2)) {

@@ -1,6 +1,8 @@
 #ifndef _NEW_HTTP_H
 #define _NEW_HTTP_H
 
+#include <stdint.h>
+
 extern int g_indexAutoRefreshInterval;
 extern const char httpHeader[];  // HTTP header
 extern const char httpMimeTypeHTML[];              // HTML MIME type
@@ -72,6 +74,8 @@ void poststr_escaped(http_request_t* request, char* str);
 void poststr_escapedForJSON(http_request_t* request, char* str);
 int postany(http_request_t* request, const char* str, int len);
 void misc_formatUpTimeString(int totalSeconds, char* o);
+// str must have room for 20 decimal digits and a terminator.
+void uint64_to_str(uint64_t num, char* str);
 // void HTTP_AddBuildFooter(http_request_t *request);
 // void HTTP_AddHeader(http_request_t *request);
 int http_getRawArg(const char* base, const char* name, char* o, int maxSize);

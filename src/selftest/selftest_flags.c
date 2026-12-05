@@ -73,6 +73,29 @@ void Test_Flags() {
 		}
 		SELFTEST_ASSERT_FLAG(i, bSet);
 	}
+
+	// HTTP exports must preserve both words and stay unsigned, including bit 63.
+	const struct {
+		uint32_t low;
+		uint32_t high;
+		const char *decimal;
+	} httpFlags[] = {
+		{ 0, 0, "0" },
+		{ 0x80000000u, 0, "2147483648" },
+		{ 0, 1, "4294967296" },
+		{ 3, 2, "8589934595" },
+		{ 1, 0x200000u, "9007199254740993" },
+		{ 0, 0x80000000u, "9223372036854775808" },
+		{ 0xFFFFFFFFu, 0xFFFFFFFFu, "18446744073709551615" },
+	};
+	for (int i = 0; i < sizeof(httpFlags) / sizeof(httpFlags[0]); i++) {
+		CFG_SetFlags(httpFlags[i].low, httpFlags[i].high);
+		Test_FakeHTTPClientPacket_JSON("api/info");
+		SELFTEST_ASSERT_JSON_VALUE_STRING(0, "flags", httpFlags[i].decimal);
+		Test_FakeHTTPClientPacket_JSON("cm?cmnd=Flags");
+		SELFTEST_ASSERT_JSON_VALUE_STRING(0, "Flags", httpFlags[i].decimal);
+	}
+	CFG_SetFlags(0, 0);
 }
 
 
