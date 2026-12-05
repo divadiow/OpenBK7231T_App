@@ -145,6 +145,72 @@ void Test_CFG_Via_HTTP() {
 	Test_FakeHTTPClientPacket_JSON(tmp);
 	SELFTEST_ASSERT_CHANNEL(5, 1);
 
+	// Template commands use the whole startup buffer, including JSON escapes.
+	char startup[sizeof(g_cfg.initCommandLine) + 1];
+	const int lengths[] = { 127, 128, 129, 511, 512, sizeof(g_cfg.initCommandLine) - 1 };
+	for (int i = 0; i < sizeof(lengths) / sizeof(lengths[0]); i++) {
+		memset(startup, 'x', lengths[i]);
+		memcpy(startup, "SimSaveArgs ", 12);
+		startup[lengths[i]] = '\0';
+		snprintf(tmp, sizeof(tmp), "{\"deviceCommand\":\"%s\"}", startup);
+		Test_FakeHTTPClientPacket_POST_withJSONReply("api/pins", tmp);
+		SELFTEST_ASSERT_JSON_VALUE_INTEGER(0, "success", 200);
+		SELFTEST_ASSERT_STRING(CFG_GetShortStartupCommand(), startup);
+		SELFTEST_ASSERT_STRING(g_savedArgs, startup + 12);
+	}
+	Test_FakeHTTPClientPacket_POST_withJSONReply("api/pins",
+		"{\"deviceCommand\":\"SimSaveArgs \\\"quoted\\\" \\\\ path\\r\\n\\t\\u00e9 \\ud83d\\udca1\"}");
+	SELFTEST_ASSERT_JSON_VALUE_INTEGER(0, "success", 200);
+	SELFTEST_ASSERT_STRING(CFG_GetShortStartupCommand(), "SimSaveArgs \"quoted\" \\ path\r\n\t\xC3\xA9 \xF0\x9F\x92\xA1");
+	SELFTEST_ASSERT_STRING(g_savedArgs, "\"quoted\" \\ path\r\n\t\xC3\xA9 \xF0\x9F\x92\xA1");
+	Test_FakeHTTPClientPacket_POST_withJSONReply("api/pins",
+		"{\"deviceCommand\":\"SimSaveArgs \\\\u0000\"}");
+	SELFTEST_ASSERT_JSON_VALUE_INTEGER(0, "success", 200);
+	SELFTEST_ASSERT_STRING(g_savedArgs, "\\u0000");
+
+	// Check decoded size, not the longer JSON representation.
+	strcpy(tmp, "{\"deviceCommand\":\"SimSaveArgs ");
+	for (int i = 12; i < sizeof(g_cfg.initCommandLine) - 1; i++) {
+		strcat(tmp, "\\u0078");
+	}
+	strcat(tmp, "\"}");
+	Test_FakeHTTPClientPacket_POST_withJSONReply("api/pins", tmp);
+	SELFTEST_ASSERT_JSON_VALUE_INTEGER(0, "success", 200);
+	SELFTEST_ASSERT_STRING(CFG_GetShortStartupCommand(), startup);
+	SELFTEST_ASSERT_STRING(g_savedArgs, startup + 12);
+
+	// Bad commands must be rejected before any other template settings change.
+	CFG_SetShortStartupCommand("SimSaveArgs previous");
+	CMD_ExecuteCommand("SimSaveArgs previous", 0);
+	PIN_SetPinChannelForPinIndex(0, 3);
+	memset(startup, 'x', sizeof(startup) - 1);
+	startup[sizeof(startup) - 1] = '\0';
+	snprintf(tmp, sizeof(tmp), "{\"channels\":[4],\"deviceCommand\":\"%s\"}", startup);
+	Test_FakeHTTPClientPacket_POST_withJSONReply("api/pins", tmp);
+	SELFTEST_ASSERT_JSON_VALUE_INTEGER(0, "error", 400);
+	SELFTEST_ASSERT_STRING(CFG_GetShortStartupCommand(), "SimSaveArgs previous");
+	SELFTEST_ASSERT_STRING(g_savedArgs, "previous");
+	SELFTEST_ASSERT_INTEGER(PIN_GetPinChannelForPinIndex(0), 3);
+	const char *invalidCommands[] = {
+		"{\"deviceCommand\":null}",
+		"{\"deviceCommand\":\"SimSaveArgs \\u0000truncated\"}",
+		"{\"deviceCommand\":\"SimSaveArgs \\ud800\"}",
+		"{\"deviceCommand\":\"SimSaveArgs first\",\"deviceCommand\":\"SimSaveArgs second\"}",
+	};
+	for (int i = 0; i < sizeof(invalidCommands) / sizeof(invalidCommands[0]); i++) {
+		Test_FakeHTTPClientPacket_POST_withJSONReply("api/pins", invalidCommands[i]);
+		SELFTEST_ASSERT_JSON_VALUE_INTEGER(0, "error", 400);
+		SELFTEST_ASSERT_STRING(CFG_GetShortStartupCommand(), "SimSaveArgs previous");
+		SELFTEST_ASSERT_STRING(g_savedArgs, "previous");
+	}
+	Test_FakeHTTPClientPacket_POST_withJSONReply("api/pins", "{\"channels\":[4]}");
+	SELFTEST_ASSERT_JSON_VALUE_INTEGER(0, "success", 200);
+	SELFTEST_ASSERT_INTEGER(PIN_GetPinChannelForPinIndex(0), 4);
+	SELFTEST_ASSERT_STRING(CFG_GetShortStartupCommand(), "SimSaveArgs previous");
+	Test_FakeHTTPClientPacket_POST_withJSONReply("api/pins", "{\"deviceCommand\":\"\"}");
+	SELFTEST_ASSERT_JSON_VALUE_INTEGER(0, "success", 200);
+	SELFTEST_ASSERT_STRING(CFG_GetShortStartupCommand(), "");
+
 }
 
 #endif

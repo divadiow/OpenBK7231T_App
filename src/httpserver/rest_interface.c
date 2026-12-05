@@ -5,6 +5,7 @@
 #include "../httpserver/new_http.h"
 #include "../new_pins.h"
 #include "../jsmn/jsmn_h.h"
+#include "../cJSON/cJSON.h"
 #include "../hal/hal_ota.h"
 #include "../hal/hal_wifi.h"
 #include "../hal/hal_flashVars.h"
@@ -99,8 +100,8 @@ bool tryGetTokenString(const char* json, jsmntok_t* tok, char* outBuffer) {
 		return false;
 	}
 
-	memset(outBuffer, '\0', MAX_JSON_VALUE_LENGTH); //Wipe previous value
 	strncpy(outBuffer, json + tok->start, length);
+	outBuffer[length] = '\0';
 	return true;
 }
 
@@ -1162,12 +1163,38 @@ static int http_rest_get_bt_scan(http_request_t* request) {
 }
 #endif
 
+static cJSON* http_rest_parse_startup_command(const char* json, const jsmntok_t* token) {
+	int length = token->end - token->start;
+	cJSON* command;
+	if (token->type != JSMN_STRING || length > 6 * (sizeof(g_cfg.initCommandLine) - 1)) {
+		return NULL;
+	}
+	// A C string cannot preserve an embedded NUL. Escaped backslashes are fine.
+	for (int i = token->start; i < token->end; i++) {
+		if (json[i] == '\\') {
+			i++;
+			if (i + 4 < token->end && !strncmp(json + i, "u0000", 5)) {
+				return NULL;
+			}
+		}
+	}
+	// Include the surrounding quotes so cJSON decodes all JSON escape sequences.
+	command = cJSON_ParseWithLength(json + token->start - 1, length + 2);
+	if (!cJSON_IsString(command) || strlen(command->valuestring) >= sizeof(g_cfg.initCommandLine)) {
+		cJSON_Delete(command);
+		return NULL;
+	}
+	return command;
+}
+
 static int http_rest_post_pins(http_request_t* request) {
 	int i;
 	int r;
 	char tmp[64];
 	int iChanged = 0;
 	char tokenStrValue[MAX_JSON_VALUE_LENGTH + 1];
+	cJSON* deviceCommand = NULL;
+	int deviceCommandToken = -1;
 
 	//https://github.com/zserge/jsmn/blob/master/example/simple.c
 	//jsmn_parser p;
@@ -1178,6 +1205,11 @@ static int http_rest_post_pins(http_request_t* request) {
 	char* json_str = request->bodystart;
 	int json_len = strlen(json_str);
 
+	if (!p || !t) {
+		os_free(p);
+		os_free(t);
+		return http_rest_error(request, 500, "Out of memory");
+	}
 	memset(p, 0, sizeof(jsmn_parser));
 	memset(t, 0, sizeof(jsmntok_t) * TOKEN_COUNT);
 
@@ -1198,6 +1230,31 @@ static int http_rest_post_pins(http_request_t* request) {
 		os_free(p);
 		os_free(t);
 		return http_rest_error(request, 400, tmp);
+	}
+
+	// Validate the command before changing pins, regardless of property order.
+	for (i = 1; i + 1 < r; ) {
+		jsmntok_t* value = &t[i + 1];
+		int next = i + 2;
+		while (next < r && t[next].start < value->end) {
+			next++;
+		}
+		if (jsoneq(json_str, &t[i], "deviceCommand") == 0) {
+			if (deviceCommandToken >= 0) {
+				cJSON_Delete(deviceCommand);
+				os_free(p);
+				os_free(t);
+				return http_rest_error(request, 400, "Duplicate deviceCommand");
+			}
+			deviceCommand = http_rest_parse_startup_command(json_str, value);
+			if (!deviceCommand) {
+				os_free(p);
+				os_free(t);
+				return http_rest_error(request, 400, "Invalid or oversized deviceCommand");
+			}
+			deviceCommandToken = i;
+		}
+		i = next;
 	}
 
 	/* Loop over all keys of the root object */
@@ -1260,9 +1317,9 @@ static int http_rest_post_pins(http_request_t* request) {
 			i += t[i + 1].size + 1;
 		}
 		else if (strcmp(tokenStrValue, "deviceCommand") == 0) {
-			if (tryGetTokenString(json_str, &t[i + 1], tokenStrValue) == true) {
-				ADDLOG_DEBUG(LOG_FEATURE_API, "received deviceCommand %s", tokenStrValue);
-				CFG_SetShortStartupCommand_AndExecuteNow(tokenStrValue);
+			if (i == deviceCommandToken) {
+				ADDLOG_DEBUG(LOG_FEATURE_API, "received deviceCommand %s", deviceCommand->valuestring);
+				CFG_SetShortStartupCommand_AndExecuteNow(deviceCommand->valuestring);
 				iChanged++;
 			}
 
@@ -1278,6 +1335,7 @@ static int http_rest_post_pins(http_request_t* request) {
 		ADDLOG_DEBUG(LOG_FEATURE_API, "Changed %d - saved to flash", iChanged);
 	}
 
+	cJSON_Delete(deviceCommand);
 	os_free(p);
 	os_free(t);
 	return http_rest_error(request, 200, "OK");
