@@ -1,4 +1,7 @@
 OBK_CFLAGS =
+ifdef ENABLE_BL0937_TRACE
+OBK_CFLAGS += -DENABLE_BL0937_TRACE=$(ENABLE_BL0937_TRACE)
+endif
 ifdef OBK_VARIANT
 OBK_CFLAGS += -DOBK_VARIANT=${OBK_VARIANT}
 endif
@@ -84,6 +87,11 @@ OBKM_SRC  += $(OBK_SRCS)driver/drv_aht2x.c
 OBKM_SRC  += $(OBK_SRCS)driver/drv_bkCharge.c
 OBKM_SRC  += $(OBK_SRCS)driver/drv_battery.c
 OBKM_SRC  += $(OBK_SRCS)driver/drv_bl0937.c
+ifeq ($(ENABLE_BL0937_TRACE),1)
+OBKM_SRC  += $(OBK_SRCS)driver/drv_bl0937_trace.c
+OBKM_SRC  += $(OBK_SRCS)driver/drv_bl0937_trace_core.c
+OBKM_SRC  += $(OBK_SRCS)driver/drv_bl0937_trace_csv.c
+endif
 OBKM_SRC  += $(OBK_SRCS)driver/drv_bl0942.c
 OBKM_SRC  += $(OBK_SRCS)driver/drv_bl0939.c
 OBKM_SRC  += $(OBK_SRCS)driver/drv_bl_shared.c

@@ -4,6 +4,12 @@
 #ifndef OBK_CONFIG_H
 #define OBK_CONFIG_H
 
+// Opt-in RAM diagnostics for the Beken ALT BL0937 driver. Enable through
+// `make ENABLE_BL0937_TRACE=1 ...`; ordinary builds have no recorder.
+#ifndef ENABLE_BL0937_TRACE
+#define ENABLE_BL0937_TRACE 0
+#endif
+
 #define OBK_VARIANT_DEFAULT						0
 #define OBK_VARIANT_BERRY						1
 #define OBK_VARIANT_TUYAMCU						2

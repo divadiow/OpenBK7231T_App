@@ -15,10 +15,18 @@
 static unsigned char *sector = (void *)0;
 
 unsigned int HAL_Beken_OTAPartitionStart(void) {
+#if PLATFORM_BK7231N
+	/* The default N 1.0.1 bootloader expects downloads at 0x12A000, and
+	 * OTA retains the installed bootloader. The ALT SDK table instead says
+	 * 0x132000. Preserve the N offset used before the table-based change;
+	 * custom N bootloader layouts still require a matching build. */
+	return 0x12A000;
+#else
 	bk_logic_partition_t *pt = bk_flash_get_info(BK_PARTITION_OTA);
 	if (pt == NULL || pt->partition_length == 0)
 		return 0x132000;    // the 2 MB layout, as before
 	return pt->partition_start_addr;
+#endif
 }
 
 unsigned int HAL_Beken_FlashLength(void) {
