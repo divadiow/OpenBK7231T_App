@@ -62,8 +62,8 @@ Its ELF contains the new calibration entry point and omits the trace recorder.
 
 | Build | RBL bytes | SHA-256 |
 | --- | ---: | --- |
-| Baseline `blnbase_ALT` | 514,720 | `e88c79c02fb6cb0970b682d510e6596a2f057e316680cd4b9adaa6ccf1803008` |
-| Candidate `blnfix_ALT` | 514,960 | `53ca0916e713a75e54de00596b68945747bf23d17b96412bd089179f7cea5f75` |
+| Baseline `blnbase_ALT` | 514,720 | `3512f2b2609fb4a30d93ec5417c9cfdb53d441a78d23e3fbeeb3a4bd558bd08a` |
+| Candidate `blnfix_ALT` | 514,960 | `858633fa2c439e03d6a8b119ef35361c2e194913280e708962d8d21db0e6c133` |
 
 Build each in its own checkout of the sources above, using the corresponding
 version in the same command.
