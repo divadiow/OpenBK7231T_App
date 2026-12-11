@@ -50,17 +50,25 @@ class BookkeepingTests(unittest.TestCase):
         text = (HERE / 'fixture.c').read_text().replace('/* CALIBRATION_SOURCE */', source(ROOT / 'src/driver/drv_pwrCal.c')).replace('/* DRIVER_SOURCE */', source(ROOT / 'src/driver/drv_bl0937.c'))
         generated = temporary / 'fixture.c'
         generated.write_text(text)
-        cls.executable = temporary / 'fixture'
-        subprocess.run([*shlex.split(os.environ.get('CC', 'cc')), '-std=c11', '-O2', '-Wall', '-Wextra',
-                        '-Werror', '-Wno-unused-parameter', '-I'+str(ROOT/'src/driver'), str(generated),
-                        '-lm', '-o', str(cls.executable)], check=True)
+        cls.executables = {}
+        for name, enabled, newer in (('enabled',1,1),('disabled',0,1),('legacy_beken',1,0)):
+            executable = temporary / name
+            subprocess.run([*shlex.split(os.environ.get('CC','cc')), '-std=c11','-O2','-Wall','-Wextra','-Werror','-Wno-unused-parameter',
+                            '-DENABLE_BL0937_TRACE='+str(enabled),'-DPLATFORM_BEKEN_NEW='+str(newer),
+                            '-I'+str(ROOT/'src/driver'),str(generated),'-lm','-o',str(executable)],check=True)
+            cls.executables[name] = executable
 
     def run_case(self, name):
-        result = subprocess.run([str(self.executable), name], capture_output=True, text=True)
-        self.assertEqual(result.returncode, 0, result.stderr)
+        outputs = []
+        for variant, executable in self.executables.items():
+            result = subprocess.run([str(executable),name],capture_output=True,text=True)
+            self.assertEqual(result.returncode,0,variant+': '+result.stderr)
+            outputs.append(result.stdout)
+        self.assertEqual(outputs[0],outputs[1], 'compiled tracing changed corrected readings/counter state')
+        self.assertEqual(outputs[0],outputs[2], 'ALT versus legacy tracing guard changed corrected readings/counter state')
 
 
-for case in ('windows','snapshot','zero','calibration','fractional','startup_wrap','reinit','finite_power','legacy','capture_low','capture_load','capture_quiet'):
+for case in ('windows','snapshot','zero','calibration','fractional','startup_wrap','reinit','finite_power','legacy','trace_init','capture_low','capture_load','capture_quiet'):
     setattr(BookkeepingTests,'test_'+case,lambda self,name=case:self.run_case(name))
 
 if __name__ == '__main__':

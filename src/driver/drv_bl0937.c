@@ -18,6 +18,10 @@
 #include "drv_pwrCal.h"
 #include "drv_uart.h"
 
+#if ENABLE_BL0937_TRACE && PLATFORM_BEKEN_NEW
+#include "drv_bl0937_trace.h"
+#endif
+
 #define DEFAULT_VOLTAGE_CAL 0.13253012048f
 #define DEFAULT_CURRENT_CAL 0.0118577075f
 #define DEFAULT_POWER_CAL 1.5f
@@ -125,6 +129,9 @@ void BL0937_Init_Pins()
 	last_p = 0.0f;
 	PwrCal_ResetSamples();
 	pulseStamp = xTaskGetTickCount();
+#if ENABLE_BL0937_TRACE && PLATFORM_BEKEN_NEW
+	BL0937Trace_Reset(pulseStamp);
+#endif
 #if PLATFORM_BEKEN
 	GLOBAL_INT_RESTORE();
 #endif
@@ -144,6 +151,9 @@ void BL0937_Init(void)
 	CMD_RegisterCommand("PowerMax", BL0937_PowerMax, NULL);
 
 	BL0937_Init_Pins();
+#if ENABLE_BL0937_TRACE && PLATFORM_BEKEN_NEW
+	BL0937Trace_Init(DEFAULT_VOLTAGE_CAL, DEFAULT_CURRENT_CAL, DEFAULT_POWER_CAL);
+#endif
 }
 
 void BL0937_RunEverySecond(void)
@@ -157,6 +167,11 @@ void BL0937_RunEverySecond(void)
 	bool bNeedRestart;
 	portTickType ticksElapsed;
 	portTickType xPassedTicks;
+#if ENABLE_BL0937_TRACE && PLATFORM_BEKEN_NEW
+	bltr_row_t traceRow = {0};
+	bool traceActive;
+	traceRow.entry_tick = xTaskGetTickCount();
+#endif
 
 	bNeedRestart = false;
 	if(g_invertSEL)
@@ -219,6 +234,9 @@ void BL0937_RunEverySecond(void)
 #endif
 		return;
 	}
+#if ENABLE_BL0937_TRACE && PLATFORM_BEKEN_NEW
+	traceActive = BL0937Trace_Begin(&traceRow, g_vc_pulses, g_sel, g_invertSEL);
+#endif
 	if(g_sel)
 	{
 		if(g_invertSEL)
@@ -266,12 +284,18 @@ void BL0937_RunEverySecond(void)
 	currentHz = currentTicks ? (float)res_c * (1000.0f / (float)portTICK_PERIOD_MS) / (float)currentTicks : 0.0f;
 	powerHz = (float)res_p * (1000.0f / (float)portTICK_PERIOD_MS) / (float)ticksElapsed;
 	PwrCal_ScaleFloat(voltageHz, currentHz, powerHz, &final_v, &final_c, &final_p);
+#if ENABLE_BL0937_TRACE && PLATFORM_BEKEN_NEW
+	traceRow.power_before = final_p;
+#endif
 
 	/* patch to limit max power reading, filter random reading errors */
 	if(!isfinite(last_p))
 		last_p = 0.0f;
 	if(final_p > BL0937_PMAX)
 	{
+#if ENABLE_BL0937_TRACE && PLATFORM_BEKEN_NEW
+		traceRow.flags |= BLTR_F_POWER_LIMIT;
+#endif
 		/* MAX value breach, use last value */
 		{
 			char dbg[128];
@@ -295,6 +319,19 @@ void BL0937_RunEverySecond(void)
 		char dbg[128];
 		snprintf(dbg, sizeof(dbg), "Voltage %f, current %f, power %f\n", final_v, final_c, final_p);
 		addLogAdv(LOG_INFO, LOG_FEATURE_ENERGYMETER, dbg);
+	}
+#endif
+#if ENABLE_BL0937_TRACE && PLATFORM_BEKEN_NEW
+	if(traceActive) {
+		traceRow.calc_tick = xPassedTicks;
+		traceRow.calc_elapsed = ticksElapsed;
+		traceRow.raw_v = res_v;
+		traceRow.raw_c = res_c;
+		traceRow.raw_p = res_p;
+		traceRow.voltage = final_v;
+		traceRow.current = final_c;
+		traceRow.power_after = final_p;
+		BL0937Trace_End(&traceRow);
 	}
 #endif
 	if(!isfinite(final_v) || !isfinite(final_c) || !isfinite(final_p))

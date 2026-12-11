@@ -265,6 +265,11 @@ int http_fn_index(http_request_t* request) {
 		// full update - include header
 		http_html_start(request, NULL);
 
+#if ENABLE_BL0937_TRACE && ENABLE_DRIVER_BL0937 && PLATFORM_BEKEN_NEW
+		if (DRV_IsRunning("BL0937"))
+			poststr(request, "<p><a href='/bl0937trace'>BL0937 diagnostic capture</a></p>");
+#endif
+
 		poststr(request, "<div id=\"changed\">");
 #if defined(PLATFORM_BEKEN) || defined(WINDOWS) || defined(PLATFORM_ARMINO)
 		if (DRV_IsRunning("PWMToggler")) {
