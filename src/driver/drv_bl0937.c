@@ -240,6 +240,27 @@ void BL0937_RunEverySecond(void)
 	powerHz = BL0937_PulseRate(res_p, ticksElapsed);
 	PwrCal_ScaleFloat(voltageHz, currentHz, powerHz, &final_v, &final_c, &final_p);
 
+#if PLATFORM_W800
+	// Temporary diagnostics: report the completed window, not the new SEL state.
+	// Keep logging outside the interrupt-protected counter snapshot.
+	{
+		const bool sampledSel = !g_sel;
+		const bool sampledVoltage = sampledSel != g_invertSEL;
+		float calV, calC, calP;
+		PwrCal_GetCoefficients(&calV, &calC, &calP);
+		addLogAdv(LOG_INFO, LOG_FEATURE_ENERGYMETER,
+			"BL0937 W800 pins(CF/CF1/SEL)=%d/%d/%d SEL=%u inv=%u mode=%s CF=%lu CF1=%lu ticks=%lu tick_ms=%lu Vcnt/t=%lu/%lu Icnt/t=%lu/%lu Hz(V/I/P)=%.3f/%.3f/%.3f cal(V/I/P)=%.9f/%.9f/%.9f scaled(V/I/P)=%.3f/%.3f/%.3f",
+			GPIO_HLW_CF, GPIO_HLW_CF1, GPIO_HLW_SEL,
+			(unsigned int)sampledSel, (unsigned int)g_invertSEL, sampledVoltage ? "V" : "I",
+			(unsigned long)res_p, (unsigned long)(sampledVoltage ? res_v : res_c),
+			(unsigned long)ticksElapsed, (unsigned long)portTICK_PERIOD_MS,
+			(unsigned long)res_v, (unsigned long)voltageTicks,
+			(unsigned long)res_c, (unsigned long)currentTicks,
+			voltageHz, currentHz, powerHz, calV, calC, calP,
+			final_v, final_c, final_p);
+	}
+#endif
+
 	/* Keep the last finite power for an invalid or out-of-range sample. */
 	bool overPowerMax = final_p > BL0937_PMAX;
 	if(overPowerMax || !isfinite(final_p))

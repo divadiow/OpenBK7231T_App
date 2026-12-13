@@ -125,6 +125,15 @@ void PwrCal_ScaleFloat(float raw_voltage, float raw_current, float raw_power,
     *real_power = Scale(raw_power, power_cal);
 }
 
+#if PLATFORM_W800
+// Read the active coefficients without changing calibration or saved samples.
+void PwrCal_GetCoefficients(float *v, float *c, float *p) {
+    *v = voltage_cal;
+    *c = current_cal;
+    *p = power_cal;
+}
+#endif
+
 float PwrCal_ScalePowerOnly(int raw_power) {
     return Scale(raw_power, power_cal);
 }

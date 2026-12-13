@@ -15,4 +15,7 @@ void PwrCal_ScaleFloat(float raw_voltage, float raw_current, float raw_power,
                       float *real_voltage, float *real_current, float *real_power);
 // Discard samples from a previous acquisition/pin configuration, not calibration.
 void PwrCal_ResetSamples(void);
+#if PLATFORM_W800
+void PwrCal_GetCoefficients(float *v, float *c, float *p);
+#endif
 float PwrCal_ScalePowerOnly(int raw_power);
