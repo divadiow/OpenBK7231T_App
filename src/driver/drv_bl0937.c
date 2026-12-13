@@ -8,10 +8,6 @@
 
 //dummy
 #include <math.h>
-#if PLATFORM_W800
-#include <stdlib.h>
-#include <string.h>
-#endif
 
 #include "../cmnds/cmd_public.h"
 #include "../hal/hal_pins.h"
@@ -140,9 +136,6 @@ void BL0937_Init_Pins()
 	GLOBAL_INT_RESTORE();
 }
 
-#if PLATFORM_W800
-static commandResult_t BL0937Scan_Command(const void *context, const char *cmd, const char *args, int cmdFlags);
-#endif
 void BL0937_Init(void)
 {
 	BL_Shared_Init();
@@ -155,9 +148,6 @@ void BL0937_Init(void)
 	//cmddetail:"fn":"BL0937_PowerMax","file":"driver/drv_bl0937.c","requires":"",
 	//cmddetail:"examples":""}
 	CMD_RegisterCommand("PowerMax", BL0937_PowerMax, NULL);
-#if PLATFORM_W800
-	CMD_RegisterCommand("BL0937_PinScan", BL0937Scan_Command, NULL);
-#endif
 
 	BL0937_Init_Pins();
 }
@@ -173,254 +163,6 @@ static float BL0937_PulseRate(uint32_t pulses, portTickType ticks)
 	return (float)pulses * (1000.0f / (float)portTICK_PERIOD_MS) / (float)ticks;
 }
 
-#if PLATFORM_W800
-// Restricted W800 adaptation of MaxineMuster's BL0937_PinScan:
-// https://github.com/MaxineMuster/OpenBK7231T_App/tree/LN882H_scanBL0937
-// W800 pull direction is hardware-defined, so do NOT try to discover SEL by
-// driving unknown GPIOs. Use the configured SEL and scan pulse inputs only.
-// TW-803 V2.0 diagnostic: additional inputs must be explicitly selected from
-// the assumed module pad list. Never touch UART pins or other assigned roles.
-#define BL_SCAN_PAD_MASK ((1u << 1) | (1u << 7) | (1u << 16) | (1u << 17) | (1u << 18) | (1u << 19))
-#define BL_SCAN_SETTLE_MS 1000u
-#define BL_SCAN_SAMPLE_MS 3000u
-
-typedef enum {
-	BL_SCAN_IDLE, BL_SCAN_LOW_SETTLE, BL_SCAN_LOW_SAMPLE,
-	BL_SCAN_HIGH_SETTLE, BL_SCAN_HIGH_SAMPLE
-} BLScanState;
-static BLScanState blScanState;
-static volatile bool blScanStartRequested, blScanStopRequested;
-static volatile uint32_t blScanRequestedExtras;
-static uint32_t blScanMask;
-static volatile uint32_t blScanCounts[20];
-static uint32_t blScanStartCounts[20];
-static float blScanLowHz[20];
-static portTickType blScanStamp;
-static bool blScanPreviousSel;
-static bool blScanNeedsRestart;
-
-static bool BL0937Scan_IsModulePad(int pin)
-{
-	return pin >= 0 && pin < 20 && (BL_SCAN_PAD_MASK & (1u << pin));
-}
-
-static bool BL0937Scan_RolesValid(void)
-{
-	return BL0937Scan_IsModulePad(GPIO_HLW_SEL)
-		&& BL0937Scan_IsModulePad(GPIO_HLW_CF)
-		&& BL0937Scan_IsModulePad(GPIO_HLW_CF1)
-		&& GPIO_HLW_SEL != GPIO_HLW_CF && GPIO_HLW_SEL != GPIO_HLW_CF1
-		&& GPIO_HLW_CF != GPIO_HLW_CF1
-		&& PIN_GetPinRoleForPinIndex(GPIO_HLW_SEL) ==
-			(g_invertSEL ? IOR_BL0937_SEL_n : IOR_BL0937_SEL)
-		&& PIN_GetPinRoleForPinIndex(GPIO_HLW_CF) == IOR_BL0937_CF
-		&& PIN_GetPinRoleForPinIndex(GPIO_HLW_CF1) == IOR_BL0937_CF1;
-}
-
-static void BL0937Scan_ISR(int pin)
-{
-	if(pin >= 0 && pin < 20)
-		blScanCounts[pin]++;
-}
-
-static void BL0937Scan_End(bool resume)
-{
-	int pin;
-	for(pin = 0; pin < 20; pin++)
-		if(blScanMask & (1u << pin))
-			HAL_DetachInterrupt(pin);
-	blScanMask = 0;
-	blScanState = BL_SCAN_IDLE;
-	blScanStartRequested = blScanStopRequested = false;
-	g_sel = blScanPreviousSel;
-	// Only restore the SEL output if it is still assigned to that role.
-	if(BL0937Scan_RolesValid())
-		HAL_PIN_SetOutputValue(GPIO_HLW_SEL, g_sel);
-	if(resume)
-		BL0937_Init_Pins();
-}
-
-void BL0937_W800_Stop(void)
-{
-	if(blScanState != BL_SCAN_IDLE)
-		BL0937Scan_End(false);
-	blScanStartRequested = blScanStopRequested = false;
-	blScanNeedsRestart = false;
-	// No scan callbacks or normal metering callbacks may remain after stop.
-	BL0937_Shutdown_Pins();
-}
-
-static commandResult_t BL0937Scan_Command(const void *context, const char *cmd,
-	const char *args, int cmdFlags)
-{
-	const char *s = args ? args : "";
-	uint32_t extras = 0;
-	while(*s == ' ' || *s == '\t') s++;
-	if(!strcmp(s, "stop"))
-	{
-		blScanStopRequested = true;
-		return CMD_RES_OK;
-	}
-	if(blScanNeedsRestart)
-	{
-		addLogAdv(LOG_ERROR, LOG_FEATURE_ENERGYMETER, "PinScan: restart required");
-		return CMD_RES_ERROR;
-	}
-	if(blScanState != BL_SCAN_IDLE || blScanStartRequested)
-	{
-		addLogAdv(LOG_WARN, LOG_FEATURE_ENERGYMETER, "PinScan: already running; use BL0937_PinScan stop");
-		return CMD_RES_ERROR;
-	}
-	while(*s)
-	{
-		char *end;
-		long pin = strtol(s, &end, 10);
-		if(end == s || pin < 0 || pin >= 20 || !BL0937Scan_IsModulePad((int)pin)
-			|| PIN_GetPinRoleForPinIndex((int)pin) != IOR_None)
-		{
-			addLogAdv(LOG_ERROR, LOG_FEATURE_ENERGYMETER,
-				"PinScan: extra inputs must be unassigned TW-803 pads (1,7,16,17,18,19). No force/apply.");
-			return CMD_RES_ERROR;
-		}
-		extras |= 1u << pin;
-		s = end;
-		while(*s == ' ' || *s == '\t') s++;
-	}
-	blScanRequestedExtras = extras;
-	blScanStopRequested = false;
-	blScanStartRequested = true;
-	return CMD_RES_OK;
-}
-
-static bool BL0937Scan_Begin(void)
-{
-	int pin;
-	uint32_t extras = blScanRequestedExtras;
-	blScanStartRequested = false;
-	if(!BL0937Scan_RolesValid())
-	{
-		addLogAdv(LOG_ERROR, LOG_FEATURE_ENERGYMETER, "PinScan: configure distinct CF/CF1/SEL roles on module pads first");
-		return false;
-	}
-	for(pin = 0; pin < 20; pin++)
-	{
-		if((extras & (1u << pin)) && PIN_GetPinRoleForPinIndex(pin) != IOR_None)
-		{
-			addLogAdv(LOG_ERROR, LOG_FEATURE_ENERGYMETER, "PinScan: extra pin role changed; scan cancelled");
-			return false;
-		}
-	}
-	blScanMask = extras | (1u << GPIO_HLW_CF) | (1u << GPIO_HLW_CF1);
-	blScanPreviousSel = g_sel;
-	BL0937_Shutdown_Pins();
-	for(pin = 0; pin < 20; pin++)
-	{
-		if(!(blScanMask & (1u << pin))) continue;
-		blScanCounts[pin] = 0;
-		// Existing pulse inputs keep their normal bias. Extra candidates are
-		// high-impedance inputs; no output drive or assumed pull direction.
-		if(extras & (1u << pin)) HAL_PIN_Setup_Input(pin);
-		HAL_AttachInterrupt(pin, INTERRUPT_FALLING, BL0937Scan_ISR);
-	}
-	HAL_PIN_SetOutputValue(GPIO_HLW_SEL, 0);
-	blScanStamp = xTaskGetTickCount();
-	blScanState = BL_SCAN_LOW_SETTLE;
-	addLogAdv(LOG_INFO, LOG_FEATURE_ENERGYMETER,
-		"PinScan W800: configured SEL=%d; sampling CF/CF1 plus selected free inputs; no config writes", GPIO_HLW_SEL);
-	return true;
-}
-
-static bool BL0937Scan_Run(void)
-{
-	int pin;
-	portTickType now, elapsed;
-	uint32_t minMs;
-	if(blScanNeedsRestart)
-		return true;
-	if(blScanStopRequested)
-	{
-		if(blScanState != BL_SCAN_IDLE)
-		{
-			const bool valid = BL0937Scan_RolesValid();
-			BL0937Scan_End(valid);
-			blScanNeedsRestart = !valid;
-			addLogAdv(LOG_INFO, LOG_FEATURE_ENERGYMETER, valid ? "PinScan: stopped" : "PinScan: roles changed; restart device");
-			return true;
-		}
-		blScanStartRequested = blScanStopRequested = false;
-	}
-	if(blScanState == BL_SCAN_IDLE)
-		return blScanStartRequested ? BL0937Scan_Begin() : false;
-	bool rolesValid = BL0937Scan_RolesValid();
-	for(pin = 0; rolesValid && pin < 20; pin++)
-		if((blScanMask & (1u << pin)) && pin != GPIO_HLW_CF && pin != GPIO_HLW_CF1
-			&& PIN_GetPinRoleForPinIndex(pin) != IOR_None)
-			rolesValid = false;
-	if(!rolesValid)
-	{
-		// Do not reconfigure new/unknown roles. A restart restores the
-		// device's pin configuration. Never continue driving a changed pin.
-		BL0937Scan_End(false);
-		blScanNeedsRestart = true;
-		addLogAdv(LOG_WARN, LOG_FEATURE_ENERGYMETER, "PinScan: pin roles changed; restart device");
-		return true;
-	}
-	now = xTaskGetTickCount();
-	elapsed = (portTickType)(now - blScanStamp);
-	minMs = (blScanState == BL_SCAN_LOW_SETTLE || blScanState == BL_SCAN_HIGH_SETTLE)
-		? BL_SCAN_SETTLE_MS : BL_SCAN_SAMPLE_MS;
-	if((uint64_t)elapsed * portTICK_PERIOD_MS < minMs)
-		return true;
-	if(blScanState == BL_SCAN_LOW_SETTLE || blScanState == BL_SCAN_HIGH_SETTLE)
-	{
-		for(pin = 0; pin < 20; pin++)
-			if(blScanMask & (1u << pin))
-				blScanStartCounts[pin] = blScanCounts[pin];
-		blScanStamp = now;
-		blScanState = (blScanState == BL_SCAN_LOW_SETTLE) ? BL_SCAN_LOW_SAMPLE : BL_SCAN_HIGH_SAMPLE;
-		return true;
-	}
-	// Free-running counters: subtraction also works over a uint32_t wrap.
-	// No counter reset while the ISR is attached.
-	for(pin = 0; pin < 20; pin++)
-	{
-		uint32_t count;
-		float hz, big, small;
-		const char *hint;
-		if(!(blScanMask & (1u << pin))) continue;
-		count = blScanCounts[pin] - blScanStartCounts[pin];
-		hz = BL0937_PulseRate(count, elapsed);
-		if(blScanState == BL_SCAN_LOW_SAMPLE)
-		{
-			blScanLowHz[pin] = hz;
-			addLogAdv(LOG_INFO, LOG_FEATURE_ENERGYMETER, "PinScan W800 %s (%d) SEL=0 pulses=%lu Hz=%.3f",
-				HAL_PIN_GetPinNameAlias(pin), pin, (unsigned long)count, hz);
-			continue;
-		}
-		big = blScanLowHz[pin] > hz ? blScanLowHz[pin] : hz;
-		small = blScanLowHz[pin] < hz ? blScanLowHz[pin] : hz;
-		hint = (big >= 5.0f && big > 3.0f * (small + 1.0f)) ? "CF1-like (SEL-dependent)"
-			: (small >= 2.0f && big < 1.3f * small) ? "CF-like (stable)"
-			: "inconclusive";
-		addLogAdv(LOG_INFO, LOG_FEATURE_ENERGYMETER,
-			"PinScan W800 %s (%d) SEL=0/1 Hz=%.3f/%.3f high_pulses=%lu %s",
-			HAL_PIN_GetPinNameAlias(pin), pin, blScanLowHz[pin], hz, (unsigned long)count, hint);
-	}
-	if(blScanState == BL_SCAN_LOW_SAMPLE)
-	{
-		HAL_PIN_SetOutputValue(GPIO_HLW_SEL, 1);
-		blScanStamp = xTaskGetTickCount();
-		blScanState = BL_SCAN_HIGH_SETTLE;
-	}
-	else
-	{
-		BL0937Scan_End(true);
-		addLogAdv(LOG_INFO, LOG_FEATURE_ENERGYMETER, "PinScan W800: finished; original metering restored; no roles or calibration changed");
-	}
-	return true;
-}
-#endif
-
 void BL0937_RunEverySecond(void)
 {
 	float final_v;
@@ -432,10 +174,6 @@ void BL0937_RunEverySecond(void)
 	bool bNeedRestart;
 	portTickType ticksElapsed;
 	portTickType xPassedTicks;
-#if PLATFORM_W800
-	if(BL0937Scan_Run())
-		return;
-#endif
 
 	bNeedRestart = GPIO_HLW_SEL != PIN_FindPinIndexForRole(
 		g_invertSEL ? IOR_BL0937_SEL_n : IOR_BL0937_SEL, GPIO_HLW_SEL);

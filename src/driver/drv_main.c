@@ -694,11 +694,7 @@ static driver_t g_drivers[] = {
 	BL0937_RunEverySecond,                   // onEverySecond
 	BL09XX_AppendInformationToHTTPIndexPage, // appendInformationToHTTPIndexPage
 	NULL,                                    // runQuickTick
-#if PLATFORM_W800
-	BL0937_W800_Stop,                        // stopFunction
-#else
 	NULL,                                    // stopFunction
-#endif
 	NULL,                                    // onChannelChanged
 	NULL,                                    // onHassDiscovery
 	false,                                   // loaded
