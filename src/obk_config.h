@@ -118,6 +118,7 @@
 #define ENABLE_DRIVER_SSDP						1
 #define ENABLE_DRIVER_CHARTS					1
 #define ENABLE_MQTT								1
+#define ENABLE_DRIVER_BL0937					1
 #define ENABLE_DRIVER_SHT3X						1
 #define ENABLE_DRIVER_AHT2X						1
 #define ENABLE_TASMOTA_JSON						1
