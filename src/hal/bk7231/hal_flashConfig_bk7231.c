@@ -1,3 +1,4 @@
+#include <string.h>
 #include "../hal_flashConfig.h"
 
 
@@ -24,6 +25,11 @@ int config_get_tableOffsets(int tableID, int *outStart, int *outLen) {
 }
 
 int HAL_Configuration_ReadConfigMemory(void *target, int dataLen){
+#if PLATFORM_BK7238
+    // Isolated bench probe. Force OBK defaults without loading either layout.
+    memset(target, 0, dataLen);
+    return dataLen;
+#else
 	UINT32 flashaddr, flashlen;
     UINT32 status;
     DD_HANDLE flash_handle;
@@ -53,6 +59,7 @@ int HAL_Configuration_ReadConfigMemory(void *target, int dataLen){
 	ADDLOG_DEBUG(LOG_FEATURE_CFG, "%s: read %d bytes to %d", __func__, dataLen, flashaddr);
 
     return dataLen;
+#endif
 }
 
 
@@ -80,6 +87,12 @@ int beken_hal_flash_read(const unsigned int addr, void *dst, const unsigned int 
 
 
 int HAL_Configuration_SaveConfigMemory(void *src, int dataLen){
+#if PLATFORM_BK7238
+    // Never erase the Tuya journal or the existing NET_PARAM sector.
+    (void)src;
+    (void)dataLen;
+    return 0;
+#else
 	UINT32 flashaddr, flashlen;
 	bk_logic_partition_t *pt = bk_flash_get_info(BK_PARTITION_NET_PARAM);
 
@@ -119,6 +132,7 @@ int HAL_Configuration_SaveConfigMemory(void *src, int dataLen){
 
 	ADDLOG_DEBUG(LOG_FEATURE_CFG, "%s: saved %d bytes to %d", __func__, dataLen, flashaddr);
     return dataLen;
+#endif
 }
 
 

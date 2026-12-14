@@ -33,6 +33,11 @@ extern void InitEasyFlashIfNeeded();
 
 static int ReadFlashVars(void* target, int dataLen)
 {
+#if PLATFORM_BK7238
+    memset(target, 0, dataLen);
+    g_loaded = 1;
+    return dataLen;
+#else
 	InitEasyFlashIfNeeded();
 	int readLen;
 	ADDLOG_DEBUG(LOG_FEATURE_CFG, "%s: to read %d b", __func__, dataLen);
@@ -40,10 +45,17 @@ static int ReadFlashVars(void* target, int dataLen)
 	ADDLOG_DEBUG(LOG_FEATURE_CFG, "%s: read %d b", __func__, readLen);
 	g_loaded = 1;
 	return dataLen;
+#endif
 }
 
 static int SaveFlashVars(void* src, int dataLen)
 {
+#if PLATFORM_BK7238
+    // Keep the probe's boot counter and channel changes in RAM.
+    (void)src;
+    (void)dataLen;
+    return 0;
+#else
 	InitEasyFlashIfNeeded();
 	EfErrCode res;
 
@@ -60,6 +72,7 @@ static int SaveFlashVars(void* src, int dataLen)
 	}
 	ADDLOG_DEBUG(LOG_FEATURE_CFG, "%s: saved %d b", __func__, dataLen);
 	return dataLen;
+#endif
 }
 
 // call at startup

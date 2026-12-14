@@ -1071,6 +1071,9 @@ static int http_rest_get_info(http_request_t* request) {
 
 	http_setup(request, httpMimeTypeJson);
 	hprintf255(request, "{\"uptime_s\":%d,", g_secondsElapsed);
+#if PLATFORM_BK7238
+    hprintf255(request, "\"migration\":\"BK7238_STAGE1_RAM\",");
+#endif
 	hprintf255(request, "\"build\":\"%s\",", g_build_str);
 	hprintf255(request, "\"ip\":\"%s\",", HAL_GetMyIPString());
 	hprintf255(request, "\"mac\":\"%s\",", HAL_GetMACStr(macstr));
