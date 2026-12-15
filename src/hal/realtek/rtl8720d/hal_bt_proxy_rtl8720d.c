@@ -1262,6 +1262,15 @@ static void hal_bt_task(void* p_param)
 		os_delay(100);
 		le_get_gap_param(GAP_PARAM_DEV_STATE, &new_state);
 	} while(new_state.gap_init_state != GAP_INIT_STATE_STACK_READY);
+	extern volatile uint8_t bw16_hci_features[8], bw16_hci_seen;
+	volatile uint8_t *h = bw16_hci_features;
+	printf("BW16HCI seen=%u features=%02x%02x%02x%02x%02x%02x%02x%02x\r\n",
+		bw16_hci_seen, h[0], h[1], h[2], h[3], h[4], h[5], h[6], h[7]);
+	uint8_t f[8] = {0};
+	T_GAP_CAUSE status = le_get_gap_param(GAP_PARAM_LOCAL_FEATURES, f);
+	printf("BW16PHY status=%u features=%02x%02x%02x%02x%02x%02x%02x%02x\r\n",
+		status, f[0], f[1], f[2], f[3], f[4], f[5], f[6], f[7]);
+	ADDLOG_INFO(LOG_FEATURE_GENERAL, "BW16PHY status=%u byte1=%02x", status, f[1]);
 	wifi_btcoex_set_bt_on();
 	delay_ms(50);
 	vTaskDelete(NULL);

@@ -1,0 +1,30 @@
+--- a/component/common/bluetooth/realtek/sdk/board/common/src/hci_adapter.c
++++ b/component/common/bluetooth/realtek/sdk/board/common/src/hci_adapter.c
+@@ -113,9 +113,26 @@
+     return hci_uart_tx(p_buf, len, tx_cb);
+ }
+
++volatile uint8_t bw16_hci_features[8];
++volatile uint8_t bw16_hci_seen;
++
+ uint16_t hci_tp_recv(uint8_t *p_buf, uint16_t size)
+ {
+-    return hci_uart_recv(p_buf, size);
++    uint16_t n = hci_uart_recv(p_buf, size);
++    static const uint8_t prefix[] = {0x04, 0x0e, 0x0c, 0x01, 0x03, 0x20, 0x00};
++    static unsigned pos;
++    for (unsigned i = 0; i < n && !bw16_hci_seen; ++i)
++    {
++        if (pos < sizeof(prefix))
++            pos = p_buf[i] == prefix[pos] ? pos + 1 : (p_buf[i] == prefix[0]);
++        else
++        {
++            bw16_hci_features[pos++ - sizeof(prefix)] = p_buf[i];
++            if (pos == sizeof(prefix) + 8)
++                bw16_hci_seen = 1;
++        }
++    }
++    return n;
+ }
+
+ void hci_tp_config(uint8_t *p_buf, uint16_t len)
