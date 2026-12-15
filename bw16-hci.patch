@@ -1,27 +1,35 @@
 --- a/component/common/bluetooth/realtek/sdk/board/common/src/hci_adapter.c
 +++ b/component/common/bluetooth/realtek/sdk/board/common/src/hci_adapter.c
-@@ -113,9 +113,26 @@
+@@ -113,9 +113,34 @@
      return hci_uart_tx(p_buf, len, tx_cb);
  }
 
-+volatile uint8_t bw16_hci_features[8];
-+volatile uint8_t bw16_hci_seen;
++volatile uint8_t bw16_hci_features[8], bw16_version[8];
++volatile uint8_t bw16_hci_seen, bw16_credits, bw16_download;
 +
  uint16_t hci_tp_recv(uint8_t *p_buf, uint16_t size)
  {
 -    return hci_uart_recv(p_buf, size);
 +    uint16_t n = hci_uart_recv(p_buf, size);
-+    static const uint8_t prefix[] = {0x04, 0x0e, 0x0c, 0x01, 0x03, 0x20, 0x00};
-+    static unsigned pos;
++    static uint8_t w[14];
 +    for (unsigned i = 0; i < n && !bw16_hci_seen; ++i)
 +    {
-+        if (pos < sizeof(prefix))
-+            pos = p_buf[i] == prefix[pos] ? pos + 1 : (p_buf[i] == prefix[0]);
-+        else
++        for (unsigned j = 1; j < sizeof(w); ++j)
++            w[j - 1] = w[j];
++        w[13] = p_buf[i];
++        if (w[7] == 0x0e && w[8] == 5 && w[10] == 0x20 && w[11] == 0xfc && !w[12])
++            bw16_download = w[13];
++        if (w[0] != 0x0e || w[1] != 12 || w[5] != 0)
++            continue;
++        if (w[3] == 1 && w[4] == 0x10)
++            for (unsigned j = 0; j < 8; ++j)
++                bw16_version[j] = w[6 + j];
++        if (w[3] == 3 && w[4] == 0x20)
 +        {
-+            bw16_hci_features[pos++ - sizeof(prefix)] = p_buf[i];
-+            if (pos == sizeof(prefix) + 8)
-+                bw16_hci_seen = 1;
++            for (unsigned j = 0; j < 8; ++j)
++                bw16_hci_features[j] = w[6 + j];
++            bw16_credits = w[2];
++            bw16_hci_seen = 1;
 +        }
 +    }
 +    return n;

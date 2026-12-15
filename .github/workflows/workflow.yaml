@@ -12,9 +12,9 @@ jobs:
       matrix:
         include:
           - patch: stock
-            version: '1.18.901'
+            version: '1.18.903'
           - patch: realtek-250328
-            version: '1.18.902'
+            version: '1.18.904'
     steps:
       - uses: actions/checkout@v5
         with:

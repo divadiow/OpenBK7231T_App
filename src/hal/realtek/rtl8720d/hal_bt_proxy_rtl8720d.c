@@ -1263,6 +1263,10 @@ static void hal_bt_task(void* p_param)
 		le_get_gap_param(GAP_PARAM_DEV_STATE, &new_state);
 	} while(new_state.gap_init_state != GAP_INIT_STATE_STACK_READY);
 	extern volatile uint8_t bw16_hci_features[8], bw16_hci_seen;
+	extern volatile uint8_t bw16_version[8], bw16_credits, bw16_download;
+	volatile uint8_t *v = bw16_version;
+	printf("BW16VER credits=%u download=%02x version=%02x%02x%02x%02x%02x%02x%02x%02x\r\n",
+		bw16_credits, bw16_download, v[0], v[1], v[2], v[3], v[4], v[5], v[6], v[7]);
 	volatile uint8_t *h = bw16_hci_features;
 	printf("BW16HCI seen=%u features=%02x%02x%02x%02x%02x%02x%02x%02x\r\n",
 		bw16_hci_seen, h[0], h[1], h[2], h[3], h[4], h[5], h[6], h[7]);
