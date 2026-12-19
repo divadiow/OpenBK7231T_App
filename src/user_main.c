@@ -1030,16 +1030,19 @@ void Main_OnEverySecond()
 			{
 				const char* pingTargetServer;
 
-				g_bPingWatchDogStarted = 1;
-
 				pingTargetServer = CFG_GetPingHost();
 
 				if ((pingTargetServer != NULL) && (strlen(pingTargetServer) > 0))
 				{
-					// mark as enabled
-					g_timeSinceLastPingReply = 0;
 #if ENABLE_PING_WATCHDOG
-					Main_SetupPingWatchDog(pingTargetServer);
+					g_bPingWatchDogStarted = Main_SetupPingWatchDog(pingTargetServer);
+					if (!g_bPingWatchDogStarted) {
+						ADDLOGF_INFO("[Ping watchdog] Setup failed, retrying in 60 seconds");
+						g_startPingWatchDogAfter = 60;
+					}
+					g_timeSinceLastPingReply = g_bPingWatchDogStarted ? 0 : -1;
+#else
+					g_timeSinceLastPingReply = 0;
 #endif
 				}
 				else {

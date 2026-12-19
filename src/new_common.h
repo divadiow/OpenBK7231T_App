@@ -1375,7 +1375,7 @@ void Main_OnPingCheckerReply(int ms);
 
 // new_ping.c
 #if ENABLE_PING_WATCHDOG
-void Main_SetupPingWatchDog(const char *target/*, int delayBetweenPings_Seconds*/);
+bool Main_SetupPingWatchDog(const char *target);
 int PingWatchDog_GetTotalLost();
 int PingWatchDog_GetTotalReceived();
 #endif

@@ -16,6 +16,9 @@
 
 #include "lwip/mem.h"
 #include "lwip/raw.h"
+#if PLATFORM_BEKEN
+#include "lwip/tcpip.h"
+#endif
 #include "lwip/icmp.h"
 #include "lwip/netif.h"
 #include "lwip/sys.h"
@@ -56,7 +59,6 @@
 static unsigned int ping_time;
 static ip_addr_t ping_target;
 static unsigned short ping_seq_num;
-static struct raw_pcb *ping_pcb;
 static unsigned int ping_lost = 0;
 static unsigned int ping_received = 0;
 static int bReceivedLastOneSend = -1;
@@ -190,27 +192,32 @@ int PingWatchDog_GetTotalReceived() {
 	return ping_received;
 }
 
-void Main_SetupPingWatchDog(const char *target/*, int delayBetweenPings_Seconds*/) 
+bool Main_SetupPingWatchDog(const char *target)
 {
-	// none sent yet.
-	bReceivedLastOneSend = -1;
-    if (ping_handler_active == false)
-    {
-    	//g_delayBetweenPings_MS = delayBetweenPings_Seconds * 1000;
-        ///ipaddr_aton("192.168.0.1",&ping_target)
-        //ipaddr_aton("8.8.8.8",&ping_target);
-        ipaddr_aton(target,&ping_target);
+	struct raw_pcb *pcb;
 
-        ping_pcb = raw_new(IP_PROTO_ICMP);
-        LWIP_ASSERT("ping_pcb != NULL", ping_pcb != NULL);
-
-        raw_recv(ping_pcb, ping_recv, NULL);
-        raw_bind(ping_pcb, IP_ADDR_ANY);
-	    // void 	sys_timeout (u32_t msecs, sys_timeout_handler handler, void *arg)
-        sys_timeout(PING_getPingIntervalMS(), ping_timeout, ping_pcb);
-		ping_handler_active = true;
-    }
-
+#if PLATFORM_BEKEN
+	// The one-second application task runs outside the lwIP core.
+	LOCK_TCPIP_CORE();
+#endif
+	if (!ping_handler_active) {
+		bReceivedLastOneSend = -1;
+		ipaddr_aton(target, &ping_target);
+		pcb = raw_new(IP_PROTO_ICMP);
+		if (pcb) {
+			if (raw_bind(pcb, IP_ADDR_ANY) == ERR_OK) {
+				raw_recv(pcb, ping_recv, NULL);
+				sys_timeout(PING_getPingIntervalMS(), ping_timeout, pcb);
+				ping_handler_active = true;
+			} else {
+				raw_remove(pcb);
+			}
+		}
+	}
+#if PLATFORM_BEKEN
+	UNLOCK_TCPIP_CORE();
+#endif
+	return ping_handler_active;
 }
 
 #endif // ENABLE_PING_WATCHDOG

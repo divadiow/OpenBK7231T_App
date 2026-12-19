@@ -7,8 +7,8 @@ void CMD_StartTCPCommandLine() {
 
 }
 
-void Main_SetupPingWatchDog(const char *target/*, int delayBetweenPings_Seconds*/) {
-
+bool Main_SetupPingWatchDog(const char *target) {
+	return true;
 }
 int PingWatchDog_GetTotalLost() {
 	return 0;
