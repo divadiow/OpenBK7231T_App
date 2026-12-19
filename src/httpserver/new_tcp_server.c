@@ -4,6 +4,7 @@
 #if NEW_TCP_SERVER
 
 #include "lwip/sockets.h"
+#include <errno.h>
 #include "lwip/ip_addr.h"
 #include "lwip/inet.h"
 #include <string.h>
@@ -73,12 +74,13 @@ static void tcp_client_thread(tcp_thread_t* arg)
 	request.fd = fd;
 	request.received = buf;
 	request.receivedLenmax = INCOMING_BUFFER_SIZE - 2;
+	int received;
 	request.responseCode = HTTP_RESPONSE_OK;
 	request.receivedLen = 0;
 	while(1)
 	{
 		int remaining = request.receivedLenmax - request.receivedLen;
-		int received = recv(fd, request.received + request.receivedLen, remaining, 0);
+		received = recv(fd, request.received + request.receivedLen, remaining, 0);
 		if(received <= 0)
 		{
 			break;
@@ -116,7 +118,11 @@ static void tcp_client_thread(tcp_thread_t* arg)
 
 	if(request.receivedLen <= 0)
 	{
-		ADDLOG_ERROR(LOG_FEATURE_HTTP, "TCP Client is disconnected, fd: %d", fd);
+		if (received < 0) {
+			ADDLOG_ERROR(LOG_FEATURE_HTTP, "recv failed, fd: %d, errno: %d", fd, errno);
+		} else {
+			ADDLOG_DEBUG(LOG_FEATURE_HTTP, "Client closed before sending a request, fd: %d", fd);
+		}
 		goto exit;
 	}
 
