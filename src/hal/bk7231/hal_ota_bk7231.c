@@ -83,7 +83,7 @@ void close_ota(){
         memset(sector+sectorlen, 0xff, SECTOR_SIZE - sectorlen);
         sectorlen = SECTOR_SIZE;
         store_sector(addr, sector);
-        addr += 1024;
+        addr += SECTOR_SIZE;
         sectorlen = 0;
     }
     addLogAdv(LOG_INFO, LOG_FEATURE_OTA,"close OTA, addr 0x%x", addr);
