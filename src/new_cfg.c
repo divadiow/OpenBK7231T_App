@@ -835,7 +835,7 @@ void CFG_InitAndLoad() {
 		}
 		WiFI_SetMacAddress((char*)g_cfg.mac);
 #endif
-		addLogAdv(LOG_WARN, LOG_FEATURE_CFG, "CFG_InitAndLoad: Correct config has been loaded with %i changes count.",g_cfg.changeCounter);
+		addLogAdv(LOG_INFO, LOG_FEATURE_CFG, "CFG_InitAndLoad: Correct config has been loaded with %i changes count.",g_cfg.changeCounter);
 	}
 
 	// copy shortDeviceName to MQTT Client ID, set version=3
