@@ -538,7 +538,9 @@ jobs:
           python3 - <<'PY' | tee -a "$GITHUB_STEP_SUMMARY"
           from pathlib import Path
           import os
+          import csv
 
+          rows = [["chip", "variant", "UA", "ALT_UA", "delta_UA", "OTA", "ALT_OTA", "delta_OTA", "QIO", "ALT_QIO", "delta_QIO"]]
           print("### BK7231 firmware sizes in bytes (delta = ALT minus standard)")
           print("|Chip|Variant|UA|ALT UA|Delta UA|OTA RBL|ALT RBL|Delta RBL|QIO|ALT QIO|Delta QIO|")
           print("|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|")
@@ -560,10 +562,20 @@ jobs:
                           pair.append(size)
                           row.append(str(size) if size else "missing")
                       row.append(f"{pair[1]-pair[0]:+d}" if all(pair) else "-")
+                  rows.append(row)
                   print("|" + "|".join(row) + "|")
+          with open("bk7231-sizes.csv", "w", newline="") as output:
+              csv.writer(output).writerows(rows)
           if missing:
               raise SystemExit("Missing images: " + ", ".join(missing))
           PY
+      - name: Save comparison CSV
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v6
+        with:
+          name: bk7231-sizes
+          path: bk7231-sizes.csv
+          if-no-files-found: error
 
   merge:
     name: Merge Artifacts
