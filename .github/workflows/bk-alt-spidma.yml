@@ -1,0 +1,33 @@
+name: Beken native LED SPI DMA
+on:
+  push:
+    branches: [bk-alt-spidma]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+    strategy:
+      fail-fast: false
+      matrix:
+        platform: [OpenBK7231N_ALT, OpenBK7238, OpenBK7252N]
+    env:
+      TARGET: ${{ matrix.platform }}
+    steps:
+      - uses: actions/checkout@v5
+      - name: Build default firmware
+        run: |
+          VERSION="spidma_${GITHUB_SHA:0:12}"
+          make APP_VERSION="$VERSION" APP_NAME="$TARGET" VARIANT=default "$TARGET"
+          cd "output/$VERSION"
+          for file in "${TARGET}_UA_$VERSION.bin" "${TARGET}_$VERSION.rbl" "${TARGET}_QIO_$VERSION.bin"; do
+            test -s "$file"
+            stat -c '%n %s bytes' "$file"
+          done
+      - uses: actions/upload-artifact@v6
+        with:
+          name: ${{ matrix.platform }}_spidma
+          if-no-files-found: error
+          path: output/*/${{ matrix.platform }}*

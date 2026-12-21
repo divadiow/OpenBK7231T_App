@@ -1,4 +1,75 @@
-#if PLATFORM_BK7231N || PLATFORM_BEKEN_NEW
+#if PLATFORM_BEKEN_NEW && (PLATFORM_BK7231N || PLATFORM_BK7238 || PLATFORM_BK7252N)
+
+#include "drv_spidma.h"
+#include "../new_pins.h"
+#include "../logging/logging.h"
+
+// SDK 3.0.78 has one SPI DMA master. Never abort or release another driver's bus.
+static bool led_dma_owned;
+
+void SPIDMA_Init(struct spi_message *msg)
+{
+	UINT32 param;
+	int rc;
+
+	(void)msg;
+	if (led_dma_owned)
+		return;
+
+	// bk_spi_master_dma_init forces four-wire mode, including CS on P15.
+	if (PIN_GetPinRoleForPinIndex(15) != IOR_None) {
+		ADDLOG_ERROR(LOG_FEATURE_CMD, "LED SPI DMA needs P15 free for CS");
+		return;
+	}
+
+	// Reinitialising a strip powers down SPI during the preceding deinit.
+	param = PWD_SPI_CLK_BIT;
+	sddev_control(ICU_DEV_NAME, CMD_CLK_PWR_UP, &param);
+	rc = bk_spi_master_dma_init(3000000, 0);
+	if (rc != 0) {
+		ADDLOG_ERROR(LOG_FEATURE_CMD, "LED SPI DMA init failed: %d", rc);
+		return;
+	}
+	led_dma_owned = true;
+}
+
+void SPIDMA_StartTX(struct spi_message *msg)
+{
+	struct spi_message tx = { 0 };
+	int rc;
+
+	if (!led_dma_owned || !msg || !msg->send_buf || !msg->send_len)
+		return;
+
+	// The shared LED message only initialises TX. Keep RX explicitly empty.
+	tx.send_buf = msg->send_buf;
+	tx.send_len = msg->send_len;
+	// A zero wait queues asynchronously. Wait for SPI completion before
+	// returning the buffer to PixelAnim/DDP. Allow extra time for scheduling.
+	rc = bk_spi_master_dma_xfer(&tx, 20 + (tx.send_len + 127) / 128);
+	if (rc != (int)tx.send_len) {
+		// In particular, the SDK leaves timed-out transfers queued (-7).
+		bk_spi_master_dma_abort_xfer();
+		ADDLOG_ERROR(LOG_FEATURE_CMD, "LED SPI DMA transfer failed: %d", rc);
+	}
+}
+
+void SPIDMA_StopTX(void)
+{
+	if (led_dma_owned)
+		bk_spi_master_dma_abort_xfer();
+}
+
+void SPIDMA_Deinit(void)
+{
+	if (led_dma_owned) {
+		SPIDMA_StopTX();
+		bk_spi_master_dma_deinit(1);
+		led_dma_owned = false;
+	}
+}
+
+#elif PLATFORM_BK7231N || PLATFORM_BEKEN_NEW
 #include "arm_arch.h"
 
 #if PLATFORM_BEKEN_NEW

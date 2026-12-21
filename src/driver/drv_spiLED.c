@@ -160,6 +160,9 @@ int spidma_led_pin = -1;
 
 void SPILED_Shutdown() {
 	spiLED.ready = 0;
+#if PLATFORM_BEKEN_NEW && (PLATFORM_BK7231N || PLATFORM_BK7238 || PLATFORM_BK7252N)
+	SPIDMA_Deinit();
+#endif
 	if (spiLED.buf) {
 #if PLATFORM_REALTEK
 		os_free(orig_ptr);
@@ -175,11 +178,16 @@ void SPILED_Shutdown() {
 		os_free(spiLED.msg);
 		spiLED.msg = 0;
 	}
+#if !(PLATFORM_BEKEN_NEW && (PLATFORM_BK7231N || PLATFORM_BK7238 || PLATFORM_BK7252N))
 	SPIDMA_Deinit();
+#endif
 }
 
 void SPILED_Init(int pin) {
-#if PLATFORM_BK7231N || PLATFORM_BEKEN_NEW
+#if PLATFORM_BEKEN_NEW && (PLATFORM_BK7231N || PLATFORM_BK7238 || PLATFORM_BK7252N)
+	// The SDK selects the SPI pins during master initialisation.
+	(void)pin;
+#elif PLATFORM_BK7231N || PLATFORM_BEKEN_NEW
 	uint32_t val;
 	val = GFUNC_MODE_SPI_USE_GPIO_14;
 	sddev_control(GPIO_DEV_NAME, CMD_GPIO_ENABLE_SECOND, &val);
