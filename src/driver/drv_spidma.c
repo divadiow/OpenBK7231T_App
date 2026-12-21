@@ -1,8 +1,9 @@
 #if PLATFORM_BEKEN_NEW && (PLATFORM_BK7231N || PLATFORM_BK7238 || PLATFORM_BK7252N)
 
 #include "drv_spidma.h"
-#include "../new_pins.h"
 #include "../logging/logging.h"
+
+int OBK_LED_DMA_Init(UINT32 rate);
 
 // SDK 3.0.78 has one SPI DMA master. Never abort or release another driver's bus.
 static bool led_dma_owned;
@@ -16,16 +17,10 @@ void SPIDMA_Init(struct spi_message *msg)
 	if (led_dma_owned)
 		return;
 
-	// bk_spi_master_dma_init forces four-wire mode, including CS on P15.
-	if (PIN_GetPinRoleForPinIndex(15) != IOR_None) {
-		ADDLOG_ERROR(LOG_FEATURE_CMD, "LED SPI DMA needs P15 free for CS");
-		return;
-	}
-
 	// Reinitialising a strip powers down SPI during the preceding deinit.
 	param = PWD_SPI_CLK_BIT;
 	sddev_control(ICU_DEV_NAME, CMD_CLK_PWR_UP, &param);
-	rc = bk_spi_master_dma_init(3000000, 0);
+	rc = OBK_LED_DMA_Init(3000000);
 	if (rc != 0) {
 		ADDLOG_ERROR(LOG_FEATURE_CMD, "LED SPI DMA init failed: %d", rc);
 		return;

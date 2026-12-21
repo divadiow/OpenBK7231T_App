@@ -26,6 +26,12 @@ CCFLAGS += -DPLATFORM_BK7252N
 CCFLAGS += -DENABLE_DRIVER_MDNS=1 -DLWIP_MDNS_RESPONDER=1 -DLWIP_NUM_NETIF_CLIENT_DATA=1
 endif
 
+# Compile the pinned SDK master once through the LED line-mode adapter.
+ifneq ($(filter 5 7 8,$(CFG_SOC_NAME)),)
+SRC_DRV_C := $(filter-out %/spi_master_dma_bk7231n.c,$(SRC_DRV_C))
+SRC_DRV_C += $(OBK_DIR)/../platforms/BK723x/obk_spi_dma.c
+endif
+
 SRC_C += ./fixes/blank.c
 APP_C += $(OBK_DIR)/../platforms/BK723x/ps.c
 
