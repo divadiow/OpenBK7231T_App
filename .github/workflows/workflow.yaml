@@ -256,34 +256,6 @@ jobs:
           - platform: OpenBL602
             variant: berry
 
-          # extras for BK7231T_ALT
-          - platform: OpenBK7231T_ALT
-            variant: berry
-          - platform: OpenBK7231T_ALT
-            variant: tuyaMCU
-          - platform: OpenBK7231T_ALT
-            variant: powerMetering
-          - platform: OpenBK7231T_ALT
-            variant: irRemoteESP
-          - platform: OpenBK7231T_ALT
-            variant: sensors
-
-          # extras for BK7231N_ALT
-          - platform: OpenBK7231N_ALT
-            variant: berry
-          - platform: OpenBK7231N_ALT
-            variant: tuyaMCU
-          - platform: OpenBK7231N_ALT
-            variant: powerMetering
-          - platform: OpenBK7231N_ALT
-            variant: irRemoteESP
-          - platform: OpenBK7231N_ALT
-            variant: sensors
-          - platform: OpenBK7231N_ALT
-            variant: hlw8112
-          - platform: OpenBK7231N_ALT
-            variant: battery
-
           # ALT firmware
           - platform: OpenBK7231N_ALT
             variant: default
@@ -358,20 +330,6 @@ jobs:
   
       - name: Run make
         run: make APP_VERSION=${{ needs.refs.outputs.version }}${{ matrix.variant != 'default' && '_' || '' }}${{ matrix.variant != 'default' && matrix.variant || '' }} APP_NAME=${{ matrix.platform }} VARIANT="${{ matrix.variant }}" ${{ matrix.platform }}
-
-      - name: Measure BK7231 firmware
-        if: startsWith(matrix.platform, 'OpenBK7231N') || startsWith(matrix.platform, 'OpenBK7231T')
-        env:
-          TARGET: ${{ matrix.platform }}
-          VERSION: ${{ needs.refs.outputs.version }}
-          VARIANT: ${{ matrix.variant }}
-        run: |
-          if [[ "$VARIANT" != default ]]; then VERSION="${VERSION}_$VARIANT"; fi
-          cd "output/$VERSION"
-          for file in "${TARGET}_UA_$VERSION.bin" "${TARGET}_$VERSION.rbl" "${TARGET}_QIO_$VERSION.bin"; do
-            test -s "$file"
-            stat -c 'BK_SIZE %n %s' "$file"
-          done
 
       - name: Save build assets
         uses: actions/upload-artifact@v6
@@ -519,63 +477,6 @@ jobs:
             output/${{ needs.refs.outputs.version }}${{ matrix.variant != 'default' && '_' || '' }}${{ matrix.variant != 'default' && matrix.variant || '' }}/${{ matrix.platform }}_2MB_${{ needs.refs.outputs.version }}${{ matrix.variant != 'default' && '_' || '' }}${{ matrix.variant != 'default' && matrix.variant || '' }}.factory.bin
             output/${{ needs.refs.outputs.version }}${{ matrix.variant != 'default' && '_' || '' }}${{ matrix.variant != 'default' && matrix.variant || '' }}/${{ matrix.platform }}_1MB_${{ needs.refs.outputs.version }}${{ matrix.variant != 'default' && '_' || '' }}${{ matrix.variant != 'default' && matrix.variant || '' }}.factory.bin
           if-no-files-found: warn
-
-  bk_sizes:
-    name: Compare BK7231 firmware sizes
-    needs: [refs, build]
-    if: ${{ !cancelled() && needs.refs.result == 'success' }}
-    runs-on: ubuntu-22.04
-    steps:
-      - uses: actions/download-artifact@v7
-        with:
-          pattern: '${{ env.APP_NAME }}_${{ needs.refs.outputs.version }}_OpenBK7231[NT]*'
-          merge-multiple: true
-          path: firmware
-      - name: Compare standard and ALT images
-        env:
-          VERSION: ${{ needs.refs.outputs.version }}
-        run: |
-          python3 - <<'PY' | tee -a "$GITHUB_STEP_SUMMARY"
-          from pathlib import Path
-          import os
-          import csv
-
-          rows = [["chip", "variant", "UA", "ALT_UA", "delta_UA", "OTA", "ALT_OTA", "delta_OTA", "QIO", "ALT_QIO", "delta_QIO"]]
-          print("### BK7231 firmware sizes in bytes (delta = ALT minus standard)")
-          print("|Chip|Variant|UA|ALT UA|Delta UA|OTA RBL|ALT RBL|Delta RBL|QIO|ALT QIO|Delta QIO|")
-          print("|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|")
-          missing = []
-          for chip in ("BK7231N", "BK7231T"):
-              variants = ["default", "berry", "tuyaMCU", "powerMetering", "irRemoteESP", "sensors"]
-              if chip == "BK7231N":
-                  variants += ["hlw8112", "battery"]
-              for variant in variants:
-                  version = os.environ["VERSION"] + ("" if variant == "default" else "_" + variant)
-                  row = [chip, variant]
-                  for suffix in (f"_UA_{version}.bin", f"_{version}.rbl", f"_QIO_{version}.bin"):
-                      pair = []
-                      for sdk in ("", "_ALT"):
-                          path = Path("firmware") / f"Open{chip}{sdk}{suffix}"
-                          size = path.stat().st_size if path.is_file() else 0
-                          if not size:
-                              missing.append(str(path))
-                          pair.append(size)
-                          row.append(str(size) if size else "missing")
-                      row.append(f"{pair[1]-pair[0]:+d}" if all(pair) else "-")
-                  rows.append(row)
-                  print("|" + "|".join(row) + "|")
-          with open("bk7231-sizes.csv", "w", newline="") as output:
-              csv.writer(output).writerows(rows)
-          if missing:
-              raise SystemExit("Missing images: " + ", ".join(missing))
-          PY
-      - name: Save comparison CSV
-        if: ${{ !cancelled() }}
-        uses: actions/upload-artifact@v6
-        with:
-          name: bk7231-sizes
-          path: bk7231-sizes.csv
-          if-no-files-found: error
 
   merge:
     name: Merge Artifacts

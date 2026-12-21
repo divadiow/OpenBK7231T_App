@@ -1,0 +1,99 @@
+name: BK7231 variant comparison
+on:
+  push:
+    branches: [bk-alt]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+    strategy:
+      fail-fast: false
+      matrix:
+        platform: [OpenBK7231N, OpenBK7231T, OpenBK7231N_ALT, OpenBK7231T_ALT]
+        variant: [default, berry, tuyaMCU, powerMetering, irRemoteESP, sensors]
+        include:
+          - {platform: OpenBK7231N, variant: hlw8112}
+          - {platform: OpenBK7231N, variant: battery}
+          - {platform: OpenBK7231N_ALT, variant: hlw8112}
+          - {platform: OpenBK7231N_ALT, variant: battery}
+          - {platform: OpenBK7231N_ALT, variant: btproxy}
+    env:
+      TARGET: ${{ matrix.platform }}
+      VARIANT: ${{ matrix.variant }}
+    steps:
+      - uses: actions/checkout@v5
+      - name: Build and measure images
+        run: |
+          VERSION="bk-alt_${GITHUB_SHA:0:12}"
+          if [[ "$VARIANT" != default ]]; then VERSION="${VERSION}_$VARIANT"; fi
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+          make APP_VERSION="$VERSION" APP_NAME="$TARGET" VARIANT="$VARIANT" "$TARGET"
+          cd "output/$VERSION"
+          for file in "${TARGET}_UA_$VERSION.bin" "${TARGET}_$VERSION.rbl" "${TARGET}_QIO_$VERSION.bin"; do
+            test -s "$file"
+            stat -c 'BK_SIZE %n %s' "$file"
+          done
+      - uses: actions/upload-artifact@v6
+        with:
+          name: ${{ matrix.platform }}_${{ matrix.variant }}
+          if-no-files-found: error
+          path: output/${{ env.VERSION }}/${{ matrix.platform }}*
+
+  bk_sizes:
+    name: Compare BK7231 firmware sizes
+    needs: build
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          pattern: 'OpenBK7231*'
+          merge-multiple: true
+          path: firmware
+      - name: Compare standard and ALT images
+        run: |
+          set -o pipefail
+          python3 - <<'PY' | tee -a "$GITHUB_STEP_SUMMARY"
+          from pathlib import Path
+          import os
+          import csv
+
+          rows = [["chip", "variant", "UA", "ALT_UA", "delta_UA", "OTA", "ALT_OTA", "delta_OTA", "QIO", "ALT_QIO", "delta_QIO"]]
+          print("### BK7231 firmware sizes in bytes (delta = ALT minus standard)")
+          print("|Chip|Variant|UA|ALT UA|Delta UA|OTA RBL|ALT RBL|Delta RBL|QIO|ALT QIO|Delta QIO|")
+          print("|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|")
+          missing = []
+          for chip in ("BK7231N", "BK7231T"):
+              variants = ["default", "berry", "tuyaMCU", "powerMetering", "irRemoteESP", "sensors"]
+              if chip == "BK7231N":
+                  variants += ["hlw8112", "battery"]
+              for variant in variants:
+                  version = "bk-alt_" + os.environ["GITHUB_SHA"][:12] + ("" if variant == "default" else "_" + variant)
+                  row = [chip, variant]
+                  for suffix in (f"_UA_{version}.bin", f"_{version}.rbl", f"_QIO_{version}.bin"):
+                      pair = []
+                      for sdk in ("", "_ALT"):
+                          path = Path("firmware") / f"Open{chip}{sdk}{suffix}"
+                          size = path.stat().st_size if path.is_file() else 0
+                          if not size:
+                              missing.append(str(path))
+                          pair.append(size)
+                          row.append(str(size) if size else "missing")
+                      row.append(f"{pair[1]-pair[0]:+d}" if all(pair) else "-")
+                  rows.append(row)
+                  print("|" + "|".join(row) + "|")
+          with open("bk7231-sizes.csv", "w", newline="") as output:
+              csv.writer(output).writerows(rows)
+          if missing:
+              raise SystemExit("Missing images: " + ", ".join(missing))
+          PY
+      - name: Save comparison CSV
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v6
+        with:
+          name: bk7231-sizes
+          path: bk7231-sizes.csv
+          if-no-files-found: error
