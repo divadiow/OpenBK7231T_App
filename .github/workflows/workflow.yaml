@@ -11,7 +11,13 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        target: [OpenBK7231N, OpenESP32C3, OpenECR6600]
+        include:
+          - target: OpenBK7231N
+            trial: 339050ae20b0dd87b893a645479d4e6142a5931b
+          - target: OpenESP32C3
+            trial: 126ae1391255db0a4cd654500ed080f18a925f31
+          - target: OpenECR6600
+            trial: f652d2c5123d939596a9bc18d7d58e4a86980797
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-python@v6
@@ -28,6 +34,7 @@ jobs:
       - name: Compare clean builds
         env:
           TARGET: ${{ matrix.target }}
+          TRIAL: ${{ matrix.trial }}
         run: |
           set -eo pipefail
           if [[ $TARGET == OpenESP32C3 ]]; then
@@ -43,19 +50,22 @@ jobs:
           fi
           for mode in baseline trial; do
             if [[ $mode == trial ]]; then
-              if [[ $TARGET == OpenESP32C3 ]]; then
-                rm -rf platforms/ESP-IDF/build-c3
-                printf '\nCONFIG_COMPILER_OPTIMIZATION_ASSERTIONS_SILENT=y\n' >> platforms/ESP-IDF/sdkconfig.defaults
-              elif [[ $TARGET == OpenECR6600 ]]; then
-                git -C sdk/OpenECR6600 clean -fdx
-                sed -Ei 's/^#CONFIG_CMD_(SHOW|READ|WRITE|HEALTH_MONITOR|ADC_HARDWARE|WIFI|LWIP|SYSTEM_DEBUG|PSM|NV)=y\r?$/# CONFIG_CMD_\1 is not set/' sdk/OpenECR6600/Boards/ecr6600/standalone/defconfig
-              else
-                git -C sdk/OpenBK7231N clean -fdx
-                find src -name '*.o' -delete
-                cfg=sdk/OpenBK7231N/platforms/bk7231n/bk7231n_os/beken378/app/config/sys_config.h
-                sed -i -E 's/^(#define CFG_(SUPPORT_BLE|USE_BLE_PS) +)1/\10/' "$cfg"
-                git -C sdk/OpenBK7231N diff -- '*sys_config.h'
-              fi
+              git fetch --depth=1 origin "$TRIAL"
+              case "$TARGET" in
+                OpenESP32C3)
+                  rm -rf platforms/ESP-IDF/build-c3
+                  git checkout "$TRIAL" -- platforms/ESP-IDF/CMakeLists.txt platforms/ESP-IDF/sdkconfig.defaults.c3_2m
+                  ;;
+                OpenECR6600)
+                  git -C sdk/OpenECR6600 clean -fdx
+                  git checkout "$TRIAL" -- Makefile
+                  ;;
+                OpenBK7231N)
+                  git -C sdk/OpenBK7231N clean -fdx
+                  find src libraries -name '*.o' -delete
+                  git checkout "$TRIAL" -- components.mk platforms/BK7231N/sys_config.h
+                  ;;
+              esac
               rm -rf output/1.15.99
             fi
             make APP_NAME="$TARGET" APP_VERSION=1.15.99 VARIANT="$variant" "$TARGET" > build.log 2>&1 || { tail -100 build.log; exit 1; }
@@ -74,6 +84,11 @@ jobs:
               if [[ $mode == trial ]] && grep -E '^#define CONFIG_CMD_(SHOW|READ|WRITE|HEALTH_MONITOR|ADC_HARDWARE|WIFI|LWIP|SYSTEM_DEBUG|PSM|NV) ' "$cfg"; then exit 1; fi
             fi
             test -s "$mode.nm"
+            if [[ $TARGET == OpenBK7231N && $mode == trial ]]; then
+              grep -w rf_wifi_used_set "$mode.nm"
+              grep -w if_ble_sleep "$mode.nm"
+              if grep -w ble_init "$mode.nm"; then exit 1; fi
+            fi
             echo "RESULT $mode" | tee -a "$GITHUB_STEP_SUMMARY"
             stat -c '%n %s' output/1.15.99/$TARGET* | grep -E '\.(bin|rbl|img) ' | tee -a "$GITHUB_STEP_SUMMARY"
             grep -Ei ' (ble_|rwip_|cli_|bt_|iperf|.*_test_cmd)' "$mode.nm" | tail -20 || true
