@@ -2,7 +2,6 @@ name: SDK size probes
 on:
   push:
     branches: [sdk-size-probes]
-    paths: ['.github/workflows/workflow.yaml']
 permissions:
   contents: read
 jobs:
@@ -12,7 +11,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        target: [OpenBK7231N, OpenESP32C3]
+        target: [OpenBK7231N, OpenESP32C3, OpenECR6600]
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-python@v6
@@ -35,6 +34,8 @@ jobs:
             (cd sdk/esp-idf && ./install.sh esp32c3)
             source sdk/esp-idf/export.sh
             variant=2M
+          elif [[ $TARGET == OpenECR6600 ]]; then
+            variant=default
           else
             variant=default
             git submodule update --init --recursive --depth 1 sdk/OpenBK7231N
@@ -57,12 +58,15 @@ jobs:
               grep -E '^CONFIG_(COMPILER_OPTIMIZATION_ASSERTIONS|BT_ENABLED)|^# CONFIG_BT_ENABLED' platforms/ESP-IDF/sdkconfig
               if [[ $mode == trial ]]; then grep -q '^CONFIG_COMPILER_OPTIMIZATION_ASSERTIONS_SILENT=y' platforms/ESP-IDF/sdkconfig; fi
               riscv32-esp-elf-nm -S --size-sort platforms/ESP-IDF/build-c3/OpenBeken.elf > "$mode.nm"
+            elif [[ $TARGET == OpenECR6600 ]]; then
+              find sdk/OpenECR6600/build -name '*.elf' -exec sdk/OpenECR6600/tool/nds32le-elf-mculib-v3s/bin/nds32le-elf-nm -S --size-sort {} \; > "$mode.nm"
             else
               find sdk/OpenBK7231N/platforms/bk7231n/bk7231n_os -name '*.elf' -exec nm -S --size-sort {} \; > "$mode.nm"
             fi
-            echo "RESULT $mode"
+            echo "RESULT $mode" | tee -a "$GITHUB_STEP_SUMMARY"
             stat -c '%n %s' output/1.15.99/$TARGET* | tee -a "$GITHUB_STEP_SUMMARY"
             grep -Ei ' (ble_|rwip_|cli_|bt_|iperf|.*_test_cmd)' "$mode.nm" | tail -20 || true
+            if [[ $TARGET == OpenECR6600 ]]; then tail -40 "$mode.nm"; break; fi
           done
       - uses: actions/upload-artifact@v4
         with:
