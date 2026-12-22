@@ -37,6 +37,7 @@ jobs:
           ./install.sh "$target"
           . ./export.sh
           cd ../..
+          trap 'find platforms/ESP-IDF -name OpenBeken.bin -printf "APP_BYTES %s\n"' EXIT
           make APP_VERSION="idf6test_$variant" APP_NAME="$platform" VARIANT="$variant" "$platform"
           stat -c 'OBK_BYTES %s %n' output/*/*.{img,factory.bin} | tee -a "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v6
