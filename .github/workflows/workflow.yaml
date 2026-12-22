@@ -36,6 +36,7 @@ jobs:
             variant=2M
           elif [[ $TARGET == OpenECR6600 ]]; then
             variant=default
+            git submodule update --init --recursive --depth 1 sdk/OpenECR6600
           else
             variant=default
             git submodule update --init --recursive --depth 1 sdk/OpenBK7231N
@@ -45,6 +46,9 @@ jobs:
               if [[ $TARGET == OpenESP32C3 ]]; then
                 rm -rf platforms/ESP-IDF/build-c3
                 printf '\nCONFIG_COMPILER_OPTIMIZATION_ASSERTIONS_SILENT=y\n' >> platforms/ESP-IDF/sdkconfig.defaults
+              elif [[ $TARGET == OpenECR6600 ]]; then
+                git -C sdk/OpenECR6600 clean -fdx
+                sed -i '/^CONFIG_TASK_IRQ_SWITCH_TRACE/d' sdk/OpenECR6600/Boards/ecr6600/standalone/defconfig
               else
                 git -C sdk/OpenBK7231N clean -fdx
                 cfg=sdk/OpenBK7231N/platforms/bk7231n/bk7231n_os/beken378/app/config/sys_config.h
@@ -61,12 +65,13 @@ jobs:
             elif [[ $TARGET == OpenECR6600 ]]; then
               find sdk/OpenECR6600/build -name '*.elf' -exec sdk/OpenECR6600/tool/nds32le-elf-mculib-v3s/bin/nds32le-elf-nm -S --size-sort {} \; > "$mode.nm"
             else
-              find sdk/OpenBK7231N/platforms/bk7231n/bk7231n_os -name '*.elf' -exec nm -S --size-sort {} \; > "$mode.nm"
+              sdk/OpenBK7231N/platforms/bk7231n/toolchain/gcc-*/bin/arm-none-eabi-nm -S --size-sort output/1.15.99/*.axf > "$mode.nm"
             fi
+            test -s "$mode.nm"
             echo "RESULT $mode" | tee -a "$GITHUB_STEP_SUMMARY"
-            stat -c '%n %s' output/1.15.99/$TARGET* | tee -a "$GITHUB_STEP_SUMMARY"
+            stat -c '%n %s' output/1.15.99/$TARGET* | grep -E '\.(bin|rbl|img) ' | tee -a "$GITHUB_STEP_SUMMARY"
             grep -Ei ' (ble_|rwip_|cli_|bt_|iperf|.*_test_cmd)' "$mode.nm" | tail -20 || true
-            if [[ $TARGET == OpenECR6600 ]]; then tail -40 "$mode.nm"; break; fi
+            if [[ $TARGET == OpenECR6600 ]]; then grep -iE 'irq_switch|task_switch|trace' "$mode.nm" || true; fi
           done
       - uses: actions/upload-artifact@v4
         with:
