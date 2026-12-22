@@ -15,7 +15,11 @@
 #endif // PLATFORM_BK7231N
 #if PLATFORM_BEKEN_NEW
 #include "spi_pub.h"
+#if OBK_SPI_MASTER_ONLY
+static const uint32_t mode = SPI_MASTER;
+#else
 uint32_t mode = SPI_MASTER;
+#endif
 #endif
 #include "../logging/logging.h"
 
@@ -111,7 +115,12 @@ int OBK_SPI_Init(const spi_config_t *config) {
 
 	return err;
 #elif PLATFORM_BEKEN_NEW
+#if OBK_SPI_MASTER_ONLY
+	if(config->role != SPI_ROLE_MASTER)
+		return -1;
+#else
 	mode = config->role == SPI_ROLE_MASTER ? SPI_MASTER : SPI_SLAVE;
+#endif
 	if(mode == SPI_MASTER)
 		return bk_spi_master_init(config->baud_rate, ((config->polarity == SPI_POLARITY_LOW ? 0 : SPI_CPOL) | (config->phase == SPI_PHASE_1ST_EDGE ? 0 : SPI_CPHA)));
 	else

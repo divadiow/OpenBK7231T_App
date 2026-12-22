@@ -63,6 +63,8 @@ APP_C += $(BERRY_SRC_C)
 # Stock BK7231N_ALT, BK7231T_ALT and BK7238 only. T_ALT uses SOC_BK7231U.
 ifeq ($(OBK_VARIANT),0)
 ifneq ($(filter 5 7,$(CFG_SOC_NAME))$(filter 2:1,$(CFG_SOC_NAME):$(SOC_BK7231T)),)
+# Both in-tree SPI clients (BL0942 and HLW8112) use master mode.
+CCFLAGS += -DOBK_SPI_MASTER_ONLY=1
 APP_CXX += $(OBK_DIR)/../platforms/BK723x/alloc.cpp
 endif
 endif
