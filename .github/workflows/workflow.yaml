@@ -48,9 +48,10 @@ jobs:
                 printf '\nCONFIG_COMPILER_OPTIMIZATION_ASSERTIONS_SILENT=y\n' >> platforms/ESP-IDF/sdkconfig.defaults
               elif [[ $TARGET == OpenECR6600 ]]; then
                 git -C sdk/OpenECR6600 clean -fdx
-                sed -i '/^CONFIG_TASK_IRQ_SWITCH_TRACE/d' sdk/OpenECR6600/Boards/ecr6600/standalone/defconfig
+                sed -Ei 's/^#CONFIG_CMD_(SHOW|READ|WRITE|HEALTH_MONITOR|ADC_HARDWARE|WIFI|LWIP|SYSTEM_DEBUG|PSM|NV)=y\r?$/# CONFIG_CMD_\1 is not set/' sdk/OpenECR6600/Boards/ecr6600/standalone/defconfig
               else
                 git -C sdk/OpenBK7231N clean -fdx
+                find src -name '*.o' -delete
                 cfg=sdk/OpenBK7231N/platforms/bk7231n/bk7231n_os/beken378/app/config/sys_config.h
                 sed -i -E 's/^(#define CFG_(SUPPORT_BLE|USE_BLE_PS) +)1/\10/' "$cfg"
                 git -C sdk/OpenBK7231N diff -- '*sys_config.h'
@@ -67,11 +68,16 @@ jobs:
             else
               sdk/OpenBK7231N/platforms/bk7231n/toolchain/gcc-*/bin/arm-none-eabi-nm -S --size-sort output/1.15.99/*.axf > "$mode.nm"
             fi
+            if [[ $TARGET == OpenECR6600 ]]; then
+              cfg=sdk/OpenECR6600/Boards/ecr6600/standalone/generated/config.h
+              grep '^#define CONFIG_CLI 1' "$cfg"
+              if [[ $mode == trial ]] && grep -E '^#define CONFIG_CMD_(SHOW|READ|WRITE|HEALTH_MONITOR|ADC_HARDWARE|WIFI|LWIP|SYSTEM_DEBUG|PSM|NV) ' "$cfg"; then exit 1; fi
+            fi
             test -s "$mode.nm"
             echo "RESULT $mode" | tee -a "$GITHUB_STEP_SUMMARY"
             stat -c '%n %s' output/1.15.99/$TARGET* | grep -E '\.(bin|rbl|img) ' | tee -a "$GITHUB_STEP_SUMMARY"
             grep -Ei ' (ble_|rwip_|cli_|bt_|iperf|.*_test_cmd)' "$mode.nm" | tail -20 || true
-            if [[ $TARGET == OpenECR6600 ]]; then grep -iE 'irq_switch|task_switch|trace' "$mode.nm" || true; fi
+            if [[ $TARGET == OpenECR6600 ]]; then grep -E ' (component_cli_init|cmd_wifi_.*|cmd_lwip|health_mon_create_by_nv|psm_wifi_ble_init)$' "$mode.nm" || true; fi
           done
       - uses: actions/upload-artifact@v4
         with:
