@@ -144,7 +144,11 @@ static void log_serial_thread(beken_thread_arg_t arg);
 static void startSerialLog();
 static void startLogServer();
 
+#if PLATFORM_RTL87X0C && ENABLE_BT_PROXY
+#define LOGSIZE 2048
+#else
 #define LOGSIZE 4096
+#endif
 #define LOGPORT 9000
 
 int logTcpPort = LOGPORT;

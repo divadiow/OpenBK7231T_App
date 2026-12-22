@@ -47,6 +47,16 @@ typedef struct
 #define TX_POLL_MS 20
 static QueueHandle_t s_tx_queue = NULL;
 static volatile int s_tx_dropped = 0;
+#if PLATFORM_RTL87X0C
+static volatile unsigned s_low_heap_drops;
+
+void ESPHome_API_LogTxStatus(void)
+{
+	ADDLOG_INFO(LOG_FEATURE_DRV, "BTProxy: TX queued %u dropped %u (low heap %u)",
+		s_tx_queue ? (unsigned)uxQueueMessagesWaiting(s_tx_queue) : 0,
+		(unsigned)s_tx_dropped, s_low_heap_drops);
+}
+#endif
 // Server thread only: the current client could not be written to and has
 // been shut down; the server loop disconnects it.
 static bool s_client_failed = false;
@@ -179,6 +189,16 @@ bool ESPHome_API_SendFrame(uint32_t msg_type, const uint8_t* payload, uint32_t p
 	if(client_sock == INVALID_SOCK || s_tx_queue == NULL) return false;
 	// Advertisements are dropped once the queue is mostly full, keeping room
 	// for GATT results.
+#if PLATFORM_RTL87X0C
+	// Avoid allocating disposable frames near the heap floor. Keep GATT
+	// replies and the existing queue capacities unchanged.
+	if(droppable && xPortGetFreeHeapSize() < 8192)
+	{
+		s_low_heap_drops++;
+		s_tx_dropped++;
+		return false;
+	}
+#endif
 	if(droppable && uxQueueMessagesWaiting(s_tx_queue) >= TX_QUEUE_ADV_MAX)
 	{
 		s_tx_dropped++;

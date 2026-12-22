@@ -19,6 +19,10 @@
 #define HTTP_CLIENT_STACK_SIZE		4096
 #define HTTP_CLIENT_STACK_SIZE		6144
 #endif
+#if PLATFORM_RTL87X0C && ENABLE_BT_PROXY
+// One listener and at most two 8 KiB stacks with 4 KiB of initial buffers each.
+#define MAX_SOCKETS_TCP 3
+#endif
 #ifndef MAX_SOCKETS_TCP
 #define MAX_SOCKETS_TCP MEMP_NUM_TCP_PCB
 #endif
@@ -286,7 +290,43 @@ static void tcp_server_thread(beken_thread_arg_t arg)
 		}
 		if(new_idx < max_socks)
 		{
+#if PLATFORM_RTL87X0C && ENABLE_BT_PROXY
+			// A blocking accept can strand a suspended worker's stack until
+			// the next request. Reap it promptly, including after the last GET.
+			if(sock[0].thread || sock[1].thread)
+			{
+				// Defer the second worker when it would leave little room for BLE.
+				if(xPortGetFreeHeapSize() < 24 * 1024)
+				{
+					rtos_delay_milliseconds(50);
+					continue;
+				}
+				fd_set reads;
+				FD_ZERO(&reads);
+				FD_SET(listen_sock, &reads);
+				struct timeval timeout = { 0, 100000 };
+				int ready = select(listen_sock + 1, &reads, NULL, NULL, &timeout);
+				if(ready < 0)
+				{
+					// Do not tear down a live worker on a transient select error.
+					rtos_delay_milliseconds(50);
+					continue;
+				}
+				if(!ready) continue;
+			}
+#endif
 			sock[new_idx].fd = accept(listen_sock, (struct sockaddr*)&source_addr, &addr_len);
+#if PLATFORM_RTL87X0C && ENABLE_BT_PROXY
+			// Recheck after accept, which may have blocked during BLE startup.
+			// The SDK malloc-failed hook halts the system before NULL is returned.
+			if(sock[new_idx].fd >= 0 && xPortGetFreeHeapSize() < 16 * 1024)
+			{
+				lwip_close(sock[new_idx].fd);
+				sock[new_idx].fd = INVALID_SOCK;
+				rtos_delay_milliseconds(50);
+				continue;
+			}
+#endif
 
 #if LWIP_SO_RCVTIMEO
 #if LWIP_SO_SNDRCVTIMEO_NONSTANDARD

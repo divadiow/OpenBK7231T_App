@@ -1,0 +1,46 @@
+name: Z2 BTProxy RAM
+on:
+  push:
+    branches: [z2-btproxy-ram]
+permissions:
+  contents: read
+jobs:
+  compare:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        profile: [upstream, reduced]
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ matrix.profile == 'upstream' && '0f0cda18b9143929bf4f8e972ba41ed36e32c31e' || github.sha }}
+      - name: Build Z2 BTProxy and measure internal SRAM
+        run: |
+          make APP_VERSION=z2ram_btproxy APP_NAME=OpenRTL87X0C VARIANT=btproxy OpenRTL87X0C
+          dir=sdk/OpenRTL87X0C/project/OpenBeken/GCC-RELEASE/application_is/Debug/bin
+          sdk=sdk/OpenRTL87X0C
+          nm=$sdk/tools/arm-none-eabi-gcc/arm-none-eabi/bin/arm-none-eabi-nm
+          "$nm" -S "$dir/application_is.axf" > symbols.txt
+          start=$(awk '$NF=="__bss_end__"{print $1}' symbols.txt)
+          end=$(awk '$NF=="__sram_end__"{print $1}' symbols.txt)
+          test -n "$start" && test -n "$end"
+          {
+            echo "SRAM_HEAP_SPAN $((16#$end - 16#$start))"
+            stat -c 'OTA_BYTES %s' output/*/*_ota.img
+            grep -E ' (__bss_end__|__sram_end__|trace_task|trace_print|s_gatt|s_svc_tmp|s_svc_payload|s_data_payload|logMemory|sock|g_links|g_disc|gcs_add_client|HAL_BTProxy_LogStatus|xPortGetMinimumEverFreeHeapSize)$' symbols.txt
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+          cp "$dir"/{application_is.map,code_size_ram.map} .
+      - uses: actions/upload-artifact@v6
+        with:
+          name: OpenRTL87X0C-btproxy-${{ matrix.profile }}
+          path: |
+            symbols.txt
+            *.map
+      - uses: actions/upload-artifact@v6
+        if: matrix.profile == 'reduced'
+        with:
+          name: OpenRTL87X0C-btproxy-RAM-firmware
+          path: output/z2ram_btproxy/
+          if-no-files-found: error

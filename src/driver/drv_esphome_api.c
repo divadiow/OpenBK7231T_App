@@ -310,8 +310,23 @@ static void pb_encode_uuid(uint8_t** buf, int field_idx, const uint8_t* uuid)
 }
 
 // Only the BT task builds service messages, so static buffers are safe.
+#if PLATFORM_RTL87X0C
+// The BT task serialises service, read and notify callbacks. SendFrame
+// copies the payload before returning. Reserve space for the outer protobuf
+// fields (address tag + 10 bytes, service tag + 2 length bytes).
+static union {
+	struct {
+		uint8_t prefix[14];
+		uint8_t service[1200];
+	} discovery;
+	uint8_t data[600];
+} s_gatt;
+#define s_svc_tmp s_gatt.discovery.service
+#define s_data_payload s_gatt.data
+#else
 static uint8_t s_svc_payload[1400];
 static uint8_t s_svc_tmp[1200];
+#endif
 static uint8_t s_chr_tmp[256];
 
 void ESPHome_API_BT_OnService(uint64_t address, const void* service)
@@ -347,10 +362,23 @@ void ESPHome_API_BT_OnService(uint64_t address, const void* service)
 		pb_encode_bytes_field(&sp, 3, s_chr_tmp, cp - s_chr_tmp);
 	}
 
+#if PLATFORM_RTL87X0C
+	uint8_t header[sizeof(s_gatt.discovery.prefix)];
+	uint8_t* ptr = header;
+	pb_encode_varint_field(&ptr, 1, address);
+	encode_varint(&ptr, (2 << 3) | 2);
+	encode_varint(&ptr, sp - s_svc_tmp);
+	size_t header_len = ptr - header;
+	uint8_t* frame = (uint8_t*)&s_gatt.discovery + sizeof(header) - header_len;
+	memcpy(frame, header, header_len);
+	ESPHome_API_SendFrame(ESPHOME_MSG_BluetoothGATTGetServicesResponse, frame,
+		header_len + (sp - s_svc_tmp), false);
+#else
 	uint8_t* ptr = s_svc_payload;
 	pb_encode_varint_field(&ptr, 1, address);
 	pb_encode_bytes_field(&ptr, 2, s_svc_tmp, sp - s_svc_tmp);
 	ESPHome_API_SendFrame(ESPHOME_MSG_BluetoothGATTGetServicesResponse, s_svc_payload, ptr - s_svc_payload, false);
+#endif
 }
 
 void ESPHome_API_BT_OnServicesDone(uint64_t address)
@@ -361,7 +389,9 @@ void ESPHome_API_BT_OnServicesDone(uint64_t address)
 	ESPHome_API_SendFrame(ESPHOME_MSG_BluetoothGATTGetServicesDoneResponse, payload, ptr - payload, false);
 }
 
+#if !PLATFORM_RTL87X0C
 static uint8_t s_data_payload[600];
+#endif
 
 static void ESPHome_API_Send_AddrHandleData(uint32_t msg_type, uint64_t address, uint16_t handle, const uint8_t* data, uint16_t len)
 {

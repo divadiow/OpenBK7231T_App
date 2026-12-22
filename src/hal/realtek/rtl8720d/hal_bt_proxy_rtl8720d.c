@@ -999,6 +999,11 @@ int HAL_BTProxy_GattGetLinkState(void)
 // be slightly stale but this never blocks.
 void HAL_BTProxy_LogStatus(void)
 {
+#if PLATFORM_RTL87X0C
+	ADDLOG_INFO(LOG_FEATURE_GENERAL, "BTProxy: heap free %u min %u bytes",
+		(unsigned)xPortGetFreeHeapSize(), (unsigned)xPortGetMinimumEverFreeHeapSize());
+	ESPHome_API_LogTxStatus();
+#endif
 	ADDLOG_INFO(LOG_FEATURE_GENERAL, "BTProxy: stack_ready %d scan want %d running %d paused %d pkts %d drop %d",
 		g_bt_proxy.stack_ready, g_bt_proxy.scan_active, g_bt_proxy.scan_running, g_bt_proxy.scan_paused,
 		g_bt_proxy.scan_total_packets, g_bt_proxy.scan_dropped_packets);
@@ -1198,6 +1203,17 @@ static void hal_btq_task(void* p_param)
 	vTaskDelete(NULL);
 }
 
+#if PLATFORM_RTL87X0C
+// btgap.a calls this even with the UART trace transport omitted.
+// Consume trace records without allocating a task, queue or cyclic buffer.
+bool trace_print(void* data, uint16_t length)
+{
+	(void)data;
+	(void)length;
+	return true;
+}
+#endif
+
 static void hal_bt_task(void* p_param)
 {
 	(void)p_param;
@@ -1208,7 +1224,9 @@ static void hal_bt_task(void* p_param)
 	}
 
 	T_GAP_DEV_STATE new_state;
+#if !PLATFORM_RTL87X0C
 	bt_trace_init();
+#endif
 	le_get_gap_param(GAP_PARAM_DEV_STATE, &new_state);
 	if(new_state.gap_init_state != GAP_INIT_STATE_STACK_READY)
 	{

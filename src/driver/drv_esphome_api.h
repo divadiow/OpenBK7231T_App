@@ -64,6 +64,9 @@ bool ESPHome_API_SendFrame(uint32_t msg_type, const uint8_t* payload, uint32_t p
 // Server thread only (replying to a request on that thread's socket).
 bool ESPHome_API_SendFrameNow(int sock, uint32_t msg_type, const uint8_t* payload, uint32_t payload_len);
 bool ESPHome_API_IsClientConnected(void);
+#if PLATFORM_RTL87X0C
+void ESPHome_API_LogTxStatus(void);
+#endif
 void ESPHome_API_SetStatusLeds(int red_ch, int blue_ch);
 
 // Callbacks from the BT HAL (active connections). Called from the BT task.
