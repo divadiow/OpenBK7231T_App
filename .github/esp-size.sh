@@ -41,7 +41,11 @@ none=CONFIG_LOG_DEFAULT_LEVEL_NONE=y
 lookup=CONFIG_ESP_ERR_TO_NAME_LOOKUP=n
 save=()
 if [[ $platform == OpenESP32C3 ]]; then save=(CONFIG_COMPILER_SAVE_RESTORE_LIBCALLS=y); fi
-if [[ $2 == individual ]]; then
+if [[ $2 == release ]]; then
+    measure retained "$silent" "$errors" "${save[@]}"
+    measure compact "$silent" "$none" "${save[@]}"
+    if (( ${#save[@]} )); then measure compact_no_lookup "$silent" "$none" "$lookup" "${save[@]}"; fi
+elif [[ $2 == individual ]]; then
     measure baseline
     measure full "$lib" CONFIG_LIBC_NEWLIB_NANO_FORMAT=n
     measure nano "$lib" "$nano"

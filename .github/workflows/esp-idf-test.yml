@@ -14,7 +14,7 @@ jobs:
       matrix:
         version: [v6.1.1]
         build: [esp32-4M, esp32c3-4M]
-        group: [individual, combined]
+        group: [release]
     steps:
       - uses: actions/checkout@v5
       - uses: actions/checkout@v5
