@@ -55,3 +55,9 @@ BERRY_SRCPATH = $(OBK_DIR)/libraries/berry/src
 include $(OBK_DIR)/libraries/berry.mk
 
 SRC_C += $(BERRY_SRC_C)
+
+# Only the stock default variant can use lib_wlan's weak rtlbt_fw fallback.
+# Keep the controller firmware for btproxy and other variants.
+ifeq ($(OBK_VARIANT),0)
+SRC_C := $(filter-out %/bt_normal_patch.c,$(SRC_C))
+endif
