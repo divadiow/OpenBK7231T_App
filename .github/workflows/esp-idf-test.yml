@@ -1,19 +1,20 @@
-name: ESP-IDF compatibility
+name: ESP-IDF 4 MB size tests
 on:
   push:
-    branches: [esp-idf-6.1.1]
+    branches: [esp-idf-6.1.1-size]
 permissions:
   contents: read
 jobs:
   esp:
-    name: ${{ matrix.build }} / ${{ matrix.version }}
+    name: ${{ matrix.build }} / ${{ matrix.version }} ${{ matrix.group }}
     runs-on: ubuntu-24.04
     timeout-minutes: 35
     strategy:
       fail-fast: false
       matrix:
         version: [v6.1.1]
-        build: [esp32c2-2M, esp32c3-2M]
+        build: [esp32-4M, esp32c3-4M]
+        group: [individual, combined]
     steps:
       - uses: actions/checkout@v5
       - uses: actions/checkout@v5
@@ -37,11 +38,10 @@ jobs:
           ./install.sh "$target"
           . ./export.sh
           cd ../..
-          trap 'find platforms/ESP-IDF -name OpenBeken.bin -printf "APP_BYTES %s\n"' EXIT
-          make APP_VERSION="idf6test_$variant" APP_NAME="$platform" VARIANT="$variant" "$platform"
-          stat -c 'OBK_BYTES %s %n' output/*/*.{img,factory.bin} | tee -a "$GITHUB_STEP_SUMMARY"
+          bash .github/esp-size.sh "$platform" "${{ matrix.group }}"
       - uses: actions/upload-artifact@v6
+        if: always()
         with:
-          name: ${{ matrix.build }}-${{ matrix.version }}
-          path: output/
-          if-no-files-found: error
+          name: ${{ matrix.build }}-${{ matrix.group }}
+          path: measurements/
+          retention-days: 7
