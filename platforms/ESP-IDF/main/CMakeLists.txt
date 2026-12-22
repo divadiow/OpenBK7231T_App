@@ -51,3 +51,9 @@ idf_component_register(SRCS ${PROJ_ALL_SRC} WHOLE_ARCHIVE
 
 target_compile_definitions(${COMPONENT_LIB} PRIVATE USER_SW_VER="$ENV{APP_VERSION}")
 target_compile_definitions(${COMPONENT_LIB} PRIVATE OBK_VARIANT=$ENV{OBK_VARIANT})
+
+if(IDF_VERSION_MAJOR GREATER_EQUAL 6)
+	# IDF 6 promotes legacy OBK and bundled Berry warnings to errors.
+	# Keep these diagnostics visible and leave SDK component flags intact.
+	target_compile_options(${COMPONENT_LIB} PRIVATE -Wno-error)
+endif()
