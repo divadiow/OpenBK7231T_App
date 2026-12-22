@@ -5,17 +5,11 @@ on:
 permissions:
   contents: read
 jobs:
-  compare:
+  btproxy:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
-    strategy:
-      fail-fast: false
-      matrix:
-        profile: [upstream, reduced]
     steps:
       - uses: actions/checkout@v5
-        with:
-          ref: ${{ matrix.profile == 'upstream' && '0f0cda18b9143929bf4f8e972ba41ed36e32c31e' || github.sha }}
       - name: Build Z2 BTProxy and measure internal SRAM
         run: |
           make APP_VERSION=z2ram_btproxy APP_NAME=OpenRTL87X0C VARIANT=btproxy OpenRTL87X0C
@@ -29,17 +23,16 @@ jobs:
           {
             echo "SRAM_HEAP_SPAN $((16#$end - 16#$start))"
             stat -c 'OTA_BYTES %s' output/*/*_ota.img
-            grep -E ' (__bss_end__|__sram_end__|trace_task|trace_print|s_gatt|s_svc_tmp|s_svc_payload|s_data_payload|logMemory|sock|g_links|g_disc|gcs_add_client|HAL_BTProxy_LogStatus|xPortGetMinimumEverFreeHeapSize)$' symbols.txt
+            grep -E ' (__bss_end__|__sram_end__|trace_task|trace_print|s_gatt|s_svc_tmp|s_svc_payload|s_data_payload|logMemory|sock|g_links|g_disc|gcs_add_client|HAL_BTProxy_LogStatus|xPortGetMinimumEverFreeHeapSize|Z2_LargestFreePayload|Z2_GcsRegistrationFailed)$' symbols.txt
           } | tee -a "$GITHUB_STEP_SUMMARY"
           cp "$dir"/{application_is.map,code_size_ram.map} .
       - uses: actions/upload-artifact@v6
         with:
-          name: OpenRTL87X0C-btproxy-${{ matrix.profile }}
+          name: OpenRTL87X0C-btproxy-reduced
           path: |
             symbols.txt
             *.map
       - uses: actions/upload-artifact@v6
-        if: matrix.profile == 'reduced'
         with:
           name: OpenRTL87X0C-btproxy-RAM-firmware
           path: output/z2ram_btproxy/

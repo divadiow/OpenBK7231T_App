@@ -109,6 +109,9 @@ typedef struct
 	uint8_t type;
 	uint8_t addr_type;
 	bool response;
+#if OBK_Z2_BTPROXY
+	uint32_t session;
+#endif
 	uint64_t address;
 	uint16_t handle;
 	uint16_t len;
@@ -132,6 +135,9 @@ typedef struct
 	uint8_t bd_type;
 	uint8_t conn_id;		// 0xFF until the stack assigns one
 	bool user_disconnect;
+#if OBK_Z2_BTPROXY
+	bool retry_disconnect;
+#endif
 	uint16_t mtu;
 	uint32_t state_ms;
 	gatt_cmd_t* queue[LINK_QUEUE_LEN];
@@ -233,15 +239,54 @@ static void link_update_led(void)
 	g_link_led_state = s;
 }
 
-static void cmd_free(gatt_cmd_t* c)
+#if OBK_Z2_BTPROXY
+// Include writes waiting in the shared I/O queue in the budget.
+#define WRITE_BUDGET 4096U
+static volatile uint32_t requested_session;
+static uint32_t bt_session;
+static volatile unsigned live_cmds, write_bytes, write_peak, refused, missed_wakes, disconnect_errors;
+static volatile bool tick_pending;
+static volatile bool gcs_ready;
+
+// Record a missed command wake before the BT task can run. A full
+// event queue guarantees it will see the debt before sleeping again.
+static unsigned pending_wakes;
+static void gatt_wake(bool command)
 {
-	if(c) os_mem_free(c);
+	uint8_t event = EVENT_IO_TO_APP;
+	taskENTER_CRITICAL();
+	if(_evtQueueHandle && !xQueueSend(_evtQueueHandle, &event, 0))
+	{
+		if(command) pending_wakes++;
+		missed_wakes++;
+	}
+	taskEXIT_CRITICAL();
 }
 
-static void link_flush(gatt_link_t* l)
+static bool gatt_take_wake(void)
 {
-	cmd_free(l->active);
-	l->active = NULL;
+	taskENTER_CRITICAL();
+	bool pending = pending_wakes != 0;
+	if(pending) pending_wakes--;
+	taskEXIT_CRITICAL();
+	return pending;
+}
+#endif
+
+static void cmd_free(gatt_cmd_t* c)
+{
+	if(!c) return;
+#if OBK_Z2_BTPROXY
+	taskENTER_CRITICAL();
+	live_cmds--;
+	write_bytes -= c->len;
+	taskEXIT_CRITICAL();
+#endif
+	os_mem_free(c);
+}
+
+static void link_discard_pending(gatt_link_t* l)
+{
 	while(l->q_count)
 	{
 		cmd_free(l->queue[l->q_head]);
@@ -253,7 +298,8 @@ static void link_flush(gatt_link_t* l)
 
 static void link_reset(gatt_link_t* l)
 {
-	link_flush(l);
+	cmd_free(l->active);
+	link_discard_pending(l);
 	if(g_disc.link == link_index(l)) g_disc.link = -1;
 	memset(l, 0, sizeof(*l));
 	l->state = LINK_FREE;
@@ -574,6 +620,9 @@ static T_APP_RESULT hal_bt_gcs_callback(T_CLIENT_ID client_id, uint8_t conn_id, 
 	if(client_id != g_gcs_client_id) return APP_RESULT_SUCCESS;
 	gatt_link_t* l = link_by_conn(conn_id);
 	if(!l) return APP_RESULT_SUCCESS;
+#if OBK_Z2_BTPROXY
+	if(l->user_disconnect) return APP_RESULT_SUCCESS;
+#endif
 	T_GCS_CLIENT_CB_DATA* cb = (T_GCS_CLIENT_CB_DATA*)p_data;
 
 	switch(cb->cb_type)
@@ -767,11 +816,20 @@ static void gatt_do_connect(gatt_cmd_t* c)
 static void gatt_do_disconnect(gatt_link_t* l)
 {
 	l->user_disconnect = true;
+#if OBK_Z2_BTPROXY
+	// Keep the active ATT buffer until completion or link reset.
+	link_discard_pending(l);
+#endif
 	if(l->conn_id != 0xFF && l->state != LINK_DISCONNECTING)
 	{
 		l->state = LINK_DISCONNECTING;
 		l->state_ms = g_timeMs;
+#if OBK_Z2_BTPROXY
+		l->retry_disconnect = le_disconnect(l->conn_id) != GAP_CAUSE_SUCCESS;
+		if(l->retry_disconnect) disconnect_errors++;
+#else
 		le_disconnect(l->conn_id);
+#endif
 	}
 }
 
@@ -837,6 +895,13 @@ static void gatt_on_tick(void)
 				link_kick(l); // also retries ops that hit a busy stack
 				break;
 			case LINK_DISCONNECTING:
+#if OBK_Z2_BTPROXY
+				if(l->retry_disconnect && age <= CONNECT_TIMEOUT_MS)
+				{
+					l->retry_disconnect = le_disconnect(l->conn_id) != GAP_CAUSE_SUCCESS;
+					if(l->retry_disconnect) disconnect_errors++;
+				}
+#endif
 				if(age > CONNECT_TIMEOUT_MS)
 				{
 					uint64_t address = l->address;
@@ -855,8 +920,36 @@ static void gatt_on_tick(void)
 	hal_bt_scan_apply();
 }
 
+#if OBK_Z2_BTPROXY
+// Only the BT task touches links. Invalidate even commands still waiting in
+// the SDK FIFO when the API client changes. Never allocate to stop or tick.
+static void gatt_service_control(void)
+{
+	taskENTER_CRITICAL();
+	uint32_t session = requested_session;
+	bool tick = tick_pending;
+	tick_pending = false;
+	taskEXIT_CRITICAL();
+	if(session != bt_session)
+	{
+		bt_session = session;
+		for(int i = 0; i < BT_PROXY_GATT_MAX_LINKS; i++)
+			if(g_links[i].state != LINK_FREE) gatt_do_disconnect(&g_links[i]);
+	}
+	if(tick) gatt_on_tick();
+}
+#endif
+
 static void gatt_handle_cmd(gatt_cmd_t* c)
 {
+#if OBK_Z2_BTPROXY
+	gatt_service_control();
+	if(c->session != bt_session)
+	{
+		cmd_free(c);
+		return;
+	}
+#endif
 	bool keep = false;
 	switch(c->type)
 	{
@@ -920,15 +1013,46 @@ static bool gatt_post(gatt_cmd_t* c)
 		cmd_free(c);
 		return false;
 	}
+#if OBK_Z2_BTPROXY
+	gatt_wake(true);
+#else
 	uint8_t event = EVENT_IO_TO_APP;
 	os_msg_send(_evtQueueHandle, &event, 0);
+#endif
 	return true;
 }
 
 static gatt_cmd_t* gatt_cmd_new(uint8_t type, uint64_t address, uint16_t handle, uint16_t len)
 {
+#if OBK_Z2_BTPROXY
+	taskENTER_CRITICAL();
+	uint32_t session = requested_session;
+	if(!gcs_ready || write_bytes + len > WRITE_BUDGET)
+	{
+		refused++;
+		taskEXIT_CRITICAL();
+		return NULL;
+	}
+	write_bytes += len;
+	if(write_bytes > write_peak) write_peak = write_bytes;
+	live_cmds++;
+	taskEXIT_CRITICAL();
+#endif
 	gatt_cmd_t* c = os_mem_zalloc(RAM_TYPE_DATA_ON, sizeof(gatt_cmd_t) + len);
-	if(!c) return NULL;
+	if(!c)
+	{
+#if OBK_Z2_BTPROXY
+		taskENTER_CRITICAL();
+		write_bytes -= len;
+		live_cmds--;
+		refused++;
+		taskEXIT_CRITICAL();
+#endif
+		return NULL;
+	}
+#if OBK_Z2_BTPROXY
+	c->session = session;
+#endif
 	c->type = type;
 	c->address = address;
 	c->handle = handle;
@@ -976,7 +1100,14 @@ bool HAL_BTProxy_GattNotify(uint64_t address, uint16_t handle, bool enable)
 
 void HAL_BTProxy_GattDisconnectAll(void)
 {
+#if OBK_Z2_BTPROXY
+	taskENTER_CRITICAL();
+	requested_session++;
+	taskEXIT_CRITICAL();
+	gatt_wake(false);
+#else
 	gatt_post(gatt_cmd_new(GATT_CMD_DISCONNECT_ALL, 0, 0, 0));
+#endif
 }
 
 int HAL_BTProxy_GattGetAllocated(uint64_t* allocated, int max, int* limit)
@@ -1000,8 +1131,16 @@ int HAL_BTProxy_GattGetLinkState(void)
 void HAL_BTProxy_LogStatus(void)
 {
 #if PLATFORM_RTL87X0C
+#if OBK_Z2_BTPROXY
+	extern size_t Z2_LargestFreePayload(void);
+	ADDLOG_INFO(LOG_FEATURE_GENERAL, "BTProxy: heap free %u min %u largest payload %u",
+		(unsigned)xPortGetFreeHeapSize(), (unsigned)xPortGetMinimumEverFreeHeapSize(), (unsigned)Z2_LargestFreePayload());
+	ADDLOG_INFO(LOG_FEATURE_GENERAL, "BTProxy: GCS %d cmds %u write bytes %u peak %u refused %u missed wakes %u disconnect errors %u",
+		gcs_ready, live_cmds, write_bytes, write_peak, refused, missed_wakes, disconnect_errors);
+#else
 	ADDLOG_INFO(LOG_FEATURE_GENERAL, "BTProxy: heap free %u min %u bytes",
 		(unsigned)xPortGetFreeHeapSize(), (unsigned)xPortGetMinimumEverFreeHeapSize());
+#endif
 	ESPHome_API_LogTxStatus();
 #endif
 	ADDLOG_INFO(LOG_FEATURE_GENERAL, "BTProxy: stack_ready %d scan want %d running %d paused %d pkts %d drop %d",
@@ -1163,12 +1302,25 @@ static void hal_btq_task(void* p_param)
 	gap_start_bt_stack(_evtQueueHandle, _ioQueueHandle, 0x20);
 	while(btq_task_running)
 	{
+#if OBK_Z2_BTPROXY
+		bool recovered = gatt_take_wake();
+		if(recovered) event = EVENT_IO_TO_APP;
+		if(recovered || os_msg_recv(_evtQueueHandle, &event, 0xFFFFFFFF))
+#else
 		if(os_msg_recv(_evtQueueHandle, &event, 0xFFFFFFFF) == true)
+#endif
 		{
+#if OBK_Z2_BTPROXY
+			gatt_service_control();
+#endif
 			if(event == EVENT_IO_TO_APP)
 			{
 				T_IO_MSG io_msg;
+#if OBK_Z2_BTPROXY
+				if(xQueueReceive(_ioQueueHandle, &io_msg, 0) == pdTRUE)
+#else
 				if(os_msg_recv(_ioQueueHandle, &io_msg, 0) == true)
+#endif
 				{
 					if(io_msg.type == IO_MSG_TYPE_BT_STATUS)
 					{
@@ -1264,7 +1416,18 @@ static void hal_bt_task(void* p_param)
 			memset(&g_links[i], 0, sizeof(g_links[i]));
 			g_links[i].conn_id = 0xFF;
 		}
+#if OBK_Z2_BTPROXY
+		gcs_ready = g_gcs_client_id != CLIENT_PROFILE_GENERAL_ID;
+		if(!gcs_ready)
+		{
+			extern void Z2_GcsRegistrationFailed(void);
+			Z2_GcsRegistrationFailed();
+			ADDLOG_ERROR(LOG_FEATURE_GENERAL, "BTProxy: GCS registration failed");
+		}
+		client_registered = gcs_ready;
+#else
 		client_registered = true;
+#endif
 	}
 #endif
 
@@ -1372,7 +1535,15 @@ void HAL_BTProxy_OnEverySecond(void)
 {
 	if(!g_bt_proxy.stack_ready) return;
 #if ENABLE_BT_PROXY_GATT
+#if OBK_Z2_BTPROXY
+	taskENTER_CRITICAL();
+	tick_pending = true;
+	g_ticks_posted++;
+	taskEXIT_CRITICAL();
+	gatt_wake(false);
+#else
 	if(gatt_post(gatt_cmd_new(GATT_CMD_TICK, 0, 0, 0))) g_ticks_posted++;
+#endif
 #endif
 	// Scan watchdog: the controller occasionally stops reporting; restart if
 	// we've seen nothing for a minute while we should be scanning.

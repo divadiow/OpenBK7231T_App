@@ -47,11 +47,38 @@ typedef struct
 #define TX_POLL_MS 20
 static QueueHandle_t s_tx_queue = NULL;
 static volatile int s_tx_dropped = 0;
+#if OBK_Z2_BTPROXY
+static volatile bool s_stop, s_restart;
+static volatile unsigned s_frames, s_frame_bytes, s_frame_peak, s_close_errors, s_session;
+
+static void api_close(int fd)
+{
+	if(fd != INVALID_SOCK && close(fd) < 0) s_close_errors++;
+}
+
+static void api_free_frame(tx_frame_t* f)
+{
+	taskENTER_CRITICAL();
+	s_frames--;
+	s_frame_bytes -= sizeof(*f) + f->len;
+	taskEXIT_CRITICAL();
+	os_free(f);
+}
+#else
+#define s_stop false
+#define api_close close
+#define api_free_frame os_free
+#endif
+
 #if PLATFORM_RTL87X0C
 static volatile unsigned s_low_heap_drops;
 
 void ESPHome_API_LogTxStatus(void)
 {
+#if OBK_Z2_BTPROXY
+	ADDLOG_INFO(LOG_FEATURE_DRV, "BTProxy: frames %u bytes %u peak %u close errors %u",
+		s_frames, s_frame_bytes, s_frame_peak, s_close_errors);
+#endif
 	ADDLOG_INFO(LOG_FEATURE_DRV, "BTProxy: TX queued %u dropped %u (low heap %u)",
 		s_tx_queue ? (unsigned)uxQueueMessagesWaiting(s_tx_queue) : 0,
 		(unsigned)s_tx_dropped, s_low_heap_drops);
@@ -94,6 +121,9 @@ static int ESPHome_API_SendAll(int sock, const uint8_t* data, int len, bool drop
 	int retries = 0;
 	while(sent < len)
 	{
+#if OBK_Z2_BTPROXY
+		if(s_stop) break;
+#endif
 		int ret = send(sock, data + sent, len - sent, MSG_DONTWAIT);
 		if(ret > 0)
 		{
@@ -147,7 +177,7 @@ static void ESPHome_API_DrainTx(int sock)
 		{
 			ESPHome_API_WriteFrame(sock, f);
 		}
-		os_free(f);
+		api_free_frame(f);
 	}
 }
 
@@ -163,6 +193,14 @@ static tx_frame_t* ESPHome_API_BuildFrame(uint32_t msg_type, const uint8_t* payl
 
 	tx_frame_t* f = (tx_frame_t*)os_malloc(sizeof(tx_frame_t) + total);
 	if(!f) return NULL;
+
+#if OBK_Z2_BTPROXY
+	taskENTER_CRITICAL();
+	s_frames++;
+	s_frame_bytes += sizeof(*f) + total;
+	if(s_frame_bytes > s_frame_peak) s_frame_peak = s_frame_bytes;
+	taskEXIT_CRITICAL();
+#endif
 	f->len = (uint16_t)total;
 	f->droppable = droppable ? 1 : 0;
 	memcpy(f->data, header, header_len);
@@ -179,13 +217,17 @@ bool ESPHome_API_SendFrameNow(int sock, uint32_t msg_type, const uint8_t* payloa
 	if(!f) return false;
 	ESPHome_API_DrainTx(sock);
 	bool ok = !s_client_failed && ESPHome_API_WriteFrame(sock, f);
-	os_free(f);
+	api_free_frame(f);
 	return ok;
 }
 
 // Any thread: queue a frame for the server thread to send.
 bool ESPHome_API_SendFrame(uint32_t msg_type, const uint8_t* payload, uint32_t payload_len, bool droppable)
 {
+
+#if OBK_Z2_BTPROXY
+	unsigned session = s_session;
+#endif
 	if(client_sock == INVALID_SOCK || s_tx_queue == NULL) return false;
 	// Advertisements are dropped once the queue is mostly full, keeping room
 	// for GATT results.
@@ -211,9 +253,27 @@ bool ESPHome_API_SendFrame(uint32_t msg_type, const uint8_t* payload, uint32_t p
 		return false;
 	}
 	TickType_t wait = droppable ? 0 : pdMS_TO_TICKS(TX_GATT_WAIT_MS);
-	if(xQueueSend(s_tx_queue, &f, wait) != pdTRUE)
+
+#if OBK_Z2_BTPROXY
+	// A producer can outlive the old client's final drain. Commit only to
+	// the original session, without blocking the scheduler on a full queue.
+	bool queued = false;
+	for(;;)
 	{
-		os_free(f);
+		taskENTER_CRITICAL();
+		bool valid = !s_stop && client_sock != INVALID_SOCK && session == s_session;
+		if(valid) queued = xQueueSend(s_tx_queue, &f, 0) == pdTRUE;
+		taskEXIT_CRITICAL();
+		if(!valid || queued || !wait) break;
+		wait--;
+		vTaskDelay(1);
+	}
+	if(!queued)
+#else
+	if(xQueueSend(s_tx_queue, &f, wait) != pdTRUE)
+#endif
+	{
+		api_free_frame(f);
 		if(!droppable) ADDLOG_ERROR(LOG_FEATURE_DRV, "ESPHomeAPI: TX queue full, dropped frame type %d", msg_type);
 		s_tx_dropped++;
 		return false;
@@ -223,6 +283,11 @@ bool ESPHome_API_SendFrame(uint32_t msg_type, const uint8_t* payload, uint32_t p
 
 static void ESPHome_API_TCP_Server_Thread(void* param)
 {
+	int pending_sock;
+#if OBK_Z2_BTPROXY
+restart:
+#endif
+	pending_sock = INVALID_SOCK;
 	int reuse = 1;
 	struct sockaddr_in server_addr;
 	server_addr.sin_family = AF_INET;
@@ -231,15 +296,14 @@ static void ESPHome_API_TCP_Server_Thread(void* param)
 
 	if(s_listen_sock != INVALID_SOCK)
 	{
-		close(s_listen_sock);
+		api_close(s_listen_sock);
 	}
 
 	s_listen_sock = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
 	if(s_listen_sock < 0)
 	{
 		ADDLOG_ERROR(LOG_FEATURE_DRV, "BTProxy: Unable to create socket");
-		rtos_suspend_thread(NULL);
-		return;
+		goto stopped;
 	}
 
 	setsockopt(s_listen_sock, SOL_SOCKET, SO_REUSEADDR, (const char*)&reuse, sizeof(reuse));
@@ -247,19 +311,17 @@ static void ESPHome_API_TCP_Server_Thread(void* param)
 	if(bind(s_listen_sock, (struct sockaddr*)&server_addr, sizeof(server_addr)) != 0)
 	{
 		ADDLOG_ERROR(LOG_FEATURE_DRV, "ESPHomeAPI: Socket unable to bind to port %d", ESPHOME_API_PORT);
-		close(s_listen_sock);
+		api_close(s_listen_sock);
 		s_listen_sock = INVALID_SOCK;
-		rtos_suspend_thread(NULL);
-		return;
+		goto stopped;
 	}
 
 	if(listen(s_listen_sock, 2) != 0)
 	{
 		ADDLOG_ERROR(LOG_FEATURE_DRV, "ESPHomeAPI: Error occurred during listen");
-		close(s_listen_sock);
+		api_close(s_listen_sock);
 		s_listen_sock = INVALID_SOCK;
-		rtos_suspend_thread(NULL);
-		return;
+		goto stopped;
 	}
 
 	// Non-blocking listen socket: it is also polled with select() while a client
@@ -273,9 +335,8 @@ static void ESPHome_API_TCP_Server_Thread(void* param)
 	// A connection accepted while another client was active; it replaces that
 	// client (only one client is served at a time). A new connection from HA
 	// means the old one is gone, even if its FIN/RST never reached us.
-	int pending_sock = INVALID_SOCK;
 
-	while(1)
+	while(!s_stop)
 	{
 		struct sockaddr_storage source_addr;
 		socklen_t addr_len = sizeof(source_addr);
@@ -309,7 +370,7 @@ static void ESPHome_API_TCP_Server_Thread(void* param)
 			unsigned char buffer[1024];
 			int read_len = 0;
 
-			while(Main_HasWiFiConnected())
+			while(!s_stop && Main_HasWiFiConnected())
 			{
 				if(read_len == sizeof(buffer) || s_client_failed)
 				{
@@ -424,18 +485,42 @@ static void ESPHome_API_TCP_Server_Thread(void* param)
 			{
 				int sock = client_sock;
 				client_sock = INVALID_SOCK; // stop other tasks from queueing more
+#if OBK_Z2_BTPROXY
+				s_session++;
+#endif
+#if OBK_Z2_BTPROXY && ENABLE_BT_PROXY_GATT
+				// Release links before a potentially slow TCP close.
+				HAL_BTProxy_GattDisconnectAll();
+#endif
 				ESPHome_API_DrainTx(INVALID_SOCK);
-				close(sock);
+				api_close(sock);
 			}
-#if ENABLE_BT_PROXY_GATT
-			// Nobody is left to drive the links; free them for the next client.
+#if !OBK_Z2_BTPROXY && ENABLE_BT_PROXY_GATT
 			HAL_BTProxy_GattDisconnectAll();
 #endif
 		}
 		rtos_delay_milliseconds(50);
 	}
 
+stopped:
+#if OBK_Z2_BTPROXY
+	api_close(pending_sock);
+	api_close(s_listen_sock);
+	s_listen_sock = INVALID_SOCK;
+	ESPHome_API_DrainTx(INVALID_SOCK);
+	taskENTER_CRITICAL();
+	if(s_restart)
+	{
+		s_stop = s_restart = false;
+		taskEXIT_CRITICAL();
+		goto restart;
+	}
+	s_esphome_api_thread = NULL;
+	taskEXIT_CRITICAL();
+	vTaskDelete(NULL);
+#else
 	rtos_suspend_thread(NULL);
+#endif
 }
 
 bool ESPHome_API_PassScanResult(const uint8_t* mac, int rssi, uint8_t addr_type, const uint8_t* data, int data_len)
@@ -445,6 +530,17 @@ bool ESPHome_API_PassScanResult(const uint8_t* mac, int rssi, uint8_t addr_type,
 
 void DRV_ESPHome_API_Init()
 {
+#if OBK_Z2_BTPROXY
+	taskENTER_CRITICAL();
+	if(s_esphome_api_thread)
+	{
+		if(s_stop) s_restart = true;
+		taskEXIT_CRITICAL();
+		return;
+	}
+	s_stop = s_restart = false;
+	taskEXIT_CRITICAL();
+#endif
 	if(s_tx_queue == NULL)
 	{
 		s_tx_queue = xQueueCreate(TX_QUEUE_LEN, sizeof(tx_frame_t*));
@@ -467,11 +563,20 @@ void DRV_ESPHome_API_Init()
 
 void DRV_ESPHome_API_Deinit()
 {
+#if OBK_Z2_BTPROXY
+	// Never delete a task inside lwIP select. The owner unwinds and closes
+	// both sockets, including any pending replacement, before self-deletion.
+	taskENTER_CRITICAL();
+	s_stop = true;
+	s_restart = false;
+	taskEXIT_CRITICAL();
+#else
 	if(s_esphome_api_thread != NULL)
 	{
 		rtos_delete_thread(&s_esphome_api_thread);
 		s_esphome_api_thread = NULL;
 	}
+#endif
 }
 
 void ESPHome_API_SetStatusLeds(int red_ch, int blue_ch)

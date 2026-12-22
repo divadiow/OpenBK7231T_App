@@ -13,7 +13,10 @@ INCLUDES += -I$(OBK_DIR)/libraries/easyflash/inc
 
 # The BTProxy image forwards BLE over TCP and needs no vendor UART trace task.
 ifeq ($(OBK_VARIANT),8)
-SRC_C := $(filter-out %/trace_task.c,$(SRC_C))
+CFLAGS += -DOBK_Z2_BTPROXY=1
+SRC_C := $(filter-out %/trace_task.c %/heap_5.c %/gcs_client.c,$(SRC_C))
+SRC_C += $(OBK_DIR)/platforms/RTL87X0C/btproxy_heap.c
+SRC_C += $(OBK_DIR)/platforms/RTL87X0C/btproxy_gcs.c
 endif
 
 SRC_C  += ../../../../../platforms/RTL87X0C/main.c
