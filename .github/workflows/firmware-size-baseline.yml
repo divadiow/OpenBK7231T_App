@@ -1,0 +1,109 @@
+name: Upstream firmware size baseline
+on:
+  push:
+    branches: [sdk-size-probes]
+    paths: ['.github/workflows/firmware-size-baseline.yml']
+permissions:
+  contents: read
+jobs:
+  firmware:
+    name: ${{ matrix.target }} (${{ matrix.variant }})
+    runs-on: ubuntu-22.04
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: OpenBK7231N
+            variant: default
+            ref: 0f0cda18b9143929bf4f8e972ba41ed36e32c31e
+          - target: OpenESP32C3
+            variant: 2M
+            ref: 0f0cda18b9143929bf4f8e972ba41ed36e32c31e
+          - target: OpenECR6600
+            variant: default
+            ref: 0f0cda18b9143929bf4f8e972ba41ed36e32c31e
+          - target: OpenRTL87X0C
+            variant: default
+            ref: 0f0cda18b9143929bf4f8e972ba41ed36e32c31e
+          - target: OpenRTL87X0C
+            variant: btproxy
+            ref: 0f0cda18b9143929bf4f8e972ba41ed36e32c31e
+    env:
+      TARGET: ${{ matrix.target }}
+      VARIANT: ${{ matrix.variant }}
+      VERSION: 1.15.99-size
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ matrix.ref }}
+      - uses: actions/setup-python@v6
+        if: matrix.target == 'OpenESP32C3'
+        with:
+          python-version: '3.10'
+      - uses: actions/checkout@v5
+        if: matrix.target == 'OpenESP32C3'
+        with:
+          repository: espressif/esp-idf
+          path: sdk/esp-idf
+          ref: v5.5.2
+          submodules: recursive
+      - name: Build test firmware
+        run: |
+          test "$(git rev-parse HEAD)" = "0f0cda18b9143929bf4f8e972ba41ed36e32c31e"
+          echo "Upstream $(git rev-parse HEAD)"
+          if [[ $TARGET == OpenESP32C3 ]]; then
+            (cd sdk/esp-idf && ./install.sh esp32c3)
+            source sdk/esp-idf/export.sh
+          fi
+          make APP_NAME="$TARGET" APP_VERSION="$VERSION" VARIANT="$VARIANT" "$TARGET" > build.log 2>&1 || { tail -100 build.log; exit 1; }
+      - name: Verify target and collect images
+        run: |
+          set -eo pipefail
+          mkdir artifacts
+          out=output/$VERSION
+          case "$TARGET" in
+            OpenBK7231N)
+              nm -S "$out/$TARGET"_*.axf > artifacts/symbols.txt
+              grep -w rf_wifi_used_set artifacts/symbols.txt
+              grep -w if_ble_sleep artifacts/symbols.txt
+              grep -w ble_init artifacts/symbols.txt
+              ota=$out/${TARGET}_$VERSION.rbl
+              ;;
+            OpenRTL87X0C)
+              nm -S sdk/OpenRTL87X0C/project/OpenBeken/GCC-RELEASE/application_is/Debug/bin/application_is.axf > artifacts/symbols.txt
+              if [[ $VARIANT == btproxy ]]; then
+                grep -w HAL_BTProxy_GattConnect artifacts/symbols.txt
+                grep -E '00003e54 [DR] rtlbt_fw$' artifacts/symbols.txt
+              else
+                grep -E '00003e54 [DR] rtlbt_fw$' artifacts/symbols.txt
+              fi
+              ota=$out/${TARGET}_${VERSION}_ota.img
+              ;;
+            OpenESP32C3)
+              grep '^CONFIG_COMPILER_OPTIMIZATION_ASSERTIONS_ENABLE=y' platforms/ESP-IDF/sdkconfig
+              grep 'OpenBeken.bin binary size' build.log | tee -a "$GITHUB_STEP_SUMMARY"
+              ota=$out/${TARGET}_$VERSION.img
+              ;;
+            OpenECR6600)
+              cfg=sdk/OpenECR6600/Boards/ecr6600/standalone/generated/config.h
+              grep '^#define CONFIG_CLI 1' "$cfg"
+              grep '^#define CONFIG_CMD_WIFI 1' "$cfg"
+              grep '^#define CONFIG_CMD_LWIP 1' "$cfg"
+              cp sdk/OpenECR6600/build/OpenBeken/OpenBeken.nm artifacts/symbols.txt
+              for symbol in component_cli_init health_mon_create_by_nv psm_wifi_ble_init mqtt_client_connect; do
+                grep -w "$symbol" artifacts/symbols.txt
+              done
+              ota=$out/${TARGET}_${VERSION}_ota.img
+              ;;
+          esac
+          test -s "$ota"
+          find "$out" -maxdepth 1 -type f -name "${TARGET}_*" \( -name '*.bin' -o -name '*.img' -o -name '*.rbl' \) -exec cp {} artifacts/ \;
+          echo "Upstream baseline $TARGET $VARIANT, commit $(git rev-parse HEAD)" > artifacts/build.txt
+          stat -c '%n %s bytes' "$ota" | tee -a artifacts/build.txt "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: size-baseline-${{ matrix.target }}-${{ matrix.variant }}
+          path: artifacts/
+          if-no-files-found: error
+          retention-days: 14
