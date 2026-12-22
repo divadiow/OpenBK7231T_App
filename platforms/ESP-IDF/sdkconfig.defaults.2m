@@ -1,0 +1,8 @@
+# Keep the existing paired 960 KiB OTA slots. Use Newlib nano as in IDF 5.
+CONFIG_LIBC_NEWLIB=y
+CONFIG_LIBC_NEWLIB_NANO_FORMAT=y
+CONFIG_COMPILER_SAVE_RESTORE_LIBCALLS=y
+# Retain assertion checks but trim SDK diagnostics, independent of OBK logging.
+CONFIG_COMPILER_OPTIMIZATION_ASSERTIONS_SILENT=y
+CONFIG_LOG_DEFAULT_LEVEL_NONE=y
+CONFIG_ESP_ERR_TO_NAME_LOOKUP=n

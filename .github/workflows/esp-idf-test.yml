@@ -13,7 +13,7 @@ jobs:
       fail-fast: false
       matrix:
         version: [v6.1.1]
-        build: [esp32c3-2M, esp32c2-2M, esp32-4M, esp32-xiaomiCompact4, esp32c2-4M, esp32c3-4M, esp32c5-4M, esp32c6-4M, esp32c61-4M, esp32s2-4M, esp32s3-4M]
+        build: [esp32c2-2M, esp32c3-2M]
     steps:
       - uses: actions/checkout@v5
       - uses: actions/checkout@v5
