@@ -59,3 +59,10 @@ BERRY_SRCPATH = $(OBK_DIR)/../libraries/berry/src
 include $(OBK_DIR)/../libraries/berry.mk
 
 APP_C += $(BERRY_SRC_C)
+
+# Stock BK7231N_ALT, BK7231T_ALT and BK7238 only. T_ALT uses SOC_BK7231U.
+ifeq ($(OBK_VARIANT),0)
+ifneq ($(filter 5 7,$(CFG_SOC_NAME))$(filter 2:1,$(CFG_SOC_NAME):$(SOC_BK7231T)),)
+APP_CXX += $(OBK_DIR)/../platforms/BK723x/alloc.cpp
+endif
+endif
