@@ -6,6 +6,7 @@ permissions:
   contents: read
 jobs:
   esp:
+    name: ${{ matrix.build }} / ${{ matrix.version }}
     runs-on: ubuntu-24.04
     timeout-minutes: 35
     strategy:
