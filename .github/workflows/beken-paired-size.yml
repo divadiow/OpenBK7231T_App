@@ -1,0 +1,67 @@
+name: Beken 3.0.78 paired size checks
+on:
+  push:
+    branches: [sdk-size-probes]
+    paths: ['.github/workflows/beken-paired-size.yml']
+permissions:
+  contents: read
+jobs:
+  size:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 30
+    name: ${{ matrix.target }}
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [OpenBK7231N_ALT, OpenBK7231T_ALT, OpenBK7238]
+    env:
+      TARGET: ${{ matrix.target }}
+      VERSION: 1.15.99-size
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: 0f0cda18b9143929bf4f8e972ba41ed36e32c31e
+          path: upstream
+      - uses: actions/checkout@v5
+        with:
+          ref: 32126850e5f9ebd0110522153f067d3b057c6caf
+          path: trial
+      - name: Build fresh pairs and compare raw and RBL sizes
+        run: |
+          set -euo pipefail
+          for side in upstream trial; do
+            dest="$PWD/results/$side"
+            mkdir -p "$dest"
+            (
+              cd "$side"
+              make APP_NAME="$TARGET" APP_VERSION="$VERSION" VARIANT=default "$TARGET" > "$dest/build.log" 2>&1 || { tail -80 "$dest/build.log"; exit 1; }
+              sdk=sdk/beken_freertos_sdk
+              git rev-parse HEAD > "$dest/revision.txt"
+              git -C "$sdk" rev-parse HEAD >> "$dest/revision.txt"
+              cp "$sdk"/out/{bk7231_bsp.elf,bk7231_bsp.map,bsp.bin} "$dest/"
+              cp "$sdk/.config" "$dest/config.txt"
+              cp output/"$VERSION"/"$TARGET"_*.{rbl,bin} "$dest/"
+              "$sdk"/toolchain/arm-none-eabi/bin/arm-none-eabi-nm -S "$dest/bk7231_bsp.elf" > "$dest/symbols.txt"
+              test -s "$dest/bsp.bin"
+              test -s "$dest/${TARGET}_$VERSION.rbl"
+            )
+          done
+          cd results
+          diff upstream/config.txt trial/config.txt
+          for f in bsp.bin "${TARGET}_$VERSION.rbl"; do
+            a=$(stat -c %s "upstream/$f")
+            b=$(stat -c %s "trial/$f")
+            echo "$TARGET $f upstream $a trial $b saved $((a-b)) bytes" | tee -a ../sizes.txt "$GITHUB_STEP_SUMMARY"
+          done
+          for sym in IR_Enable IR_Send_Cmd BL0942_SPI_Init spidma_spi_master_dma_send HAL_ConnectToWiFi http_fn_ota mqtt_client_connect __wrap_malloc bk_spi_master_init bk_spi_master_dma_init; do
+            if grep -w "$sym" upstream/symbols.txt; then grep -w "$sym" trial/symbols.txt; fi
+          done
+          if grep -E ' (__cxa_throw|__gxx_personality_v0|bk_spi_slave[^ ]*)$' trial/symbols.txt; then exit 1; fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          path: |
+            results/
+            sizes.txt
+          name: paired-${{ matrix.target }}
+          retention-days: 14
