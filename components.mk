@@ -12,6 +12,10 @@ CPPDEFINES += -D__FILE__=\"\" -Wno-builtin-macro-redefined
 
 ifeq ($(TARGET_PLATFORM),bk7231n)
 
+ifeq ($(OBK_VARIANT),0)
+INCLUDES := -I$(OBK_DIR)/platforms/BK7231N $(INCLUDES)
+endif
+
 CFG_USE_MQTT_TLS ?= 0
 
 ifeq ($(CFG_USE_MQTT_TLS),1)
