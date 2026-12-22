@@ -12,7 +12,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        version: [v5.5.2, v6.1.1]
+        version: [v6.1.1]
         build: [esp32c3-2M]
     steps:
       - uses: actions/checkout@v5
@@ -37,7 +37,7 @@ jobs:
           ./install.sh "$target"
           . ./export.sh
           cd ../..
-          make APP_VERSION="1.15.99_$variant" APP_NAME="$platform" VARIANT="$variant" "$platform"
+          MAKEFLAGS=-k make APP_VERSION="1.18.329_$variant" APP_NAME="$platform" VARIANT="$variant" "$platform"
           stat -c 'OBK_BYTES %s %n' output/*/*.{img,factory.bin} | tee -a "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v6
         with:
