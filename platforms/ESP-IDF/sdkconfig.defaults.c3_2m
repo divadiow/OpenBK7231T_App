@@ -1,0 +1,2 @@
+# Keep checks active while omitting assertion diagnostics in the 2 MB image.
+CONFIG_COMPILER_OPTIMIZATION_ASSERTIONS_SILENT=y
