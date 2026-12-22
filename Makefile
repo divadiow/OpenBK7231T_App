@@ -889,6 +889,10 @@ ECRDIR := $(PWD)/sdk/OpenECR6600
 OpenECR6600: prebuild_OpenECR6600
 	if [ ! -e sdk/OpenECR6600/tool/nds32le-elf-mculib-v3s ]; then cd sdk/OpenECR6600/tool && xz -d < nds32le-elf-mculib-v3s.txz | tar xvf - > /dev/null; fi
 	cd sdk/OpenECR6600 && make BOARD_DIR=$(ECRDIR)/Boards/ecr6600/standalone APP_NAME=OpenBeken TOPDIR=$(ECRDIR) GCC_PATH=$(ECRDIR)/tool/nds32le-elf-mculib-v3s/bin/ APP_VERSION=$(APP_VERSION) OBK_VARIANT=$(OBK_VARIANT) defconfig
+	# Kconfig enables these diagnostic command groups by default. Keep the UART CLI and core services.
+	sed -Ei 's/^#CONFIG_CMD_(SHOW|READ|WRITE|HEALTH_MONITOR|ADC_HARDWARE|WIFI|LWIP|SYSTEM_DEBUG|PSM|NV)=y\r?$$/# CONFIG_CMD_\1 is not set/' $(ECRDIR)/Boards/ecr6600/standalone/generated/.config
+	# The SDK updates archives in place, so stale command objects can survive incremental builds.
+	rm -f $(ECRDIR)/build/OpenBeken/libs/libcomponents.a
 	cd sdk/OpenECR6600 && make BOARD_DIR=$(ECRDIR)/Boards/ecr6600/standalone APP_NAME=OpenBeken TOPDIR=$(ECRDIR) GCC_PATH=$(ECRDIR)/tool/nds32le-elf-mculib-v3s/bin/ APP_VERSION=$(APP_VERSION) OBK_VARIANT=$(OBK_VARIANT) REL_V=OpenECR6600_$(APP_VERSION) all
 	mkdir -p output/$(APP_VERSION)
 	cp $(ECRDIR)/build/OpenBeken/ECR6600F_standalone_OpenBeken_allinone.bin output/$(APP_VERSION)/OpenECR6600_$(APP_VERSION).bin
