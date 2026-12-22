@@ -65,6 +65,12 @@ ifeq ($(OBK_VARIANT),0)
 ifneq ($(filter 5 7,$(CFG_SOC_NAME))$(filter 2:1,$(CFG_SOC_NAME):$(SOC_BK7231T)),)
 # Both in-tree SPI clients (BL0942 and HLW8112) use master mode.
 CCFLAGS += -DOBK_SPI_MASTER_ONLY=1
+# Beken's memp_dump_Command requires MEM_STATS and MEMP_STATS.
+# Keep those counters and disable only unused lwIP protocol and OS counters.
+OBK_LWIP_FLAGS := -DLINK_STATS=0 -DETHARP_STATS=0 -DIP_STATS=0 -DIPFRAG_STATS=0 \
+                  -DICMP_STATS=0 -DIGMP_STATS=0 -DUDP_STATS=0 -DTCP_STATS=0 -DSYS_STATS=0
+CCFLAGS += $(OBK_LWIP_FLAGS)
+OSFLAGS += $(OBK_LWIP_FLAGS)
 APP_CXX += $(OBK_DIR)/../platforms/BK723x/alloc.cpp
 endif
 endif
