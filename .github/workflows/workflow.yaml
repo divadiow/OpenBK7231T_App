@@ -3,6 +3,7 @@ on:
   push:
     branches:
       - '**'
+      - '!bl602-p20-trace'
   pull_request:
     branches: 
       - '**'

@@ -370,6 +370,10 @@ void http_html_end(http_request_t *request)
 	poststr(request, htmlFooterInfo);
 	poststr(request, "<br>");
 	poststr(request, g_build_str);
+#if PLATFORM_BL602 && !PLATFORM_BL_NEW
+	extern void BL602_P20_Report(http_request_t *);
+	BL602_P20_Report(request);
+#endif
 
 	hprintf255(request, "<br>Online for&nbsp;<span id=\"onlineFor\" data-initial=\"%i\">-</span>", g_secondsElapsed);
 	WiFI_GetMacAddress((char *)mac);

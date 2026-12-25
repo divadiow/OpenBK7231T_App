@@ -141,6 +141,9 @@ int g_channelValues[CHANNEL_MAX] = { 0 };
 float g_channelValuesFloats[CHANNEL_MAX] = { 0 };
 
 pinButton_s g_buttons[PLATFORM_GPIO_MAX];
+#if PLATFORM_BL602 && !PLATFORM_BL_NEW
+#include "hal/bl602/p20_trace.inc"
+#endif
 
 void (*g_doubleClickCallback)(int pinIndex) = 0;
 
@@ -403,6 +406,11 @@ void PIN_TriggerPoll() {
 
 
 void PIN_SetupPins() {
+#if PLATFORM_BL602 && !PLATFORM_BL_NEW
+	static bool first = true;
+	p20_boot = first;
+	first = false;
+#endif
 	int i;
 	for (i = 0; i < PLATFORM_GPIO_MAX; i++) {
 		PIN_SetPinRoleForPinIndex(i, g_cfg.pins.roles[i]);
@@ -440,6 +448,9 @@ void PIN_SetupPins() {
 	LED_SetStripStateOutputs();
 #endif
 	addLogAdv(LOG_INFO, LOG_FEATURE_GENERAL, "PIN_SetupPins pins have been set up.");
+#if PLATFORM_BL602 && !PLATFORM_BL_NEW
+	p20_boot = false;
+#endif
 }
 
 int PIN_GetPinRoleForPinIndex(int index) {
@@ -1119,6 +1130,10 @@ void PIN_SetPinRoleForPinIndex(int index, int role) {
 			setGPIActive(index, 1, falling);
 
 			// digital input
+#if PLATFORM_BL602 && !PLATFORM_BL_NEW
+			bool trace20 = p20_boot && index == 20 && role == IOR_Button;
+			if (trace20) p20_snapshot(p20_before);
+#endif
 			if (role == IOR_Button_pd_n || role == IOR_Button_pd) {
 				HAL_PIN_Setup_Input_Pulldown(index);
 			}
@@ -1128,6 +1143,17 @@ void PIN_SetPinRoleForPinIndex(int index, int role) {
 
 			// init button after initializing pin role
 			NEW_button_init(bt, button_generic_get_gpio_value, 0);
+#if PLATFORM_BL602 && !PLATFORM_BL_NEW
+			// Do not insert extra reads or logging ahead of the real initial sample.
+			if (trace20) {
+				p20_snapshot(p20_after);
+				p20_initial = bt->button_level;
+				p20_channel = g_cfg.pins.channels[20];
+				p20_ch1 = g_channelValues[1];
+				p20_start_us = bl_timer_now_us();
+				p20_ready = true;
+			}
+#endif
 			// this is input - sample initial state down below
 			bSampleInitialState = true;
 		}
@@ -2071,6 +2097,12 @@ void PIN_Input_Handler(int pinIndex, uint32_t ms_since_last)
 		read_gpio_level = handle->button_level;
 	}
 
+#if PLATFORM_BL602 && !PLATFORM_BL_NEW
+	unsigned int pos = p20_count;
+	bool capture = pinIndex == 20 && p20_ready && pos < 40;
+	unsigned char prior = handle->state;
+	if (capture) p20_samples[pos].us = bl_timer_now_us() - p20_start_us;
+#endif
 	//ticks counter working..
 	if ((handle->state) > 0)
 		handle->ticks += ms_since_last;
@@ -2195,6 +2227,18 @@ void PIN_Input_Handler(int pinIndex, uint32_t ms_since_last)
 		}
 		break;
 	}
+#if PLATFORM_BL602 && !PLATFORM_BL_NEW
+	if (capture) {
+		p20_samples[pos].raw = read_gpio_level;
+		p20_samples[pos].stable = handle->button_level;
+		p20_samples[pos].debounce = handle->debounce_cnt;
+		p20_samples[pos].state = handle->state;
+		p20_samples[pos].event = prior != handle->state ? handle->event : BTN_NONE_PRESS;
+		p20_samples[pos].channel1 = g_channelValues[1];
+		__asm__ volatile ("" ::: "memory");
+		p20_count = pos + 1;
+	}
+#endif
 }
 
 void PIN_set_wifi_led(int value) {
