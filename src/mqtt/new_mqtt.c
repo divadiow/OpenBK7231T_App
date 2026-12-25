@@ -2414,6 +2414,9 @@ void MQTT_BroadcastTasmotaTeleSTATE() {
 #endif
 }
 // called from user timer.
+#if PLATFORM_OPL1000
+__attribute__((noinline))
+#endif
 int MQTT_RunEverySecondUpdate()
 {
 	if (!mqtt_initialised)

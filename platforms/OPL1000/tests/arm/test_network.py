@@ -153,6 +153,26 @@ class BrokerWire(arm.TargetImage):
         self.uc.mem_write(self.client + 232, struct.pack("<I", len(packet)))
         self.call("mqtt_message_received", self.client, 2, len(variable), 0)
 
+    def test_poll_waits_for_subscriptions_and_preserves_reconnect(self):
+        def put(name, value):
+            self.uc.mem_write(self.sym[name], struct.pack("<I", value))
+        put("g_mutex", 1)
+        put("mqtt_client", self.client)
+        put("mqtt_initialised", 1)
+        put("g_bHasWiFiConnected", 1)
+        self.uc.mem_write(self.client + 10, b"\3")  # connected, no active session
+        self.call("MQTT_RunEverySecondUpdate")
+        self.assertEqual(self.result, 0)
+        put("mqtt_reconnect", 5)
+        put("g_bHasWiFiConnected", 0)
+        self.call("MQTT_RunEverySecondUpdate")
+        self.assertEqual(self.result, 0)
+        self.assertEqual(self.uc.mem_read(self.sym["mqtt_reconnect"], 4), struct.pack("<I", 5))
+        put("g_bHasWiFiConnected", 1)
+        self.call("MQTT_RunEverySecondUpdate")
+        self.assertEqual(self.result, 0)
+        self.assertEqual(self.uc.mem_read(self.sym["mqtt_reconnect"], 4), struct.pack("<I", 4))
+
     def test_empty_and_nonempty_channel_publish(self):
         self.uc.mem_write(self.sym["g_enable_pins"], b"\1")
         self.uc.mem_write(self.sym["g_pwmFrequency"], struct.pack("<I", 500))

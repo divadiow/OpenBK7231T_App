@@ -15,6 +15,7 @@ class MqttPatch(unittest.TestCase):
             source.write_text("prefix\n" + OLD + "\nsuffix\n", encoding="utf-8")
             generate(source, target)
             result = target.read_text(encoding="utf-8")
+            self.assertEqual(result.splitlines()[0], '#line 1 "OpenOPL1000/mqtt.c"')
             self.assertIn(NEW, result)
             self.assertNotIn(OLD, result)
             self.assertIn("(after_topic + (qos > 0 ? 2 : 0)) > length", result)

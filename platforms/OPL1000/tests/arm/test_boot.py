@@ -113,10 +113,12 @@ class Boot(unittest.TestCase):
         self.assertEqual(self.word(table+4) >> 16,3584)
         self.assertEqual(self.word(table+20) >> 16,80)
         # Warm wake uses the same loaded code but must retain runtime data.
+        self.uc.mem_write(sym["oplFimState"], b"\x02")
         self.warm = 1
         self.uc.mem_write(shm,b"\x5a"*4)
         self.uc.mem_write(bss,b"\x5a"*4)
         self.call(0x8000)
+        self.assertEqual(self.uc.mem_read(sym["oplFimState"], 1), b"\x02")
         for start in (shm,bss):
             self.assertEqual(self.word(start),0x5a5a5a5a)
 

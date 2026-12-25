@@ -157,6 +157,33 @@ class TargetImage(unittest.TestCase):
         return list(self.calls)
 
 
+class PwmRegisters(TargetImage):
+    def test_rom_pwm_registers_and_endpoints(self):
+        # Literal addresses in A2 r3447 Hal_Pwm_SimpleConfigSet_impl.
+        clock, pwm = struct.unpack("<II", self.uc.mem_read(0x6a4c, 8))
+        self.assertEqual((clock, pwm), (0x40ab64, 0x3000f000))
+        self.uc.mem_map(pwm, 4096)
+        self.uc.mem_write(clock, struct.pack("<I", 22000000))
+        for hz in (500, 1000):
+            ticks = 22000000 // hz
+            period = (ticks+510)//511
+            total = ticks//period
+            for i, duty in enumerate((0, 1, 50, 99, 100, 0)):
+                self.call("Hal_Pwm_SimpleConfigSet_impl", 1 << i, duty, hz)
+                self.assertEqual(self.result, 1)
+                def reg(off):
+                    return struct.unpack("<I", self.uc.mem_read(pwm + off + 4*i, 4))[0]
+                bright = (total*duty+50)//100
+                self.assertEqual(reg(4) >> 16, period)
+                self.assertEqual(reg(28), ((total-bright) << 16) | bright)
+                self.assertEqual(reg(52), period)
+        before = bytes(self.uc.mem_read(pwm, 80))
+        for duty, hz in [(101, 500), (50, 0), (50, 1)]:
+            self.call("Hal_Pwm_SimpleConfigSet_impl", 1, duty, hz)
+            self.assertEqual(self.result, 0)
+            self.assertEqual(self.uc.mem_read(pwm, 80), before)
+
+
 class TargetPinTest(TargetImage):
     def test_initial_output_valid_pins_and_exclusions(self):
         fn = "HAL_PIN_Setup_Output_Initial"

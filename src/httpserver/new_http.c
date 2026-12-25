@@ -371,7 +371,7 @@ const char pageScriptPart3[] =
     "try{let r=await fetch('index?state=1',{signal:c.signal}),h=await r.text();"
     "if(r.ok&&!s.contains(document.activeElement))s.innerHTML=h}catch(e){}"
     "finally{clearTimeout(a);setTimeout(showState,d)}}"
-    "if(s)showState();history.replaceState(null,'',location.pathname)</script>";
+    "if(s&&d>0)showState();history.replaceState(null,'',location.pathname)</script>";
 #else
 const char pageScriptPart1[] = "<script type='text/javascript'>var firstTime,lastTime,onlineFor,req=null,onlineForEl=null,getElement=e=>document.getElementById(e);function isEditingControl(){var e=document.activeElement,t=e&&e.tagName,n=e&&e.type;return\"SELECT\"==t||\"INPUT\"==t&&(\"number\"==n||\"color\"==n||\"range\"==n)}function updateSliderValue(e){var t=getElement(e.dataset.valueId);t&&(t.textContent=e.value)}function submitSlider(e){updateSliderValue(e),e.form.submit()}function showState(){clearTimeout(firstTime),clearTimeout(lastTime),null!=req&&req.abort();var e=getElement(\"state\");e&&((req=new XMLHttpRequest).onreadystatechange=()=>{4==req.readyState&&\"OK\"==req.statusText&&(!isEditingControl()&&(e.innerHTML=req.responseText),clearTimeout(firstTime),clearTimeout(lastTime),lastTime=setTimeout(showState,";
 const char pageScriptPart2[] = "))},req.open(\"GET\",\"index?state=1\",!0),req.send()),firstTime=setTimeout(showState,";
@@ -412,7 +412,7 @@ const char *http_checkArg(const char *p, const char *n)
 {
 	while (1)
 	{
-		#if PLATFORM_OPL1000
+#if PLATFORM_OPL1000
 		if (*n == 0) return *p == '=' ? p : NULL;
 #else
 		if (*n == 0 && (*p == 0 || *p == '='))

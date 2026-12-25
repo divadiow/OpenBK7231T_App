@@ -17,6 +17,8 @@ def generate(source: Path, target: Path) -> None:
     if text.count(OLD) != 1:
         raise SystemExit(f"expected exactly one pinned MQTT boundary check in {source}")
     target.parent.mkdir(parents=True, exist_ok=True)
+    # lwIP embeds __FILE__ in assert messages. Keep output paths out of firmware.
+    text = '#line 1 "OpenOPL1000/mqtt.c"\n' + text
     target.write_text(text.replace(OLD, NEW), encoding="utf-8", newline="")
 
 
