@@ -204,7 +204,7 @@ class TargetPinTest(TargetImage):
         self.assertEqual(self.call("HAL_PIN_SetOutputValue", 14, 1), [])
 
     def test_pwm_dispatches_only_pwm_capable_pins(self):
-        self.assertEqual(self.call("HAL_PIN_PWM_Update", 17, 50), [])
+        self.assertEqual(self.call("HAL_PIN_PWM_Apply", 17, 50), [])
 
     def f32(self, value):
         return struct.unpack("<I", struct.pack("<f", value))[0]
@@ -254,14 +254,14 @@ class TargetPinTest(TargetImage):
                          ["Hal_Pin_ConfigSet"])
         gpio = next(c for c in calls if c[0] == "Hal_Pin_ConfigSet")
         self.assertEqual(gpio[1:3], (23, 51))  # GPIO output high
-        calls = self.call("HAL_PIN_PWM_Update", 23, self.f32(40))
+        calls = self.call("HAL_PIN_PWM_Apply", 23, self.f32(40))
         config = next(c for c in calls if c[0] == "Hal_Pwm_SimpleConfigSet")
         self.assertEqual(config[3], 500)  # Retry keeps the requested frequency.
         self.assertEqual([c[0] for c in calls].count("Hal_Pwm_Enable"), 0)
         output = self.call("HAL_PIN_SetOutputValue", 23, 0)
         self.assertEqual(output[0][0:3], ("Hal_Vic_GpioOutput", 23, 0))
         self.set_pwm_result(1)
-        calls = self.call("HAL_PIN_PWM_Update", 23, self.f32(40))
+        calls = self.call("HAL_PIN_PWM_Apply", 23, self.f32(40))
         config = next(c for c in calls if c[0] == "Hal_Pwm_SimpleConfigSet")
         self.assertEqual(config[3], 500)
         self.assertIn("Hal_Pwm_Enable", [c[0] for c in calls])
@@ -294,7 +294,7 @@ class TargetPinTest(TargetImage):
         safe = next(c for c in calls if c[:3] == ("Hal_Pin_ConfigSet", 23, 51))
         self.assertLess(calls.index(safe), calls.index(config))
         self.set_pwm_result(1)
-        calls = self.call("HAL_PIN_PWM_Update", 23, self.f32(100))
+        calls = self.call("HAL_PIN_PWM_Apply", 23, self.f32(100))
         config = next(c for c in calls if c[0] == "Hal_Pwm_SimpleConfigSet")
         self.assertEqual(config[3], 500)
         self.assertIn("Hal_Pwm_Enable", [c[0] for c in calls])
@@ -375,7 +375,7 @@ class TargetPinTest(TargetImage):
         for percent, expected in [(-5, 0), (0, 0), (50, 50), (100, 100), (120, 100)]:
             value = struct.unpack("<I", struct.pack("<f", percent))[0]
             self.call("HAL_PIN_PWM_StartInitial", 23, 1000, self.f32(0), 0)
-            calls = self.call("HAL_PIN_PWM_Update", 23, value)
+            calls = self.call("HAL_PIN_PWM_Apply", 23, value)
             config = next(c for c in calls if c[0] == "Hal_Pwm_SimpleConfigSet")
             self.assertEqual(config[1:4], (1, expected, 1000))
 

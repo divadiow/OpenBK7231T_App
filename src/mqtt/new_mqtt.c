@@ -1689,11 +1689,22 @@ OBK_Publish_Result MQTT_PublishMain_StringString(const char* sChannel, const cha
 
 OBK_Publish_Result MQTT_ChannelPublish(int channel, int flags)
 {
+#if PLATFORM_OPL1000
+	// A refresh after reconnect must not advertise an unapplied PWM level.
+	if (!OPL_LockCommand()) return OBK_PUBLISH_MUTEX_FAIL;
+	if (PIN_OPL_PWM_ChannelPending(channel)) {
+		OPL_UnlockCommand();
+		return OBK_PUBLISH_WAS_NOT_REQUIRED;
+	}
+#endif
 	char channelNameStr[8];
 	char valueStr[16];
 
 	// allow users to force-hide some channels (those channels are NEVER published)
 	if (CHANNEL_HasNeverPublishFlag(channel)) {
+#if PLATFORM_OPL1000
+		OPL_UnlockCommand();
+#endif
 		return OBK_PUBLISH_OK;
 	}
 
@@ -1723,6 +1734,9 @@ OBK_Publish_Result MQTT_ChannelPublish(int channel, int flags)
 		}
 	}
 
+#if PLATFORM_OPL1000
+	OPL_UnlockCommand();
+#endif
 	return MQTT_PublishMain(mqtt_client, channelNameStr, valueStr, flags, true);
 }
 // This console command will trigger a publish of all used variables (channels and extra stuff)
@@ -2449,6 +2463,12 @@ int MQTT_RunEverySecondUpdate()
 			return 0;
 		}
 	}
+	// Suspend reconnect and clear pending subscriptions even before SUBACK.
+	if (OTA_GetProgress() != -1) {
+		MQTT_disconnect(mqtt_client);
+		MQTT_Mutex_Free();
+		return 0;
+	}
 #endif
 	if (g_mqtt_bBaseTopicDirty) {
 		addLogAdv(LOG_INFO, LOG_FEATURE_MQTT, "MQTT base topic is dirty, will reinit callbacks and reconnect");
@@ -2601,6 +2621,7 @@ int MQTT_RunEverySecondUpdate()
 			g_wantTasmotaTeleSend = 0;
 		}
 		g_timeSinceLastMQTTPublish++;
+#if !PLATFORM_OPL1000
 		if (OTA_GetProgress() != -1)
 		{
 			addLogAdv(LOG_INFO, LOG_FEATURE_MQTT, "OTA started MQTT will be closed");
@@ -2609,6 +2630,7 @@ int MQTT_RunEverySecondUpdate()
 			UNLOCK_TCPIP_CORE();
 			return 1;
 		}
+#endif
 
 		if (CFG_HasFlag(OBK_FLAG_DO_TASMOTA_TELE_PUBLISHES)) {
 			static int g_mqtt_tasmotaTeleCounter_sensor = 0;

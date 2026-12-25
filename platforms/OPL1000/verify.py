@@ -15,7 +15,7 @@ def require(ok, msg):
         raise ValueError(msg)
 
 
-def verify(image, elf, sdk):
+def verify(image, elf, sdk, wired, ota):
     records = decode_records(image.read_bytes())
     require([k for k, _ in records] == [0x40111, 0x40211, 0x40114, 0x40114, 0x40214, 0x40214],
             "wrong patch count, type or order")
@@ -52,13 +52,19 @@ def verify(image, elf, sdk):
             zero_start % 4 == zero_size % 4 == 0, "SHM zero bounds")
     symbols = subprocess.check_output(["arm-none-eabi-nm", elf], text=True)
     require("004164a0 T __Patch_EntryPoint" in symbols, "entry moved")
-    for symbol in ("Main_AppInit_patch", "g_cfg", "mqtt_rx_buffer", "g_opl1000_http_req"):
+    for symbol in ("Main_AppInit_patch", "OPL_ReceiveOTA", "g_cfg", "mqtt_rx_buffer", "g_opl1000_http_req"):
         require(symbol in symbols, "missing " + symbol)
+    from dual_slot import packages
+    expected = packages(image.read_bytes(), (sdk/"FW_Pack/opl1000_ota_loader.bin").read_bytes())
+    artifacts = {}
+    for file, data in zip((wired, ota), expected):
+        require(file.read_bytes() == data, "incorrect package " + file.name)
+        artifacts[file.name] = {"bytes": len(data), "sha256": hashlib.sha256(data).hexdigest()}
     return {"target": "OPL1000 A2", "power": "internal PMU", "rom": "A2 r3447", "hardware_tested": False,
-            "format": "cold PTCH, no OTA agent", "flash_required": 0x100000,
+            "format": "SDK dual slot, OBK2A2I1", "artifacts": artifacts, "slot_remaining": 0x39000-4-image.stat().st_size, "flash_required": 0x100000,
             "config_range_exclusive_end": [0xb0000, 0xb3000],
-            "profile": ["STA", "serial setup", "HTTP", "REST", "MQTT", "HA switch/number/binary_sensor", "GPIO", "PWM", "FIM"],
-            "excluded": ["OTA writes", "SoftAP", "ADC", "TuyaMCU", "TLS"],
+            "profile": ["STA", "serial setup", "HTTP OTA", "HTTP", "REST", "MQTT", "HA switch/number/binary_sensor", "GPIO", "PWM", "FIM"],
+            "excluded": ["automatic rollback", "SoftAP", "ADC", "TuyaMCU", "TLS"],
             "image_bytes": image.stat().st_size, "sha256": hashlib.sha256(image.read_bytes()).hexdigest(),
             "iram_used": end - 0x4164a0, "iram_remaining": 0x440000-end,
             "shm_used": used, "shm_remaining": 0x3c00-used,

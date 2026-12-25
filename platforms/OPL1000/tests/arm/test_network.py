@@ -163,6 +163,14 @@ class BrokerWire(arm.TargetImage):
         self.uc.mem_write(self.client + 10, b"\3")  # connected, no active session
         self.call("MQTT_RunEverySecondUpdate")
         self.assertEqual(self.result, 0)
+        # OTA must suspend even a pending handshake, clear the connected
+        # transport and leave the normal reconnect poll usable on abort.
+        self.uc.mem_write(self.sym["sys_untimeout"] & ~1, b"\x70\x47")
+        put("ota_status", 0)
+        self.call("MQTT_RunEverySecondUpdate")
+        self.assertEqual(self.result, 0)
+        self.assertEqual(self.uc.mem_read(self.client + 10, 1), b"\0")
+        put("ota_status", 0xffffffff)
         put("mqtt_reconnect", 5)
         put("g_bHasWiFiConnected", 0)
         self.call("MQTT_RunEverySecondUpdate")

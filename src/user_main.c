@@ -135,8 +135,14 @@ bool g_use_wfi = DEF_USE_WFI;
 
 
 // TEMPORARY
+#if PLATFORM_OPL1000
+// The HTTP worker updates these while MQTT and the main task poll them.
+static _Atomic int ota_status = -1;
+static _Atomic int total_bytes;
+#else
 int ota_status = -1;
 int total_bytes = 0;
+#endif
 
 int OTA_GetProgress()
 {
@@ -738,6 +744,9 @@ float g_wifi_temperature = 0;
 static byte g_secondsSpentInLowMemoryWarning = 0;
 void Main_OnEverySecond()
 {
+#if PLATFORM_OPL1000
+	PIN_OPL_PWM_RetryTick();
+#endif
 #if PLATFORM_W600 || PLATFORM_W800
 #define TimeOut_t xTimeOutType 
 #endif

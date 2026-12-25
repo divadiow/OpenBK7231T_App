@@ -26,7 +26,8 @@ class UI(arm.TargetImage):
         def publish(uc, pc, size, user):
             def string(reg):
                 return bytes(uc.mem_read(uc.reg_read(reg), 384)).split(b"\0")[0].decode()
-            cls.sent.append((string(arm.UC_ARM_REG_R2), json.loads(string(arm.UC_ARM_REG_R3))))
+            body = string(arm.UC_ARM_REG_R3)
+            cls.sent.append((string(arm.UC_ARM_REG_R2), json.loads(body) if body else None))
             uc.reg_write(arm.UC_ARM_REG_R0, 4 if len(cls.sent) == 1 else 0)
 
         for name, fn in (("lwip_send", send), ("MQTT_PublishTopicToClient", publish)):
@@ -37,9 +38,10 @@ class UI(arm.TargetImage):
     def test_discovery(self):
         self.uc.mem_write(0x20002000, b"test_node\0")
         self.call("CFG_SetMQTTClientId", 0x20002000)
-        for pin, ch, role in [(4, 1, "Rel"), (23, 2, "PWM")]:
+        for pin, ch, role in [(22, 1, "Rel"), (23, 2, "PWM")]:
             self.call("PIN_SetPinChannelForPinIndex", pin, ch)
             self.call("PIN_SetPinRoleForPinIndex", pin, arm.TargetPinTest.pin_role_index(self, role))
+        self.assertIn(b'type=range', self.page(b"index").replace(b'"',b'').replace(b"'",b""))
         self.call("discoveryStart", 0)
         for count in (1, 2, 3, 3):
             self.call("OPL_DiscoveryTick")
@@ -49,6 +51,47 @@ class UI(arm.TargetImage):
         self.assertEqual(self.sent[0][1]["stat_t"], "~/1/get")
         self.assertEqual(self.sent[2][1]["cmd_t"], "~/2/set")
         self.assertEqual(self.sent[2][1]["max"], 100)
+
+        def finish_scan():
+            for _ in range(80):
+                self.call("OPL_DiscoveryTick")
+
+        # A role change deletes exactly the prior retained entity topic before
+        # announcing the new entity type. Empty retained payloads are MQTT deletes.
+        self.call("PIN_SetPinRoleForPinIndex", 22,
+                  arm.TargetPinTest.pin_role_index(self, "PWM"))
+        start = len(self.sent)
+        self.call("discoveryStart", 0)
+        finish_scan()
+        changed = self.sent[start:]
+        self.assertIn(("homeassistant/switch/test_node_1/config", None), changed)
+        self.assertTrue(any(t == "homeassistant/number/test_node_1/config" and p and
+                            p["max"] == 100 for t, p in changed))
+
+        # A client ID change retires this device's old retained configs only.
+        self.uc.mem_write(0x20002000, b"renamed_node\0")
+        self.call("CFG_SetMQTTClientId", 0x20002000)
+        start = len(self.sent)
+        self.call("discoveryStart", 0)
+        finish_scan()
+        renamed = self.sent[start:]
+        self.assertTrue(any(t == "homeassistant/number/test_node_1/config" and p is None
+                            for t, p in renamed))
+        self.assertTrue(any(t == "homeassistant/number/test_node_2/config" and p is None
+                            for t, p in renamed))
+        self.assertTrue(any(t == "homeassistant/number/renamed_node_1/config" and p
+                            for t, p in renamed))
+
+        # Removing the role clears the final retained entity for that channel.
+        self.call("PIN_SetPinRoleForPinIndex", 22,
+                  arm.TargetPinTest.pin_role_index(self, " "))
+        start = len(self.sent)
+        self.call("discoveryStart", 0)
+        finish_scan()
+        removed = self.sent[start:]
+        self.assertIn(("homeassistant/number/renamed_node_1/config", None), removed)
+        self.assertFalse(any(t == "homeassistant/number/renamed_node_1/config" and p
+                             for t, p in removed))
 
     def page(self, path):
         self.out.clear()
@@ -82,7 +125,7 @@ class UI(arm.TargetImage):
         self.assertEqual(bytes(self.uc.mem_read(self.sym["g_reset"],4)), struct.pack("<I",3))
 
     def test_pages(self):
-        for path, text in [(b"cfg_wifi", b"ssid"), (b"cfg_mqtt", b"password"),
+        for path, text in [(b"ota", b"/api/ota"), (b"cfg", b"OTA"), (b"cfg_wifi", b"ssid"), (b"cfg_mqtt", b"password"),
                            (b"cfg_pins", b"PWM"), (b"cfg_pins?4=foo", b"Invalid settings"),
                            (b"cfg_mqtt_set?port=188a", b"Invalid settings")]:
             with self.subTest(path=path):

@@ -30,6 +30,20 @@ int OpenOPL1000_FimFault(void)
     return __atomic_load_n(&oplFimState, __ATOMIC_ACQUIRE) == FIM_FAULT;
 }
 
+/* Block new application saves while the HTTP task owns the update.
+ * Busy saves keep their dirty state for the normal retry path. */
+int OpenOPL1000_FimBeginOTA(void)
+{
+    uint8_t idle = FIM_IDLE;
+    return __atomic_compare_exchange_n(&oplFimState, &idle, FIM_BUSY, 0,
+                                       __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE);
+}
+
+void OpenOPL1000_FimEndOTA(void)
+{
+    __atomic_store_n(&oplFimState, FIM_IDLE, __ATOMIC_RELEASE);
+}
+
 int OpenOPL1000_FimRead(uint32_t id, uint16_t size, uint8_t *data)
 {
     /* Both files are read once at boot before writes or worker startup. */

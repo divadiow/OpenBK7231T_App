@@ -59,6 +59,20 @@ static void test_reject_bad_and_oversize_lengths(void)
 	assert(opl_http_request_complete("GET /", 5, 4) == -1);
 }
 
+static void test_upload_framing(void)
+{
+	const char max[] = "POST /api/ota HTTP/1.1\r\nContent-Length: 233504\r\n\r\n";
+	const char over[] = "POST /api/ota HTTP/1.1\r\nContent-Length: 233505\r\n\r\n";
+	const char extra[] = "POST /api/otaX HTTP/1.1\r\nContent-Length: 233504\r\n\r\n";
+	const char missing[] = "POST /api/ota HTTP/1.1\r\n\r\n";
+	for (size_t i=0; i<strlen(max); ++i)
+		assert(opl_http_request_complete(max, i, 1150) == 0);
+	assert(opl_http_request_complete(max, strlen(max), 1150) == 1);
+	assert(opl_http_request_complete(over, strlen(over), 1150) == -1);
+	assert(opl_http_request_complete(extra, strlen(extra), 1150) == -1);
+	assert(opl_http_request_complete(missing, strlen(missing), 1150) == -1);
+}
+
 static void test_short_writes_and_error(void)
 {
 	const char response[] = "response-body";
@@ -78,6 +92,7 @@ static void test_short_writes_and_error(void)
 int main(void)
 {
 	test_fragmented_get();
+	test_upload_framing();
 	test_fragmented_post_body();
 	test_reject_bad_and_oversize_lengths();
 	test_short_writes_and_error();

@@ -225,8 +225,8 @@ package: $(BUILD_DIR)/$(OUTPUT_BASENAME)_main.bin $(BUILD_DIR)/$(OUTPUT_BASENAME
 	cp $(PATCHDATA_SCRIPT) $(PACK_STAGE)/PatchData.txt
 	cp $(BUILD_DIR)/$(OUTPUT_BASENAME)_main.bin $(PACK_STAGE)/opl1000_app_m3_main.bin
 	cp $(BUILD_DIR)/$(OUTPUT_BASENAME)_shm.bin $(PACK_STAGE)/opl1000_app_m3_shm.bin
-	$(PYTHON) $(PACK_SCRIPT) --patch-data $(PACK_STAGE)/PatchData.txt --m0-container $(M0_IMAGE) --output $(OUTPUT_DIR)/$(OUTPUT_BASENAME).bin
-	@echo "OpenOPL1000 packed flash image written to $(OUTPUT_DIR)/$(OUTPUT_BASENAME).bin"
+	$(PYTHON) $(PACK_SCRIPT) --patch-data $(PACK_STAGE)/PatchData.txt --m0-container $(M0_IMAGE) --output $(BUILD_DIR)/$(OUTPUT_BASENAME).ptch
+	$(PYTHON) pack/dual_slot.py $(BUILD_DIR)/$(OUTPUT_BASENAME).ptch $(SDK_ROOT)/FW_Pack/opl1000_ota_loader.bin $(OUTPUT_DIR)/$(OUTPUT_BASENAME)
 
 test-libc: | $(BUILD_DIR)
 	$(HOSTCC) -std=c99 -Wall -Wextra -Werror -DOPENOPL1000_LIBC_HOST_TEST -I. opl1000_libc.c tests/test_opl1000_libc.c -o $(BUILD_DIR)/test_opl1000_libc

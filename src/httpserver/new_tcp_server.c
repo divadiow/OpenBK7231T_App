@@ -193,6 +193,11 @@ static struct sockaddr_storage g_opl1000_source_addr OPENOPL1000_SHM_DATA = {0};
  * across fragmented reads, all flushed chunks and the final send. */
 static TickType_t opl_http_start;
 
+void OPL_BeginResponse(void)
+{
+	opl_http_start = xTaskGetTickCount();
+}
+
 static int opl_http_socket_send(void *context, const void *data, size_t length)
 {
 	int fd = *(int *)context;
@@ -206,7 +211,7 @@ int OPL_SendResponse(int fd, const void *data, size_t length)
 	return opl_http_send_all(opl_http_socket_send, &fd, data, length);
 }
 
-static void tcp_client_process_sync(tcp_thread_t* arg)
+static __attribute__((noinline)) void tcp_client_process_sync(tcp_thread_t* arg)
 {
 	int fd = arg->fd;
 	char *buf = g_opl1000_http_req;

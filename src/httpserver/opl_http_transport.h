@@ -3,6 +3,7 @@
 #define OPL_HTTP_TRANSPORT_H
 
 #include <stddef.h>
+#include <string.h>
 #include <stdint.h>
 
 typedef int (*opl_http_send_fn)(void *context, const void *data, size_t length);
@@ -19,7 +20,8 @@ static int opl_http_ascii_equal_ci(const char *a, const char *b, size_t n)
 	return 1;
 }
 
-/* Returns 1 when all declared request bytes are present, 0 when more are
+/* Only the exact upload route can stream after header completion.
+ * Returns 1 when dispatchable, 0 when more bytes are
  * needed, and -1 for malformed framing or an input larger than capacity. */
 static int opl_http_request_complete(const char *data, size_t length, size_t capacity)
 {
@@ -41,6 +43,8 @@ static int opl_http_request_complete(const char *data, size_t length, size_t cap
 		if (data[i] == 0) return -1;
 
 	/* Walk complete header lines, excluding the request line. */
+	int upload = length >= 14 && !memcmp(data, "POST /api/ota ", 14);
+	size_t limit = upload ? 0x39000 + 32 : capacity;
 	size_t line = 0;
 	while (line + 1 < header_end && !(data[line] == '\r' && data[line + 1] == '\n')) line++;
 	if (line + 1 >= header_end) return -1;
@@ -65,11 +69,16 @@ static int opl_http_request_complete(const char *data, size_t length, size_t cap
 				unsigned int digit;
 				if (data[p] < '0' || data[p] > '9') return -1;
 				digit = (unsigned int)(data[p] - '0');
-				if (digit > capacity || content_length > (capacity - digit) / 10) return -1;
+				if (digit > limit || content_length > (limit - digit) / 10) return -1;
 				content_length = content_length * 10 + digit;
 			}
 		}
 		line = end + 2;
+	}
+	if (upload) {
+		if (!has_content_length || content_length < 32 || length - header_end > content_length)
+			return -1;
+		return 1;
 	}
 	if (content_length > capacity - header_end) return -1;
 	return length >= header_end + content_length ? 1 : 0;

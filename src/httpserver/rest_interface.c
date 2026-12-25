@@ -87,6 +87,9 @@ static int http_rest_get_channels(http_request_t* request);
 static int http_rest_post_cmd(http_request_t* request);
 
 
+#if PLATFORM_OPL1000
+__attribute__((noinline))
+#endif
 void init_rest() {
 	HTTP_RegisterCallback("/api/", HTTP_GET, http_rest_get, 1);
 	HTTP_RegisterCallback("/api/", HTTP_POST, http_rest_post, 1);
@@ -211,6 +214,12 @@ static int http_rest_post(http_request_t* request) {
 	if (!strcmp(request->url, "api/reboot")) {
 		return http_rest_post_reboot(request);
 	}
+#if PLATFORM_OPL1000
+	if (!strcmp(request->url, "api/ota")) {
+		extern int OPL_ReceiveOTA(http_request_t *);
+		return OPL_ReceiveOTA(request);
+	}
+#endif
 #if REST_ENABLE_FLASH_API
 	if (!strcmp(request->url, "api/ota")) {
 		OTA_IncrementProgress(1);

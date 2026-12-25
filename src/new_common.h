@@ -1187,7 +1187,7 @@ OSStatus rtos_suspend_thread(beken_thread_t* thread);
 #define GLOBAL_INT_DECLARATION() ;
 #define GLOBAL_INT_DISABLE() ;
 #define GLOBAL_INT_RESTORE() ;
-#define OBK_OTA_EXTENSION ".bin"
+#define OBK_OTA_EXTENSION ".ota"
 
 #elif PLATFORM_GD32VW553
 

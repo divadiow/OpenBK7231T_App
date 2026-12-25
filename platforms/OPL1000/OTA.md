@@ -1,25 +1,70 @@
-# OPL1000 OTA offline review
+# OpenBeken dual-slot updates on OPL1000 A2
 
-## OpenBeken to OpenBeken upgrades
+This is an evaluation target for **A2 r3447, internal PMU, 1 MiB flash**.
+The two files serve different purposes. Neither converts vendor firmware over Wi-Fi.
 
-The current serial binary is a standalone patch at offset zero. A device
-already running this raw OpenBeken layout lacks the selector at zero.
-Uploading another patch cannot add a second slot safely. A future dual-slot
-installation requires a separate wired bootstrap with the correct agent,
-first header and first OpenBeken payload. No vendor-to-OpenBeken OTA is intended.
-A board already set up for dual-slot OpenBeken must preserve the agent,
-system data and application config on every update. Verify its actual dump.
+* **_WIRED.bin** is the initial installation at offset zero. It includes the
+  pinned 132-byte SDK agent, two metadata sectors and OpenBeken in A with
+  sequence 1. Install once using a wired programmer, including when moving
+  from an earlier standalone OpenBeken PTCH build. A raw installation has no
+  agent and cannot install this layout via HTTP.
+* **_OTA.ota** is the only upload format. After checking the artifact hashes,
+  wait for configuration saves to finish. Use Config → OTA on an already
+  bootstrapped device. Keep power stable. A verified upload schedules a
+  reboot. Check the version on the device after it reconnects. On an
+  ambiguous final response, cold restart and check the running version
+  before deciding whether to retry.
 
-## Current result
+Use an isolated trusted network. Checksums detect corruption and accidental
+package mismatches. They provide no source authentication. Retain wired
+access. **A valid image that fails to start stays selected.** OpenBeken
+boot counters and safe mode still operate when initialization reaches them.
+They cannot recover a fault before that point. Do not deploy unattended.
 
-OTA remains disabled in the OpenBeken OPL1000 HAL. Do not use the SDK OTA path
-on ordinary devices: the offline tests establish flash metadata behavior, not
-boot recovery. The pinned SDK implements a two-slot selector and writes a new
-header only after checking the downloaded image byte sum. Its boot selector
-then validates the header signature, header byte sum and sequence number. It
-does not recalculate the selected image sum or track first-boot health. A
-checksummed image that fails during startup stays selected; no rollback path is
-present in the examined `mw_ota.c` selector.
+## First installation and recovery
+
+Save and verify two complete board-specific dumps. Confirm chip, PMU and
+density independently. Check both complete slot ranges for data that the
+board needs. The SDK support check alone does not prove density. Check
+configuration space as described below. Stop on unexplained occupancy.
+Preserve the backup off-device. Disconnect loads. For an authorized bench
+installation, erase the sectors covered by the wired file, including both
+metadata sectors, then program at zero. Programming FF bytes over stale
+data cannot erase them. Read back the complete file and compare it
+byte-for-byte before reset. Compare all untouched ranges to the backup.
+Never use whole-chip erase. If a test image fails to start, recover via
+the verified wired package with a fresh A header and erased B header,
+preserving current system and application data. Keep the original full
+dump for board-specific recovery. The programmer procedure still requires
+physical validation.
+
+## Commit protocol
+
+The upload is a 32-byte little-endian envelope followed by six PTCH records.
+It carries the eight-byte OBK2A2I1 family tag, payload length, IEEE CRC32,
+SDK byte sum, CRC32 of the embedded 32-byte build identity, FIM base and
+CRC32 of the first 28 bytes. The identity lives at M3 entry +192. The SDK
+header is 24 bytes and stores the low 16 bits of the identity CRC as its
+firmware field. Its extension stores the complete envelope.
+
+The HTTP worker accepts a fixed Content-Length on POST /api/ota. It reuses
+256 bytes of reply storage, takes the application FIM writer reservation
+and checks the SDK startup snapshot, header pair and running payload.
+Pending changes or a FIM fault block activation. It erases the inactive
+header first and programs the destination a page at a time. The SDK SPI
+lock is released between operations. The worker services the watchdog,
+yields at sector erases and checks a 180-second budget between operations.
+A stuck SDK operation is outside that deadline.
+
+Readback checks the hardware records, M3 load ranges and record sums,
+exact paired M0 tail, identity, full CRC and sum, and an erased trailing
+word. The loader scans past the SDK length. A sector-aligned end needs
+one more erased sector. The writer verifies metadata with the signature
+erased, then programs the four signature bytes last. A failed final
+acknowledgement locks out further uploads until restart. Sequence numbers
+are odd for A and even for B, wrapping from B at 65534 to A at 1. This
+matches the asymmetric SDK selector. No URL pull or arbitrary-offset
+flash writes are exposed.
 
 ## Layout used by the SDK
 
@@ -87,6 +132,11 @@ before its update selection flow, but a cold boot through the agent remains a
 separate path to prove.
 
 ## Reproduce
+
+Run bash platforms/OPL1000/ci.sh for the generated packages, production C NOR
+tests, linked Thumb HTTP uploads, SDK application selector, ROM loader and
+first-boot stall experiment. Network, RTOS and flash peripheral boundaries
+are simulated. The tests below separately check the older offline model.
 
 Run the pure offline fixture tests with Python 3:
 

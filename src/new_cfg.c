@@ -521,8 +521,6 @@ void CFG_SetMac(char *mac) {
 #if PLATFORM_OPL1000
 extern bool OPL_LockConfig(void);
 extern void OPL_UnlockConfig(void);
-extern bool OPL_LockCommand(void);
-extern void OPL_UnlockCommand(void);
 static unsigned editDepth;
 
 /* Command handlers and REST deviceCommand may re-enter. Always acquire
@@ -715,6 +713,9 @@ void PIN_SetPinChannelForPinIndex(int index, int ch) {
 	if(g_cfg.pins.channels[index] != ch) {
 		g_cfg_pendingChanges++;
 		g_cfg.pins.channels[index] = ch;
+#if PLATFORM_OPL1000
+		PIN_OPL_PWM_ChannelChanged(index);
+#endif
 	}
 }
 void PIN_SetPinChannel2ForPinIndex(int index, int ch) {

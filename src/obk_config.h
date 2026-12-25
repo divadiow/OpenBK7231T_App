@@ -100,7 +100,6 @@
 #endif
 #undef ENABLE_LED_BASIC
 #undef ENABLE_HTTP_MAC
-#undef ENABLE_HTTP_OTA
 #undef ENABLE_HTTP_PING
 
 #elif PLATFORM_W600

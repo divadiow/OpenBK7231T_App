@@ -1087,8 +1087,10 @@ int HTTP_ProcessPacket(http_request_t *request)
 #if ENABLE_HTTP_OTA
 	if (http_checkUrlBase(urlStr, "ota"))
 		return http_fn_ota(request);
+#if !PLATFORM_OPL1000
 	if (http_checkUrlBase(urlStr, "ota_exec"))
 		return http_fn_ota_exec(request);
+#endif
 #endif
 	if (http_checkUrlBase(urlStr, "cm"))
 		return http_fn_cm(request);

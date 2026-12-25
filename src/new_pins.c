@@ -140,6 +140,144 @@ char g_enable_pins = 0;
 int g_channelValues[CHANNEL_MAX] = { 0 };
 float g_channelValuesFloats[CHANNEL_MAX] = { 0 };
 
+#if PLATFORM_OPL1000
+/* Two bytes per physical output. A failed SDK update does not change the
+ * logical channel, so retain only retry state and read the latest value when
+ * the bounded timer expires. */
+/* state bits: pending, publish-on-recovery, retry exponent (bits 2..4). */
+static byte g_oplPwmRetryState[PLATFORM_GPIO_MAX];
+static byte g_oplPwmRetryIn[PLATFORM_GPIO_MAX];
+
+static int opl_pwm_role(int role)
+{
+	return role == IOR_PWM || role == IOR_PWM_n ||
+		role == IOR_PWM_ScriptOnly || role == IOR_PWM_ScriptOnly_n;
+}
+
+static void opl_pwm_cancel(int pin)
+{
+	g_oplPwmRetryState[pin] = 0;
+	g_oplPwmRetryIn[pin] = 0;
+}
+
+static void opl_pwm_failed(int pin, int publish)
+{
+	if (!(g_oplPwmRetryState[pin] & 1)) {
+		g_oplPwmRetryState[pin] = 1;
+		g_oplPwmRetryIn[pin] = 1;
+		addLogAdv(LOG_ERROR, LOG_FEATURE_GENERAL,
+			"PWM update failed on pin %i; retry scheduled", pin);
+	}
+	if (publish) g_oplPwmRetryState[pin] |= 2;
+	else g_oplPwmRetryState[pin] &= (byte)~2;
+}
+
+static int opl_pwm_apply(int pin, float value, int publish)
+{
+	int ok = HAL_PIN_PWM_Apply(pin, value);
+	if (ok) opl_pwm_cancel(pin);
+	else opl_pwm_failed(pin, publish);
+	return ok;
+}
+
+__attribute__((noinline)) int PIN_OPL_PWM_PendingCount(void)
+{
+	int count = 0;
+	for (int pin = 0; pin < PLATFORM_GPIO_MAX; ++pin)
+		count += (g_oplPwmRetryState[pin] & 1) != 0;
+	return count;
+}
+
+__attribute__((noinline)) int PIN_OPL_PWM_ChannelPending(int channel)
+{
+	if (channel < 0 || channel >= CHANNEL_MAX) return 0;
+	for (int pin = 0; pin < PLATFORM_GPIO_MAX; ++pin)
+		if ((g_oplPwmRetryState[pin] & 1) && g_cfg.pins.channels[pin] == channel &&
+			opl_pwm_role(g_cfg.pins.roles[pin])) return 1;
+	return 0;
+}
+
+static int opl_pwm_channel_wants_publish(int channel)
+{
+	for (int pin = 0; pin < PLATFORM_GPIO_MAX; ++pin)
+		if ((g_oplPwmRetryState[pin] & 3) == 3 &&
+			g_cfg.pins.channels[pin] == channel && opl_pwm_role(g_cfg.pins.roles[pin])) return 1;
+	return 0;
+}
+
+__attribute__((noinline)) void PIN_OPL_PWM_RetryTick(void)
+{
+	/* Serialize retries with command/configuration edits. A contended tick is
+	 * skipped; no SDK call may race a role or channel reassignment. */
+	if (!OPL_BeginEdit()) return;
+	for (int pin = 0; pin < PLATFORM_GPIO_MAX; ++pin) {
+		if (!(g_oplPwmRetryState[pin] & 1)) continue;
+		if (!opl_pwm_role(g_cfg.pins.roles[pin]) ||
+			g_cfg.pins.channels[pin] < 0 || g_cfg.pins.channels[pin] >= CHANNEL_MAX) {
+			opl_pwm_cancel(pin);
+			continue;
+		}
+		if (g_oplPwmRetryIn[pin]) {
+			--g_oplPwmRetryIn[pin];
+			continue;
+		}
+		int channel = g_cfg.pins.channels[pin];
+		float desired = g_channelValuesFloats[channel];
+		if (g_cfg.pins.roles[pin] == IOR_PWM_n ||
+			g_cfg.pins.roles[pin] == IOR_PWM_ScriptOnly_n) desired = 100.0f - desired;
+		if (HAL_PIN_PWM_Apply(pin, desired)) {
+			int publish = opl_pwm_channel_wants_publish(channel);
+			opl_pwm_cancel(pin);
+			if (publish && PIN_OPL_PWM_ChannelPending(channel)) {
+				for (int pendingPin = 0; pendingPin < PLATFORM_GPIO_MAX; ++pendingPin) {
+					if ((g_oplPwmRetryState[pendingPin] & 1) &&
+						g_cfg.pins.channels[pendingPin] == channel &&
+						opl_pwm_role(g_cfg.pins.roles[pendingPin])) {
+						g_oplPwmRetryState[pendingPin] |= 2;
+						break;
+					}
+				}
+				publish = 0;
+			}
+#if ENABLE_MQTT
+			publish = publish && !PIN_OPL_PWM_ChannelPending(channel) &&
+				CHANNEL_ShouldBePublished(channel);
+#endif
+			OPL_EndEdit();
+#if ENABLE_MQTT
+			if (publish && MQTT_ChannelPublish(channel, 0) != OBK_PUBLISH_OK) {
+				// Retry by rereading live state during the normal paced broadcast.
+				extern void MQTT_PublishWholeDeviceState(void);
+				MQTT_PublishWholeDeviceState();
+			}
+#endif
+			return; /* Bound SDK work to one retry per second. */
+		}
+		unsigned step = (g_oplPwmRetryState[pin] >> 2) & 7;
+		unsigned delay = step < 5 ? (1u << step) : 30u;
+		if (step < 5) ++step;
+		g_oplPwmRetryState[pin] = (byte)((g_oplPwmRetryState[pin] & 3) | (step << 2));
+		g_oplPwmRetryIn[pin] = (byte)delay;
+		OPL_EndEdit();
+		return;
+	}
+	OPL_EndEdit();
+}
+
+void PIN_OPL_PWM_ChannelChanged(int pin)
+{
+	if (pin < 0 || pin >= PLATFORM_GPIO_MAX) return;
+	opl_pwm_cancel(pin);
+	if (!g_enable_pins || !opl_pwm_role(g_cfg.pins.roles[pin])) return;
+	int channel = g_cfg.pins.channels[pin];
+	if (channel < 0 || channel >= CHANNEL_MAX) return;
+	float desired = g_channelValuesFloats[channel];
+	if (g_cfg.pins.roles[pin] == IOR_PWM_n ||
+		g_cfg.pins.roles[pin] == IOR_PWM_ScriptOnly_n) desired = 100.0f - desired;
+	(void)opl_pwm_apply(pin, desired, 0);
+}
+#endif
+
 pinButton_s g_buttons[PLATFORM_GPIO_MAX];
 
 void (*g_doubleClickCallback)(int pinIndex) = 0;
@@ -1090,6 +1228,7 @@ void PIN_SetPinRoleForPinIndex(int index, int role) {
 			return;
 		role = IOR_None;
 	}
+	if (g_cfg.pins.roles[index] != role) opl_pwm_cancel(index);
 #endif
 #if 0
 	if (index == PIN_UART1_RXD) {
@@ -1443,8 +1582,10 @@ void PIN_SetPinRoleForPinIndex(int index, int role) {
 			if (role == IOR_PWM_n || role == IOR_PWM_ScriptOnly_n) {
 				// Compute physical duty before muxing/enabling the PWM output.
 #if PLATFORM_OPL1000
-				if (!HAL_PIN_PWM_StartInitial(index, useFreq, 100.0f - channelValue, 1))
+				if (!HAL_PIN_PWM_StartInitial(index, useFreq, 100.0f - channelValue, 1)) {
+					opl_pwm_failed(index, 1);
 					addLogAdv(LOG_ERROR, LOG_FEATURE_CFG, "PWM start failed for pin %i at %i Hz; pin held high.", index, useFreq);
+				} else opl_pwm_cancel(index);
 #else
 				HAL_PIN_PWM_Start(index, useFreq);
 				HAL_PIN_PWM_Update(index, 100.0f - channelValue);
@@ -1452,8 +1593,10 @@ void PIN_SetPinRoleForPinIndex(int index, int role) {
 			}
 			else {
 #if PLATFORM_OPL1000
-				if (!HAL_PIN_PWM_StartInitial(index, useFreq, channelValue, 0))
+				if (!HAL_PIN_PWM_StartInitial(index, useFreq, channelValue, 0)) {
+					opl_pwm_failed(index, 1);
 					addLogAdv(LOG_ERROR, LOG_FEATURE_CFG, "PWM start failed for pin %i at %i Hz; pin held low.", index, useFreq);
+				} else opl_pwm_cancel(index);
 #else
 				HAL_PIN_PWM_Start(index, useFreq);
 				HAL_PIN_PWM_Update(index, channelValue);
@@ -1500,6 +1643,9 @@ static void Channel_OnChanged(int ch, int prevValue, int iFlags) {
 	int i;
 	int iVal;
 	int bOn;
+#if PLATFORM_OPL1000
+	int pwmFailed = 0;
+#endif
 
 	//bOn = BIT_CHECK(g_channelStates,ch);
 	iVal = g_channelValues[ch];
@@ -1529,15 +1675,28 @@ static void Channel_OnChanged(int ch, int prevValue, int iFlags) {
 				RAW_SetPinValue(i, !bOn);
 			}
 			else if (g_cfg.pins.roles[i] == IOR_PWM || g_cfg.pins.roles[i] == IOR_PWM_ScriptOnly) {
+#if PLATFORM_OPL1000
+				if (!opl_pwm_apply(i, (float)iVal,
+					(iFlags & CHANNEL_SET_FLAG_SKIP_MQTT) == 0)) pwmFailed = 1;
+#else
 				HAL_PIN_PWM_Update(i, iVal);
+#endif
 			}
 			else if (g_cfg.pins.roles[i] == IOR_PWM_n || g_cfg.pins.roles[i] == IOR_PWM_ScriptOnly_n) {
+#if PLATFORM_OPL1000
+				if (!opl_pwm_apply(i, (float)(100 - iVal),
+					(iFlags & CHANNEL_SET_FLAG_SKIP_MQTT) == 0)) pwmFailed = 1;
+#else
 				HAL_PIN_PWM_Update(i, 100 - iVal);
+#endif
 			}
 		}
 	}
 #if ENABLE_MQTT
 	if ((iFlags & CHANNEL_SET_FLAG_SKIP_MQTT) == 0) {
+#if PLATFORM_OPL1000
+		if (!pwmFailed)
+#endif
 		if (CHANNEL_ShouldBePublished(ch)) {
 			MQTT_ChannelPublish(ch, 0);
 		}
@@ -1797,8 +1956,22 @@ void CHANNEL_ClearAllChannels() {
 	}
 }
 
+#if PLATFORM_OPL1000
+// HTTP sliders, button toggles and MQTT sets can bypass command parsing.
+// Use the same recursive lock as pin edits and the retry worker.
+static bool opl_channel_lock(void)
+{
+	if (OPL_LockCommand()) return true;
+	addLogAdv(LOG_ERROR, LOG_FEATURE_GENERAL, "Channel update busy");
+	return false;
+}
+#endif
+
 void CHANNEL_Set_FloatPWM(int ch, float fVal, int iFlags) {
 	int i;
+#if PLATFORM_OPL1000
+	if (ch < 0 || ch >= CHANNEL_MAX || !opl_channel_lock()) return;
+#endif
 	float prevValue = g_channelValuesFloats[ch];
 
 	g_channelValues[ch] = (int)fVal;
@@ -1807,13 +1980,24 @@ void CHANNEL_Set_FloatPWM(int ch, float fVal, int iFlags) {
 	for (i = 0; i < PLATFORM_GPIO_MAX; i++) {
 		if (g_cfg.pins.channels[i] == ch) {
 			if (g_cfg.pins.roles[i] == IOR_PWM || g_cfg.pins.roles[i] == IOR_PWM_ScriptOnly) {
+#if PLATFORM_OPL1000
+				opl_pwm_apply(i, fVal, 0);
+#else
 				HAL_PIN_PWM_Update(i, fVal);
+#endif
 			}
 			else if (g_cfg.pins.roles[i] == IOR_PWM_n || g_cfg.pins.roles[i] == IOR_PWM_ScriptOnly_n) {
+#if PLATFORM_OPL1000
+				opl_pwm_apply(i, 100.0f - fVal, 0);
+#else
 				HAL_PIN_PWM_Update(i, 100.0f - fVal);
+#endif
 			}
 		}
 	}
+#if PLATFORM_OPL1000
+	OPL_UnlockCommand();
+#endif
 	// TODO: support float
 	EventHandlers_FireEvent(CMD_EVENT_CHANNEL_ONCHANGE, ch);
 	EventHandlers_ProcessVariableChange_Integer(CMD_EVENT_CHANGE_CHANNEL0 + ch, prevValue, fVal);
@@ -1862,9 +2046,15 @@ void CHANNEL_Set_Ex(int ch, int iVal, int iFlags, int ausemovingaverage) {
 		//}
 		return;
 	}
+#if PLATFORM_OPL1000
+	if (!opl_channel_lock()) return;
+#endif
 	prevValue = g_channelValues[ch];
 	if (bForce == 0) {
 		if (prevValue == iVal) {
+#if PLATFORM_OPL1000
+			OPL_UnlockCommand();
+#endif
 			if (bSilent == 0) {
 				addLogAdv(LOG_INFO, LOG_FEATURE_GENERAL, "No change in channel %i (still set to %i) - ignoring", ch, prevValue);
 			}
@@ -1883,7 +2073,17 @@ void CHANNEL_Set_Ex(int ch, int iVal, int iFlags, int ausemovingaverage) {
 	g_channelValues[ch] = iVal;
 
 	Channel_OnChanged(ch, prevValue, iFlags);
+#if PLATFORM_OPL1000
+	OPL_UnlockCommand();
+#endif
 }
+#if PLATFORM_OPL1000
+// Keep the public flag ABI intact under whole-program optimization, including
+// SKIP_MQTT when no currently linked caller happens to pass it.
+__attribute__((noipa))
+#else
+__attribute__((noinline))
+#endif
 void CHANNEL_Set(int ch, int iVal, int iFlags) {
 	CHANNEL_Set_Ex(ch, iVal, iFlags, 0);
 }
@@ -2000,6 +2200,9 @@ void CHANNEL_Toggle(int ch) {
 		addLogAdv(LOG_ERROR, LOG_FEATURE_GENERAL, "CHANNEL_Toggle: Channel index %i is out of range <0,%i)", ch, CHANNEL_MAX);
 		return;
 	}
+#if PLATFORM_OPL1000
+	if (!opl_channel_lock()) return;
+#endif
 	prev = g_channelValues[ch];
 	if (g_channelValues[ch] == 0)
 		g_channelValues[ch] = CHANNEL_FindMaxValueForChannel(ch);
@@ -2007,6 +2210,9 @@ void CHANNEL_Toggle(int ch) {
 		g_channelValues[ch] = 0;
 
 	Channel_OnChanged(ch, prev, 0);
+#if PLATFORM_OPL1000
+	OPL_UnlockCommand();
+#endif
 }
 int CHANNEL_HasChannelPinWithRoleOrRole(int ch, int iorType, int iorType2) {
 	int i;
@@ -2101,6 +2307,10 @@ bool CHANNEL_IsPowerRelayChannel(int ch) {
 }
 bool CHANNEL_ShouldBePublished(int ch) {
 	int i;
+#if PLATFORM_OPL1000
+	// This profile drives raw PWM directly without the RGB light driver.
+	if (h_isChannelPWM(ch)) return true;
+#endif
 	for (i = 0; i < PLATFORM_GPIO_MAX; i++) {
 		int role = g_cfg.pins.roles[i];
 

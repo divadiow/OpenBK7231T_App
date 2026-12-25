@@ -1804,6 +1804,10 @@ void PIN_SetPinRoleForPinIndex(int index, int role);
 // OPL1000 pin-role whitelist used by configuration APIs and PIN_SetupPins.
 int PIN_OPLRoleAllowed(int index, int role);
 int PIN_OPLApply(int pin, int role, int channel, int second);
+int PIN_OPL_PWM_PendingCount(void);
+int PIN_OPL_PWM_ChannelPending(int channel);
+void PIN_OPL_PWM_RetryTick(void);
+void PIN_OPL_PWM_ChannelChanged(int index);
 #endif
 void PIN_SetPinChannelForPinIndex(int index, int ch);
 void PIN_SetPinChannel2ForPinIndex(int index, int ch);

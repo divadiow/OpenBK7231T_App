@@ -8,6 +8,8 @@
 
 extern int g_cfg_pendingChanges;
 #if PLATFORM_OPL1000
+bool OPL_LockCommand(void);
+void OPL_UnlockCommand(void);
 bool OPL_BeginEdit(void);
 void OPL_EndEdit(void);
 #endif

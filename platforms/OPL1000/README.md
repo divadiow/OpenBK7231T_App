@@ -13,16 +13,27 @@ included. Do not use on a connected load before checking output polarity.
 Before installing, back up the full flash and check the proposed config
 area with the read-only inspector described in [OTA.md](OTA.md). This
 profile requires a verified 1 MiB map and uses three sectors starting at
-0xb0000. It does not migrate older settings at 0x90000. Raw installations
-need a different wired bootstrap for future dual-slot upgrades. OTA is off.
+0xb0000. It does not migrate older settings at 0x90000. Use _WIRED.bin once at zero and _OTA.ota for subsequent Config → OTA
+updates. See [OTA.md](OTA.md) for installation, end markers, recovery and
+test limits. A non-starting upgrade requires wired recovery.
 
 Discovery announces a switch per relay, a 0-100 number per raw PWM
 and a binary sensor per digital input. Use letters, digits, underscores,
 dots and hyphens for client ID and discovery prefix. The automatic birth
 subscription uses homeassistant/status. Discovery follows required SUBACKs
 and the acknowledged online publication. It sends one entity per second,
-then requests channel refresh. Remove obsolete retained entities at the
-broker when changing roles or device identity.
+then requests channel refresh. Discovery retires known obsolete topics on a new scan within the same
+boot. Run discovery again after a role or identity change. Cleanup is
+best effort because a queued MQTT message can still be lost. Check retained
+entities manually after reboots, connection loss or broker changes.
+
+PWM outputs use raw 0–100 controls. If the SDK rejects a duty update, the
+requested value remains visible with a pending warning. Retries use the
+latest value and back off to one attempt per 31 seconds per output, with
+at most one hardware retry per tick across all pins. Publication waits for
+the outputs on that channel to recover. SDK acceptance cannot verify the
+electrical waveform. MQTT polling suspends the session during an OTA
+upload and resumes normal connection handling after an abort.
 
 ## Build
 
@@ -45,9 +56,8 @@ The expected 786432-byte image has SHA-256
 
 The root make OpenOPL1000 target also builds the
 firmware. Clean the platform build directory when changing toolchains or flags.
-The combined binary is a cold-boot patch for offset zero. It contains two HW
-records, two M3 records and two M0 records. Preserve the rest of the flash,
-including device-specific data. Never use a generic OTA uploader for this file.
+The internal .ptch file is a build intermediate. Both deliverables include
+the same two hardware records, two M3 records and two M0 records.
 
 ## First setup and recovery
 
@@ -77,8 +87,8 @@ Existing v72 FIM settings can override defaults.
 
 * Reserve IO0/1 and flash pins. Check board wiring before using IO16/17
   or debug pins IO20/21. PWM0 through PWM5 map to IO23 down to IO18.
-* No SoftAP, OTA writes, BLE, ADC, TuyaMCU, TLS or filesystem in this profile.
-  The HTTP request budget is 1150 bytes including headers and body. Use
+* No SoftAP, BLE, ADC, TuyaMCU, TLS or filesystem in this profile.
+  Except for the streamed OTA body, the HTTP request budget is 1150 bytes including headers and body. Use
   Content-Length. MQTT commands accept up to 127 topic bytes and 2047 data bytes. Chunked requests and oversized frames are rejected.
 * Check cold and warm resets, blank FIM, missing AP, DHCP timeout, broker
   outage and recovery. Exercise concurrent HTTP, MQTT and GPIO, repeat saves,

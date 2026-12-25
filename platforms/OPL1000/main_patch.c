@@ -20,6 +20,10 @@
 
 static E_IO01_UART_MODE s_io01UartMode;
 
+const char oplIdentity[32] __attribute__((section(".opl_identity"), used)) =
+    "OBK2A2I1" USER_SW_VER;
+_Static_assert(sizeof("OBK2A2I1" USER_SW_VER) <= sizeof(oplIdentity), "Build ID too long");
+
 #define OPENOPL1000_SHM_CODE __attribute__((section(".shm_text"), noinline, used, long_call))
 
 #ifndef OPENOPL1000_BOOT_TRACE

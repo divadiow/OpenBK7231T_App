@@ -25,6 +25,9 @@ SECTIONS
     .entry ORIGIN(IRAM1) :
     {
         KEEP(*(ENTRY_POINT))
+        /* Fixed offset in M3 record for the running-build cross-check. */
+        . = ORIGIN(IRAM1) + 192;
+        KEEP(*(.opl_identity))
     } > IRAM1
 
     .shm_region ORIGIN(SHM) :

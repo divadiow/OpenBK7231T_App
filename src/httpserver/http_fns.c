@@ -243,7 +243,11 @@ int http_fn_index(http_request_t* request) {
 	const char* inputName;
 	int channelType;
 
+#if PLATFORM_OPL1000
+	bRawPWMs = 1;
+#else
 	bRawPWMs = CFG_HasFlag(OBK_FLAG_LED_RAWCHANNELSMODE);
+#endif
 	bForceShowRGBCW = CFG_HasFlag(OBK_FLAG_LED_FORCESHOWRGBCWCONTROLLER);
 	bForceShowRGB = CFG_HasFlag(OBK_FLAG_LED_FORCE_MODE_RGB);
 
@@ -358,6 +362,10 @@ int http_fn_index(http_request_t* request) {
 			hprintf255(request, "<h3>Changed channel %s to %i!</h3>", CHANNEL_GetLabel(j), newSetValue);
 			CHANNEL_Set(j, newSetValue, 1);
 		}
+#if PLATFORM_OPL1000
+		if (PIN_OPL_PWM_PendingCount())
+			poststr(request, "<h4>PWM update pending. Displayed values are requested levels.</h4>");
+#endif
 		if (http_getArg(request->url, "restart", tmpA, sizeof(tmpA))) {
 			poststr(request, "<h5> Module will restart soon</h5>");
 			RESET_ScheduleModuleReset(3);
@@ -3914,7 +3922,17 @@ int http_fn_ota_exec(http_request_t* request) {
 int http_fn_ota(http_request_t* request) {
 	http_setup(request, httpMimeTypeHTML);
 	http_html_start(request, "OTA system");
-#ifndef OBK_OTA_EXTENSION
+#if PLATFORM_OPL1000
+	poststr(request, "<p>OPL1000 A2 internal PMU. Select the OpenBeken _OTA.ota file. "
+		"Keep power on. Failed boots require wired recovery.</p>"
+		"<input type=file id=fw accept=.ota><button id=go>Install update</button><p id=msg></p>"
+		"<script>go.onclick=async()=>{let f=fw.files[0];if(!f||!f.name.endsWith('_OTA.ota'))"
+		"return msg.textContent='Select an _OTA.ota file';"
+		"if(!confirm('Install '+f.name+' and restart?'))return;go.disabled=true;"
+		"msg.textContent='Uploading and verifying...';try{let r=await fetch('/api/ota',{method:'POST',body:f});"
+		"msg.textContent=await r.text();if(r.ok)setTimeout(()=>location.href='/',15000);else go.disabled=false}"
+		"catch(e){msg.textContent='Connection lost. Check device before retrying.'}}</script>");
+#elif !defined(OBK_OTA_EXTENSION)
 	poststr(request, "<h3>Sorry, OTA update not implemented for " DEVICENAME_PREFIX_FULL " </h3>");
 #else
 	poststr(request, "<p>It's recommended to use the OTA option in the Web Application, where you can easily drag and drop files.<br><br>If you have an HTTP server providing the OTA file, you may enter the URL below. "
