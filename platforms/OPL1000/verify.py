@@ -50,7 +50,7 @@ def verify(image, elf, sdk):
     require("004164a0 T __Patch_EntryPoint" in symbols, "entry moved")
     for symbol in ("Main_AppInit_patch", "g_cfg", "mqtt_rx_buffer", "g_opl1000_http_req"):
         require(symbol in symbols, "missing " + symbol)
-    return {"target": "OPL1000 A2", "hardware_tested": False,
+    return {"target": "OPL1000 A2", "power": "internal PMU", "rom": "A2 r3447", "hardware_tested": False,
             "profile": ["STA", "serial setup", "HTTP", "REST", "MQTT", "HA discovery", "GPIO", "PWM", "FIM"],
             "excluded": ["OTA writes", "SoftAP", "ADC", "TuyaMCU", "TLS"],
             "image_bytes": image.stat().st_size, "sha256": hashlib.sha256(image.read_bytes()).hexdigest(),

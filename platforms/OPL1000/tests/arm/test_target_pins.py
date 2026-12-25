@@ -13,7 +13,26 @@ from unicorn.arm_const import (UC_ARM_REG_LR, UC_ARM_REG_PC, UC_ARM_REG_R0,
                                UC_ARM_REG_SP)
 
 ELF = os.environ.get("OPL1000_ELF")
-ROM = os.environ.get("OPL1000_ROM", "")
+ROM = os.environ.get("OPL1000_ROM") or os.environ.get("OPL1000_ROM_AXF")
+
+
+def rom_bytes(path):
+    """Read an A2 dump or the identical ROM load segment in the pinned SDK."""
+    with open(path, "rb") as stream:
+        image = stream.read()
+    if image.startswith(b"\x7fELF\x01\x01"):
+        phoff, = struct.unpack_from("<I", image, 28)
+        stride, count = struct.unpack_from("<HH", image, 42)
+        for i in range(count):
+            kind, offset, vaddr, paddr, size = struct.unpack_from("<5I", image, phoff + i*stride)
+            if kind == 1 and vaddr == paddr == 0 and size == 784696:
+                image = image[offset:offset+size].ljust(0xc0000, b"\xff")
+                break
+    expected = "9558283ac5d1a794183e4be94e8e8ce9bd5f7b5398eaf02704f955ed0878007f"
+    if hashlib.sha256(image).hexdigest() != expected:
+        raise ValueError("unexpected OPL1000 A2 r3447 ROM")
+    return image
+
 NM = os.environ.get("ARM_NONE_EABI_NM", shutil.which("arm-none-eabi-nm"))
 RETURN = 0x1000F000
 STUBS = {"Hal_Pin_ConfigSet": 0x10000100,
@@ -62,11 +81,7 @@ class TargetImage(unittest.TestCase):
         cls.uc = Uc(UC_ARCH_ARM, UC_MODE_THUMB)
         if ROM:
             cls.uc.mem_map(0, 0x000C0000)
-            with open(ROM, "rb") as stream:
-                rom = stream.read()
-                if hashlib.sha256(rom).hexdigest() != "9558283ac5d1a794183e4be94e8e8ce9bd5f7b5398eaf02704f955ed0878007f":
-                    raise ValueError("unexpected M3 ROM")
-                cls.uc.mem_write(0, rom)
+            cls.uc.mem_write(0, rom_bytes(ROM))
         cls.uc.mem_map(0x00400000, 0x00100000)
         cls.uc.mem_map(0x80000000, 0x00010000)
         cls.uc.mem_map(0x10000000, 0x00010000)

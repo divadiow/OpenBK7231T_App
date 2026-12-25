@@ -1,5 +1,9 @@
 # OpenOPL1000 A2 evaluation firmware
 
+**Internal PMU boards only.** The SDK FW_Pack README assigns opl1000_m0.bin
+to the internal PMU. External LDO boards require a different M0 binary.
+Verify the power configuration and at least 1 MiB of flash before testing.
+
 This experimental OpenBeken target needs a physical A2 test. The patch starts
 the normal Main_Init and quick tick, uses the SDK station stack, and serves
 one HTTP client at a time. MQTT and Home Assistant discovery are enabled.
@@ -17,9 +21,11 @@ Run the following from the repository root.
 This checks out the pinned SDK, runs sanitizer and packaging tests, builds
 and verifies the binary and puts it beside the ELF, map, manifest, tests and
 hashes in output/opl1000. A second build checks that the firmware bytes
-are unchanged under a different SDK path. Five extended Thumb tests require
-the local DW2 M3 dump. Set OPL1000_ROM to its absolute path before running
-ci.sh to include these tests. The dump is never distributed in artifacts.
+are unchanged under a different SDK path. CI runs the Thumb tests with
+the A2 r3447 ROM load segment from the SDK AXF file. Its 784696 bytes
+match the DW2 M3 mask ROM dump, followed there by 1736 bytes of 0xff.
+To cross-check a local dump set OPL1000_ROM to its path before running
+ci.sh. Neither the AXF nor the dump is included in the artifact.
 The expected 786432-byte image has SHA-256
 9558283ac5d1a794183e4be94e8e8ce9bd5f7b5398eaf02704f955ed0878007f.
 
