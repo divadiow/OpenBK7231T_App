@@ -1800,6 +1800,11 @@ int PIN_GetPinChannel2ForPinIndex(int index);
 int PIN_FindPinIndexForRole(int role, int defaultIndexToReturnIfNotFound);
 const char* PIN_GetPinNameAlias(int index);
 void PIN_SetPinRoleForPinIndex(int index, int role);
+#if PLATFORM_OPL1000
+// OPL1000 pin-role whitelist used by configuration APIs and PIN_SetupPins.
+int PIN_OPLRoleAllowed(int index, int role);
+int PIN_OPLApply(int pin, int role, int channel, int second);
+#endif
 void PIN_SetPinChannelForPinIndex(int index, int ch);
 void PIN_SetPinChannel2ForPinIndex(int index, int ch);
 void CHANNEL_Toggle(int ch);

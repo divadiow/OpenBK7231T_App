@@ -17,6 +17,8 @@ static uint32_t s_outputMask;
 static uint32_t s_pwmMask;
 static uint32_t s_pwmFreq[6];
 static uint8_t s_pwmDuty[6];
+static uint8_t s_pwmInactiveLevel[6];
+static uint32_t s_pwmPendingMask;
 static uint8_t s_pwmInitDone;
 
 static int OpenOPL1000_PinValid(int index)
@@ -26,7 +28,7 @@ static int OpenOPL1000_PinValid(int index)
 
 static int OpenOPL1000_PinGpioCapable(int index)
 {
-    return (index >= 2 && index <= 11) || (index >= 16 && index <= 23);
+    return (index >= 2 && index <= 11) || index == 18 || index == 19 || index == 22 || index == 23;
 }
 
 static E_GpioIdx_t OpenOPL1000_PinToGpio(int index)
@@ -175,35 +177,64 @@ void HAL_PIN_PWM_Stop(int index)
     int pwmIndex = PIN_GetPWMIndexForPinIndex(index);
     uint8_t pwmMask = OpenOPL1000_PinToPwmMask(index);
 
-    if (pwmIndex < 0) return;
+    if (pwmIndex < 0 || !OpenOPL1000_PinGpioCapable(index)) return;
 
     OpenOPL1000_PWM_InitOnce();
     Hal_Pwm_Disable(pwmMask);
     s_pwmMask &= ~((uint32_t)pwmMask);
+    s_pwmPendingMask &= ~((uint32_t)pwmMask);
     s_pwmFreq[pwmIndex] = 0;
     s_pwmDuty[pwmIndex] = 0;
-    s_outputMask &= ~(1u << index);
-    Hal_Pin_ConfigSet((uint8_t)index, PIN_TYPE_GPIO_OUTPUT_LOW, PIN_DRIVING_FLOAT);
+    s_outputMask |= (1u << index);
+    Hal_Pin_ConfigSet((uint8_t)index,
+                      s_pwmInactiveLevel[pwmIndex] ? PIN_TYPE_GPIO_OUTPUT_HIGH : PIN_TYPE_GPIO_OUTPUT_LOW,
+                      PIN_DRIVING_FLOAT);
 }
 
 void HAL_PIN_PWM_Start(int index, int freq)
 {
     int pwmIndex = PIN_GetPWMIndexForPinIndex(index);
+    if (pwmIndex < 0 || !OpenOPL1000_PinGpioCapable(index)) return;
+    (void)HAL_PIN_PWM_StartInitial(index, freq, s_pwmDuty[pwmIndex],
+                                   s_pwmInactiveLevel[pwmIndex]);
+}
+
+int HAL_PIN_PWM_StartInitial(int index, int freq, float value, int inactiveLevel)
+{
+    int pwmIndex = PIN_GetPWMIndexForPinIndex(index);
     uint8_t pwmMask = OpenOPL1000_PinToPwmMask(index);
     E_PIN_TYPE pwmType = OpenOPL1000_PinToPwmType(index);
+    uint8_t duty;
 
-    if (pwmIndex < 0) return;
+    if (pwmIndex < 0 || !OpenOPL1000_PinGpioCapable(index)) return 0;
     if (freq <= 0) freq = 1000;
+    if (!(value >= 0)) value = 0;
+    if (value > 100) value = 100;
+    duty = (uint8_t)(value + 0.5f);
 
+    if ((s_pwmMask & (uint32_t)pwmMask) != 0)
+        Hal_Pwm_Disable(pwmMask);
+    s_pwmMask &= ~((uint32_t)pwmMask);
+    s_pwmFreq[pwmIndex] = 0;
+    s_pwmDuty[pwmIndex] = 0;
+    s_pwmInactiveLevel[pwmIndex] = inactiveLevel ? 1 : 0;
+    s_pwmFreq[pwmIndex] = (uint32_t)freq;
+    s_pwmPendingMask |= (uint32_t)pwmMask;
+
+    /* Establish the inactive level before any PWM setup can fail. */
+    HAL_PIN_Setup_Output_Initial(index, inactiveLevel);
     OpenOPL1000_PWM_InitOnce();
-    if (Hal_Pwm_SimpleConfigSet(pwmMask, s_pwmDuty[pwmIndex], (uint32_t)freq) != HAL_PWM_RET_PASS)
-        return;
+    if (Hal_Pwm_SimpleConfigSet(pwmMask, duty, (uint32_t)freq) != HAL_PWM_RET_PASS)
+        return 0;
+
     Hal_Pin_ConfigSet((uint8_t)index, pwmType, PIN_DRIVING_FLOAT);
     Hal_Pwm_Enable(pwmMask);
-
+    s_pwmDuty[pwmIndex] = duty;
     s_pwmFreq[pwmIndex] = (uint32_t)freq;
     s_pwmMask |= (uint32_t)pwmMask;
+    s_pwmPendingMask &= ~((uint32_t)pwmMask);
     s_outputMask &= ~(1u << index);
+    return 1;
 }
 
 void HAL_PIN_PWM_Update(int index, float value)
@@ -213,28 +244,37 @@ void HAL_PIN_PWM_Update(int index, float value)
     uint8_t duty;
     uint32_t freq;
 
-    if (pwmIndex < 0) return;
+    if (pwmIndex < 0 || !OpenOPL1000_PinGpioCapable(index)) return;
     if (!(value >= 0)) value = 0;
     if (value > 100) value = 100;
 
     duty = (uint8_t)(value + 0.5f); /* SDK expects percent */
     freq = s_pwmFreq[pwmIndex] ? s_pwmFreq[pwmIndex] : 1000;
 
+    if ((s_pwmMask & (uint32_t)pwmMask) == 0 &&
+        (s_pwmPendingMask & (uint32_t)pwmMask) == 0) return;
+
     OpenOPL1000_PWM_InitOnce();
     if (Hal_Pwm_SimpleConfigSet(pwmMask, duty, freq) != HAL_PWM_RET_PASS) return;
-    s_pwmDuty[pwmIndex] = duty;
     if ((s_pwmMask & (uint32_t)pwmMask) == 0)
     {
         Hal_Pin_ConfigSet((uint8_t)index, OpenOPL1000_PinToPwmType(index), PIN_DRIVING_FLOAT);
         Hal_Pwm_Enable(pwmMask);
-        s_pwmFreq[pwmIndex] = freq;
         s_pwmMask |= (uint32_t)pwmMask;
+        s_pwmPendingMask &= ~((uint32_t)pwmMask);
+        s_outputMask &= ~(1u << index);
     }
+    s_pwmDuty[pwmIndex] = duty;
 }
 
 int HAL_PIN_CanThisPinBePWM(int index)
 {
-    return PIN_GetPWMIndexForPinIndex(index) >= 0;
+    return PIN_GetPWMIndexForPinIndex(index) >= 0 && OpenOPL1000_PinGpioCapable(index);
+}
+
+int HAL_PIN_CanThisPinBeGPIO(int index)
+{
+    return OpenOPL1000_PinGpioCapable(index);
 }
 
 const char *HAL_PIN_GetPinNameAlias(int index)
@@ -247,8 +287,8 @@ int HAL_PIN_Find(const char *name)
 {
     int pin;
     if (name == 0) return -1;
-    if (sscanf(name, "IO%d", &pin) == 1 && OpenOPL1000_PinValid(pin)) return pin;
-    if (sscanf(name, "P%d", &pin) == 1 && OpenOPL1000_PinValid(pin)) return pin;
+    if (sscanf(name, "IO%d", &pin) == 1 && OpenOPL1000_PinGpioCapable(pin)) return pin;
+    if (sscanf(name, "P%d", &pin) == 1 && OpenOPL1000_PinGpioCapable(pin)) return pin;
     return -1;
 }
 
@@ -266,7 +306,7 @@ void HAL_DetachInterrupt(int pinIndex)
 
 unsigned int HAL_GetGPIOPin(int index)
 {
-    return OpenOPL1000_PinValid(index) ? (unsigned int)index : 0;
+    return OpenOPL1000_PinGpioCapable(index) ? (unsigned int)index : 0;
 }
 
 #endif

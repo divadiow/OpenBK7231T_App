@@ -405,6 +405,17 @@ void PIN_TriggerPoll() {
 void PIN_SetupPins() {
 	int i;
 	for (i = 0; i < PLATFORM_GPIO_MAX; i++) {
+#if PLATFORM_OPL1000
+		int storedRole = g_cfg.pins.roles[i];
+		if (!PIN_OPLRoleAllowed(i, storedRole)) {
+			addLogAdv(LOG_ERROR, LOG_FEATURE_CFG,
+				"PIN_SetupPins: unsupported stored role %i on OPL1000 pin %i; restoring None.", storedRole, i);
+			g_cfg.pins.roles[i] = IOR_None;
+			g_cfg_pendingChanges++;
+			if (HAL_PIN_CanThisPinBeGPIO(i))
+				HAL_PIN_Setup_Input(i);
+		}
+#endif
 		PIN_SetPinRoleForPinIndex(i, g_cfg.pins.roles[i]);
 	}
 
@@ -979,6 +990,90 @@ void PIN_ApplyCounterDeltas() {
 
 
 
+#if PLATFORM_OPL1000
+/* Call after validating the whole edit. Missing fields are -1. */
+int PIN_OPLApply(int pin, int role, int channel, int second) {
+	int current = PIN_GetPinRoleForPinIndex(pin);
+	int changed = 0;
+	if (channel >= 0 && channel != PIN_GetPinChannelForPinIndex(pin)) {
+		PIN_SetPinChannelForPinIndex(pin, channel);
+		changed++;
+	}
+	if (role < 0) role = current;
+	if (current != role || (changed && role != IOR_None)) {
+		PIN_SetPinRoleForPinIndex(pin, role);
+		changed += current != role;
+	}
+	if (second >= 0 && second != PIN_GetPinChannel2ForPinIndex(pin)) {
+		PIN_SetPinChannel2ForPinIndex(pin, second);
+		changed++;
+	}
+	return changed;
+}
+
+int PIN_OPLRoleAllowed(int index, int role) {
+	if (index < 0 || index >= PLATFORM_GPIO_MAX || role < IOR_None || role >= IOR_Total_Options)
+		return 0;
+	if (role == IOR_None)
+		return 1;
+	if (!HAL_PIN_CanThisPinBeGPIO(index))
+		return 0;
+
+	/* IO16/17 can be flash IO; IO20/21 are M3 ICE debug pins. No opt-in exists yet. */
+	if (index == 16 || index == 17 || index == 20 || index == 21)
+		return 0;
+	if (role == IOR_PWM || role == IOR_PWM_n ||
+		role == IOR_PWM_ScriptOnly || role == IOR_PWM_ScriptOnly_n)
+		return HAL_PIN_CanThisPinBePWM(index);
+
+	switch (role) {
+	case IOR_Relay:
+	case IOR_Relay_n:
+	case IOR_BAT_Relay:
+	case IOR_BAT_Relay_n:
+	case IOR_LED:
+	case IOR_LED_n:
+	case IOR_LED_WIFI:
+	case IOR_LED_WIFI_n:
+	case IOR_Button:
+	case IOR_Button_n:
+	case IOR_Button_pd:
+	case IOR_Button_pd_n:
+	case IOR_Button_ToggleAll:
+	case IOR_Button_ToggleAll_n:
+	case IOR_Button_ScriptOnly:
+	case IOR_Button_ScriptOnly_n:
+#if ENABLE_LED_BASIC
+	case IOR_Button_NextColor:
+	case IOR_Button_NextColor_n:
+	case IOR_Button_NextDimmer:
+	case IOR_Button_NextDimmer_n:
+	case IOR_Button_NextTemperature:
+	case IOR_Button_NextTemperature_n:
+	case IOR_SmartButtonForLEDs:
+	case IOR_SmartButtonForLEDs_n:
+#endif
+	case IOR_DigitalInput:
+	case IOR_DigitalInput_n:
+	case IOR_DigitalInput_NoPup:
+	case IOR_DigitalInput_NoPup_n:
+	case IOR_DoorSensorWithDeepSleep:
+	case IOR_DoorSensorWithDeepSleep_pd:
+	case IOR_DoorSensorWithDeepSleep_NoPup:
+	case IOR_ToggleChannelOnToggle:
+	case IOR_ToggleChannelOnToggle_pd:
+		return 1;
+#if ENABLE_DRIVER_SHUTTERS
+	case IOR_Button_ShutterUp:
+	case IOR_Button_ShutterDown:
+		return 1;
+#endif
+	default:
+		return 0;
+	}
+}
+#endif
+
 void PIN_SetPinRoleForPinIndex(int index, int role) {
 	bool bDHTChange = false;
 	bool bSampleInitialState = false;
@@ -987,6 +1082,15 @@ void PIN_SetPinRoleForPinIndex(int index, int role) {
 		addLogAdv(LOG_ERROR, LOG_FEATURE_CFG, "PIN_SetPinRoleForPinIndex: Pin index %i out of range <0,%i).", index, PLATFORM_GPIO_MAX);
 		return;
 	}
+#if PLATFORM_OPL1000
+	if (!PIN_OPLRoleAllowed(index, role)) {
+		addLogAdv(LOG_ERROR, LOG_FEATURE_CFG,
+			"PIN_SetPinRoleForPinIndex: role %i unsupported on OPL1000 pin %i; keeping current role.", role, index);
+		if (g_enable_pins)
+			return;
+		role = IOR_None;
+	}
+#endif
 #if 0
 	if (index == PIN_UART1_RXD) {
 		// default role to None in order to fix broken config
@@ -1043,7 +1147,17 @@ void PIN_SetPinRoleForPinIndex(int index, int role) {
 		case IOR_Relay_n:
 		case IOR_LED_WIFI:
 		case IOR_LED_WIFI_n:
+#if PLATFORM_OPL1000
+			/* Never leave a removed relay energized. Keep driving inactive
+			 * until the next role takes over. Preserve same-role remaps. */
+			if (g_cfg.pins.roles[index] != role) {
+				int old = g_cfg.pins.roles[index];
+				HAL_PIN_SetOutputValue(index, old == IOR_LED_n || old == IOR_LED_WIFI_n ||
+					old == IOR_Relay_n || old == IOR_BAT_Relay_n);
+			}
+#else
 			// TODO: disable?
+#endif
 			break;
 			// Disable PWM for previous pin role
 		case IOR_PWM_n:
@@ -1281,7 +1395,11 @@ void PIN_SetPinRoleForPinIndex(int index, int role) {
 		case IOR_LED_WIFI:
 		case IOR_LED_WIFI_n:
 		{
+#if PLATFORM_OPL1000
+			HAL_PIN_Setup_Output_Initial(index, role == IOR_LED_WIFI_n);
+#else
 			HAL_PIN_Setup_Output(index);
+#endif
 		}
 		break;
 		case IOR_BAT_ADC:
@@ -1322,15 +1440,24 @@ void PIN_SetPinRoleForPinIndex(int index, int role) {
 			if (CFG_HasFlag(OBK_FLAG_SLOW_PWM))
 				useFreq = PWM_FREQUENCY_SLOW;
 
-			HAL_PIN_PWM_Start(index, useFreq);
-
-			if (role == IOR_PWM_n
-				|| role == IOR_PWM_ScriptOnly_n) {
-				// inversed PWM
+			if (role == IOR_PWM_n || role == IOR_PWM_ScriptOnly_n) {
+				// Compute physical duty before muxing/enabling the PWM output.
+#if PLATFORM_OPL1000
+				if (!HAL_PIN_PWM_StartInitial(index, useFreq, 100.0f - channelValue, 1))
+					addLogAdv(LOG_ERROR, LOG_FEATURE_CFG, "PWM start failed for pin %i at %i Hz; pin held high.", index, useFreq);
+#else
+				HAL_PIN_PWM_Start(index, useFreq);
 				HAL_PIN_PWM_Update(index, 100.0f - channelValue);
+#endif
 			}
 			else {
+#if PLATFORM_OPL1000
+				if (!HAL_PIN_PWM_StartInitial(index, useFreq, channelValue, 0))
+					addLogAdv(LOG_ERROR, LOG_FEATURE_CFG, "PWM start failed for pin %i at %i Hz; pin held low.", index, useFreq);
+#else
+				HAL_PIN_PWM_Start(index, useFreq);
 				HAL_PIN_PWM_Update(index, channelValue);
+#endif
 			}
 		}
 		break;

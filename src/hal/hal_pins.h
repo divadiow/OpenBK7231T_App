@@ -11,6 +11,11 @@ void HAL_PIN_Setup_Output(int index);
 void HAL_PIN_Setup_Output_Initial(int index, int value);
 void HAL_PIN_PWM_Stop(int index);
 void HAL_PIN_PWM_Start(int index, int freq);
+#if PLATFORM_OPL1000
+// Start with a physical duty and leave this GPIO level selected if setup fails.
+int HAL_PIN_PWM_StartInitial(int index, int freq, float duty, int inactiveLevel);
+int HAL_PIN_CanThisPinBeGPIO(int index);
+#endif
 // Value range is 0 to 100, value is clamped
 void HAL_PIN_PWM_Update(int index, float value);
 int HAL_PIN_CanThisPinBePWM(int index);
