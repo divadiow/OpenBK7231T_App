@@ -606,7 +606,11 @@ static int getData(char* buff, int buffsize, int* tail) {
 	BaseType_t taken;
 	int count;
 	char* p;
+#if PLATFORM_OPL1000
 	if (!initialised || !logMemory.mutex)
+#else
+	if (!initialised)
+#endif
 		return 0;
 	taken = xSemaphoreTake(logMemory.mutex, 100);
 	if (taken == 0)

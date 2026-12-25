@@ -184,7 +184,9 @@ static bool MQTT_Mutex_Take(int del) {
 	if (g_mutex == 0)
 	{
 		g_mutex = xSemaphoreCreateMutex();
+#if PLATFORM_OPL1000
 		if (!g_mutex) return false;
+#endif
 	}
 	taken = xSemaphoreTake(g_mutex, del);
 	if (taken == pdTRUE) {
@@ -2440,11 +2442,13 @@ int MQTT_RunEverySecondUpdate()
 #endif
 					UNLOCK_TCPIP_CORE();
 				}
+#if PLATFORM_OPL1000
 				if (!mqtt_client) {
 					mqtt_loopsWithDisconnected = 0;
 					MQTT_Mutex_Free();
 					return 0;
 				}
+#endif
 				if (MQTT_do_connect(mqtt_client) == ERR_RTE) {
 					// silently allow retry next frame
 				}
