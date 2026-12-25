@@ -1,0 +1,23 @@
+name: OPL1000 A2 evaluation
+on:
+  push:
+    branches: [opl1000-release]
+permissions:
+  contents: read
+jobs:
+  firmware:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install ARM compiler and C library
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends gcc-arm-none-eabi=15:13.2.rel1-2 libnewlib-arm-none-eabi libnewlib-dev
+      - name: Test, build and validate the OPL1000 patch
+        run: bash platforms/OPL1000/ci.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: OpenOPL1000-A2-evaluation
+          path: output/opl1000/
+          if-no-files-found: error

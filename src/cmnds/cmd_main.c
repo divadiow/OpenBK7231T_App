@@ -15,6 +15,12 @@
 #include "../httpserver/http_tcp_server.h"
 #include "../hal/hal_generic.h"
 
+#if PLATFORM_OPL1000
+#define OPENOPL1000_SHM_DATA __attribute__((section(".shm_data"), used, aligned(4)))
+#else
+#define OPENOPL1000_SHM_DATA
+#endif
+
 int cmd_uartInitIndex = 0;
 
 
@@ -102,7 +108,7 @@ static int generateHashValue(const char* fname) {
 	return hash;
 }
 
-command_t* g_commands[HASH_SIZE] = { NULL };
+command_t* g_commands[HASH_SIZE] OPENOPL1000_SHM_DATA = { NULL };
 bool g_powersave;
 
 #if defined(PLATFORM_LN882H) || PLATFORM_LN8825
@@ -558,6 +564,7 @@ static commandResult_t CMD_Flags(const void* context, const char* cmd, const cha
 
 	return CMD_RES_OK;
 }
+#if !PLATFORM_OPL1000
 static commandResult_t CMD_HTTPOTA(const void* context, const char* cmd, const char* args, int cmdFlags) {
 
 	if (args && *args) {
@@ -573,6 +580,7 @@ static commandResult_t CMD_HTTPOTA(const void* context, const char* cmd, const c
 
 	return CMD_RES_OK;
 }
+#endif
 static commandResult_t CMD_Restart(const void* context, const char* cmd, const char* args, int cmdFlags) {
 	int delaySeconds;
 
@@ -1151,7 +1159,9 @@ void CMD_Init_Early() {
 	//cmddetail:"descr":"Starts the firmware update procedure, the argument should be a reachable HTTP server file. You can easily setup HTTP server with Xampp, or Visual Code, or Python, etc. Make sure you are using OTA file for a correct platform (getting N platform RBL on T will brick device, etc etc)",
 	//cmddetail:"fn":"CMD_HTTPOTA","file":"cmnds/cmd_main.c","requires":"",
 	//cmddetail:"examples":""}
+#if !PLATFORM_OPL1000
 	CMD_RegisterCommand("ota_http", CMD_HTTPOTA, NULL);
+#endif
 #if ENABLE_HA_DISCOVERY
 	//cmddetail:{"name":"scheduleHADiscovery","args":"[Seconds]",
 	//cmddetail:"descr":"This will schedule HA discovery, the discovery will happen with given number of seconds, but timer only counts when MQTT is connected. It will not work without MQTT online, so you must set MQTT credentials first.",
@@ -1410,7 +1420,15 @@ commandResult_t CMD_ExecuteCommandArgs(const char* cmd, const char* args, int cm
 
 	if (newCmd->handler) {
 		commandResult_t res;
+#if PLATFORM_OPL1000
+		extern bool OPL_LockCommand(void);
+		extern void OPL_UnlockCommand(void);
+		if (!OPL_LockCommand()) return CMD_RES_ERROR;
+#endif
 		res = newCmd->handler(newCmd->context, cmd, args, cmdFlags);
+#if PLATFORM_OPL1000
+		OPL_UnlockCommand();
+#endif
 		return res;
 	}
 	return CMD_RES_UNKNOWN_COMMAND;

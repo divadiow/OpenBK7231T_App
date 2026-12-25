@@ -1,0 +1,62 @@
+# OpenOPL1000 A2 evaluation firmware
+
+This experimental OpenBeken target needs a physical A2 test. The patch starts
+the normal Main_Init and quick tick, uses the SDK station stack, and serves
+one HTTP client at a time. MQTT and Home Assistant discovery are enabled.
+GPIO, buttons, relays, PWM, command processing, REST and FIM storage are
+included. Do not use on a connected load before checking output polarity.
+
+## Build
+
+Use Ubuntu 24.04 with make, Python 3, host GCC, gcc-arm-none-eabi 13.2.1,
+binutils-arm-none-eabi, libnewlib-dev and libnewlib-arm-none-eabi.
+Run the following from the repository root.
+
+    bash platforms/OPL1000/ci.sh
+
+This checks out the pinned SDK, runs sanitizer and packaging tests, builds
+and verifies the binary and puts it beside the ELF, map, manifest, tests and
+hashes in output/opl1000. The root make OpenOPL1000 target also builds the
+firmware. Clean the platform build directory when changing toolchains or flags.
+The combined binary is a cold-boot patch for offset zero. It contains two HW
+records, two M3 records and two M0 records. Preserve the rest of the flash,
+including device-specific data. Never use a generic OTA uploader for this file.
+
+## First setup and recovery
+
+Use the APS serial console on IO0 (device TX) and IO1 (device RX), 115200 8N1.
+Wait for the Setup ready message. Send one line ending in CR or LF. Use the
+following local Python snippet to encode the line without shell history.
+
+    from getpass import getpass
+    ssid = input("SSID: ").encode()
+    password = getpass("Passphrase: ").encode()
+    assert 1 <= len(ssid) <= 32 and (not password or 8 <= len(password) <= 63)
+    print("wifi", ssid.hex(), password.hex() or "-")
+
+Hex is reversible. Keep the output private. Use a trusted bench network.
+A successful save requests a reboot. Find the DHCP lease and open the device
+IP over HTTP. Configure MQTT using the configuration page and test a channel
+before requesting HA discovery. For an unavailable AP, send another wifi
+line after boot. Sending the literal line "reset CONFIRM" restores main
+configuration defaults and reboots. It does not erase the separate flash
+variables file. The console has physical access privileges and no echo.
+Existing v72 FIM settings can override defaults.
+
+## Limits and bench checks
+
+* Reserve IO0/1 and flash pins. Check board wiring before using IO16/17
+  or debug pins IO20/21. PWM0 through PWM5 map to IO23 down to IO18.
+* No SoftAP, OTA writes, BLE, ADC, TuyaMCU, TLS or filesystem in this profile.
+  The HTTP request budget is 1150 bytes including headers and body. Use
+  Content-Length. Chunked requests and oversized frames are rejected.
+* Check cold and warm resets, blank FIM, missing AP, DHCP timeout, broker
+  outage and recovery. Exercise concurrent HTTP, MQTT and GPIO, repeat saves,
+  check actual PWM duty with a scope and record periodic [mem] output.
+  Compile with OPL_DIAGNOSTICS=0 to omit the heap and stack reports.
+* The SDK heap is separate from patch RAM. Link success does not qualify
+  runtime headroom. No hardware results are claimed for this revision.
+
+The split linker, station worker, FIM layout, libc and packer derive from
+[divadiow v72](https://github.com/divadiow/OpenBK7231T_App/tree/661f7d8ce/platforms/OPL1000).
+The historical notebook there describes earlier hardware experiments.

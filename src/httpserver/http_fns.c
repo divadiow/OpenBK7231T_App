@@ -933,7 +933,7 @@ int http_fn_index(http_request_t* request) {
   // display temperature - thanks to giedriuslt
   // only in Normal mode, and if boot is not failing
 #ifndef NO_CHIP_TEMPERATURE
-	hprintf255(request, "<h5>Chip temperature: %.1f°C</h5>", g_wifi_temperature);
+	hprintf255(request, "<h5>Chip temperature: %.1fÂ°C</h5>", g_wifi_temperature);
 #endif
 
 #if ENABLE_PING_WATCHDOG
@@ -1805,10 +1805,14 @@ int http_fn_cfg_wifi(http_request_t* request) {
 <input type=\"submit\" value=\"Scan Local Networks\">\
 </form>");
 	poststr_h4(request, "Use this to disconnect from your WiFi");
+#if PLATFORM_OPL1000
+	poststr(request, "<p>OPL1000 is STA-only in the current SDK profile, so it cannot fall back to an open configuration access point. Save another SSID/password below.</p>");
+#else
 	poststr(request, "<form action=\"/cfg_wifi_set\">\
 <input type=\"hidden\" id=\"open\" name=\"open\" value=\"1\">\
 <input type=\"submit\" value=\"Convert to Open Access WiFi\" onclick=\"return confirm('Are you sure you want to switch to open access WiFi?')\">\
 </form>");
+#endif
 	poststr_h2(request, "Use this to connect to your WiFi");
 	add_label_text_field(request, "SSID", "ssid", CFG_GetWiFiSSID(), "<form action=\"/cfg_wifi_set\">");
 	add_label_password_field(request, "", "pass", CFG_GetWiFiPass(), "<br>Password<span  style=\"float:right;\"><input type=\"checkbox\" onclick=\"e=getElement('pass');if(this.checked){e.type='text'}else e.type='password'\" > enable clear text password</span>");
@@ -1884,9 +1888,13 @@ int http_fn_cfg_wifi_set(http_request_t* request) {
 	http_setup(request, httpMimeTypeHTML);
 	http_html_start(request, "Saving Wifi");
 	if (http_getArg(request->url, "open", tmpA, sizeof(tmpA))) {
+#if PLATFORM_OPL1000
+		poststr(request, "OPL1000 does not support SoftAP/open access point mode. Saved WiFi credentials were not changed.");
+#else
 		bChanged |= CFG_SetWiFiSSID("");
 		bChanged |= CFG_SetWiFiPass("");
 		poststr(request, "WiFi mode set: open access point.");
+#endif
 	}
 	else {
 		if (http_getArg(request->url, "ssid", tmpA, sizeof(tmpA))) {
@@ -3111,7 +3119,9 @@ int http_fn_cfg(http_request_t* request) {
 #if (ENABLE_DRIVER_DS1820_FULL)
 	postFormAction(request, "cfg_ds18b20", "Configure DS18B20 Sensors");
 #endif
+#if ENABLE_HTTP_MQTT
 	postFormAction(request, "cfg_mqtt", "Configure MQTT");
+#endif
 #if ENABLE_HTTP_NAMES
 	postFormAction(request, "cfg_name", "Configure Names");
 #endif
@@ -3127,7 +3137,9 @@ int http_fn_cfg(http_request_t* request) {
 #if ENABLE_HA_DISCOVERY
 	postFormAction(request, "ha_cfg", "Home Assistant Configuration");
 #endif
+#if ENABLE_HTTP_OTA
 	postFormAction(request, "ota", "OTA (update software by WiFi)");
+#endif
 	postFormAction(request, "cmd_tool", "Execute Custom Command");
 #if ENABLE_HTTP_STARTUP
 	postFormAction(request, "startup_command", "Change Startup Command Text");
@@ -3667,6 +3679,7 @@ int http_fn_cfg_dgr(http_request_t* request) {
 }
 #endif
 
+#if ENABLE_HTTP_OTA
 int OTA_RequestDownloadFromHTTP(const char* s) {
 #if PLATFORM_BEKEN || PLATFORM_ARMINO || PLATFORM_MT7687
 	return otarequest(s);
@@ -3789,6 +3802,7 @@ int http_fn_ota(http_request_t* request) {
 	poststr(request, NULL);
 	return 0;
 }
+#endif
 
 int http_fn_other(http_request_t* request) {
 	http_setup(request, httpMimeTypeHTML);

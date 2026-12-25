@@ -35,6 +35,7 @@
 #define ENABLE_HTTP_STARTUP						1
 #define ENABLE_HTTP_PING						1
 #define ENABLE_PING_WATCHDOG					1
+#define ENABLE_HTTP_OTA							1
 #define ENABLE_LED_BASIC						1
 
 // for debugging: Enable logging startup to LFS (only if LFS is present)
@@ -83,6 +84,23 @@
 #define ENABLE_DRIVER_BATTERY					1
 //#define ENABLE_DRIVER_IRREMOTEESP				1
 #endif
+
+#elif PLATFORM_OPL1000
+
+#define ENABLE_MQTT                             1
+#define ENABLE_HA_DISCOVERY                     1
+#undef ENABLE_PING_WATCHDOG
+#define NO_CHIP_TEMPERATURE                     1
+#define NEW_TCP_SERVER                          1
+#define ENABLE_EXPAND_CONSTANT                  1
+#define OBK_DISABLE_ALL_DRIVERS                 1
+#if !ENABLE_MQTT
+#undef ENABLE_HTTP_MQTT
+#endif
+#undef ENABLE_LED_BASIC
+#undef ENABLE_HTTP_MAC
+#undef ENABLE_HTTP_OTA
+#undef ENABLE_HTTP_PING
 
 #elif PLATFORM_W600
 

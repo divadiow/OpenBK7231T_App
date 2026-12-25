@@ -672,7 +672,30 @@ void setupAllWB2SPinsAsButtons()
 // supply length
 int postany(http_request_t *request, const char *str, int len)
 {
-#if PLATFORM_BL602 || PLATFORM_BEKEN_NEW || PLATFORM_RTL8720D
+#if PLATFORM_OPL1000
+	extern int OPL_SendResponse(int, const void *, size_t);
+	if (request->fd < 0 || len < 0) return -1;
+	if (!request->fd && !str) return request->replylen;
+	while (len > 0 || !str) {
+		if (!str || request->replylen == request->replymaxlen) {
+			if (OPL_SendResponse(request->fd, request->reply, request->replylen)) {
+				request->fd = -1; /* listener still owns the original fd */
+				request->replylen = 0;
+				return -1;
+			}
+			request->replylen = 0;
+			if (!str) break;
+		}
+		int n = request->replymaxlen - request->replylen;
+		if (n > len) n = len;
+		if (n <= 0) return -1;
+		memcpy(request->reply + request->replylen, str, n);
+		request->replylen += n;
+		str += n;
+		len -= n;
+	}
+	return request->replylen;
+#elif PLATFORM_BL602 || PLATFORM_BEKEN_NEW || PLATFORM_RTL8720D
 	send(request->fd, str, len, 0);
 	return 0;
 #else
@@ -1040,10 +1063,12 @@ int HTTP_ProcessPacket(http_request_t *request)
 		return http_fn_cfg_ping(request);
 #endif
 
+#if ENABLE_HTTP_OTA
 	if (http_checkUrlBase(urlStr, "ota"))
 		return http_fn_ota(request);
 	if (http_checkUrlBase(urlStr, "ota_exec"))
 		return http_fn_ota_exec(request);
+#endif
 	if (http_checkUrlBase(urlStr, "cm"))
 		return http_fn_cm(request);
 

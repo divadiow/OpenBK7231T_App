@@ -3,6 +3,7 @@ on:
   push:
     branches:
       - '**'
+      - '!opl1000-release'
   pull_request:
     branches: 
       - '**'

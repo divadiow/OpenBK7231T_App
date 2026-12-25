@@ -20,7 +20,7 @@
 #ifndef WINDOWS
 #include <lwip/dns.h>
 #endif
-#if PLATFORM_ESPIDF
+#if PLATFORM_ESPIDF || PLATFORM_OPL1000
 #include <lwip/tcpip.h>
 #endif
 
@@ -171,7 +171,7 @@ int getLenData(int *len, unsigned char *data, int maxlen){
 }
 
 static SemaphoreHandle_t g_mutex = 0;
-#if PLATFORM_ESPIDF
+#if PLATFORM_ESPIDF || PLATFORM_OPL1000
 static SemaphoreHandle_t g_rx_mutex = 0;
 #endif
 
@@ -181,6 +181,7 @@ static bool MQTT_Mutex_Take(int del) {
 	if (g_mutex == 0)
 	{
 		g_mutex = xSemaphoreCreateMutex();
+		if (!g_mutex) return false;
 	}
 	taken = xSemaphoreTake(g_mutex, del);
 	if (taken == pdTRUE) {
@@ -196,7 +197,7 @@ static void MQTT_Mutex_Free()
 
 static bool MQTT_RX_Mutex_Take(int del)
 {
-#if PLATFORM_ESPIDF
+#if PLATFORM_ESPIDF || PLATFORM_OPL1000
 	if (g_rx_mutex == 0) {
 		return false;
 	}
@@ -208,7 +209,7 @@ static bool MQTT_RX_Mutex_Take(int del)
 
 static void MQTT_RX_Mutex_Free()
 {
-#if PLATFORM_ESPIDF
+#if PLATFORM_ESPIDF || PLATFORM_OPL1000
 	xSemaphoreGive(g_rx_mutex);
 #else
 	MQTT_Mutex_Free();
@@ -484,6 +485,11 @@ char* MQTT_GetStatusMessage(void)
 	return mqtt_status_message;
 }
 
+#if PLATFORM_OPL1000
+/* Only the eight built-in subscriptions are registered by this profile.
+ * Keep their storage independent of general heap pressure and fragmentation. */
+#include "../../platforms/OPL1000/mqtt_routes.h"
+#else
 void MQTT_ClearCallbacks() {
 	int i;
 	for (i = 0; i < MAX_MQTT_CALLBACKS; i++) {
@@ -617,6 +623,8 @@ int MQTT_RemoveCallback(int ID) {
 	}
 	return 0;
 }
+
+#endif
 
 const char *skipExpected(const char *p, const char *tok) {
 	while (1) {
@@ -1126,6 +1134,16 @@ int MQTT_process_received(){
 			strncpy(g_mqtt_request_cb.topic, topic, sizeof(g_mqtt_request_cb.topic));
 			g_mqtt_request_cb.received = data;
 			g_mqtt_request_cb.receivedLen = datalen;
+#if PLATFORM_OPL1000
+			/* Snapshot matching functions while routes are stable. Do not
+			 * call command handlers under the network core lock. */
+			mqtt_callback_fn matched[OPL_ROUTE_COUNT];
+			LOCK_TCPIP_CORE();
+			int n = opl_matching_routes(topic, matched);
+			UNLOCK_TCPIP_CORE();
+			for (int i = 0; i < n; i++)
+				if (matched[i](&g_mqtt_request_cb)) break;
+#else
 			for (int i = 0; i < numCallbacks; i++)
 			{
 				if (callbacks[i] == NULL) {
@@ -1143,6 +1161,7 @@ int MQTT_process_received(){
 					}
 				}
 			}
+#endif
 		}
 	} while (found);
 
@@ -1285,7 +1304,11 @@ static void mqtt_connection_cb(mqtt_client_t* client, void* arg, mqtt_connection
 static ip_addr_t mqtt_ip_resolved;
 static volatile int dns_in_progress_time;
 static volatile bool dns_resolved;
-void dnsFound(const char *name, ip_addr_t *ipaddr, void *arg) 
+#if PLATFORM_OPL1000
+static void dnsFound(const char *name, const ip_addr_t *ipaddr, void *arg)
+#else
+void dnsFound(const char *name, ip_addr_t *ipaddr, void *arg)
+#endif
 {       
 
 	if (NULL != ipaddr)
@@ -1387,7 +1410,11 @@ static int MQTT_do_connect(mqtt_client_t* client)
 #else
 	if (dns_in_progress_time <= 0 && !dns_resolved)
 	{
-#ifdef PLATFORM_XR809
+#if PLATFORM_OPL1000
+		LOCK_TCPIP_CORE();
+		res = dns_gethostbyname_addrtype(mqtt_host, &mqtt_ip_resolved, dnsFound, NULL, LWIP_DNS_ADDRTYPE_IPV4);
+		UNLOCK_TCPIP_CORE();
+#elif defined(PLATFORM_XR809)
 		res = dns_gethostbyname(mqtt_host, &mqtt_ip_resolved, dnsFound, NULL);
 #else
 	    res = dns_gethostbyname_addrtype(mqtt_host, &mqtt_ip_resolved, dnsFound, NULL, LWIP_DNS_ADDRTYPE_IPV4);
@@ -1869,6 +1896,7 @@ commandResult_t MQTT_SetBroadcastInterval(const void* context, const char* cmd, 
 
 	return CMD_RES_OK;
 }
+#if !PLATFORM_OPL1000
 static BENCHMARK_TEST_INFO* info = NULL;
 
 #if WINDOWS
@@ -1944,6 +1972,8 @@ commandResult_t MQTT_StartMQTTTestThread(const void* context, const char* cmd, c
 /****************************************************************************************************
  *
  ****************************************************************************************************/
+
+#endif
 
 void MQTT_InitCallbacks() {
 	char cbtopicbase[CGF_MQTT_CLIENT_ID_SIZE + 16];
@@ -2023,7 +2053,7 @@ void MQTT_init()
 #ifdef WINDOWS
 	mqtt_client = 0;
 #endif
-#if PLATFORM_ESPIDF
+#if PLATFORM_ESPIDF || PLATFORM_OPL1000
 	// Create this before connecting; receive callbacks run in the TCP/IP task.
 	if (g_rx_mutex == 0) {
 		g_rx_mutex = xSemaphoreCreateMutex();
@@ -2068,7 +2098,9 @@ void MQTT_init()
 	//cmddetail:"descr":"",
 	//cmddetail:"fn":"MQTT_StartMQTTTestThread","file":"mqtt/new_mqtt.c","requires":"",
 	//cmddetail:"examples":""}
+#if !PLATFORM_OPL1000
 	CMD_RegisterCommand("publishBenchmark", MQTT_StartMQTTTestThread, NULL);
+#endif
 	//cmddetail:{"name":"mqtt_broadcastInterval","args":"[ValueSeconds]",
 	//cmddetail:"descr":"If broadcast self state every 60 seconds/minute is enabled in flags, this value allows you to change the delay, change this 60 seconds to any other value in seconds. This value is not saved, you must use autoexec.bat or short startup command to execute it on every reboot.",
 	//cmddetail:"fn":"MQTT_SetBroadcastInterval","file":"mqtt/new_mqtt.c","requires":"",
@@ -2297,7 +2329,13 @@ int MQTT_RunEverySecondUpdate()
 	}
 	if (g_mqtt_bBaseTopicDirty) {
 		addLogAdv(LOG_INFO, LOG_FEATURE_MQTT, "MQTT base topic is dirty, will reinit callbacks and reconnect");
+#if PLATFORM_OPL1000
+		LOCK_TCPIP_CORE();
+#endif
 		MQTT_InitCallbacks();
+#if PLATFORM_OPL1000
+		UNLOCK_TCPIP_CORE();
+#endif
 		mqtt_reconnect = 5;
 #if PLATFORM_IR_PROXY
 		if(DRV_IsRunning("IR_Proxy"))
@@ -2350,7 +2388,14 @@ int MQTT_RunEverySecondUpdate()
 				if (mqtt_client == 0)
 				{
 					LOCK_TCPIP_CORE();
+#if PLATFORM_OPL1000
+					/* SDK 2.0.3 exposes the complete client. mqtt_client_new()
+					 * only allocates and zeroes it. Reserve once in patch BSS. */
+					static mqtt_client_t client_storage;
+					mqtt_client = &client_storage;
+#else
 					mqtt_client = mqtt_client_new();
+#endif
 					UNLOCK_TCPIP_CORE();
 				}
 				else
@@ -2361,6 +2406,11 @@ int MQTT_RunEverySecondUpdate()
 					mqtt_client_cleanup(mqtt_client);
 #endif
 					UNLOCK_TCPIP_CORE();
+				}
+				if (!mqtt_client) {
+					mqtt_loopsWithDisconnected = 0;
+					MQTT_Mutex_Free();
+					return 0;
 				}
 				if (MQTT_do_connect(mqtt_client) == ERR_RTE) {
 					// silently allow retry next frame

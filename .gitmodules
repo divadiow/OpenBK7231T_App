@@ -101,3 +101,6 @@
 	path = sdk/OpenMT7687
 	url = https://github.com/NonPIayerCharacter/OpenMT7687
 	branch = master
+[submodule "sdk/OpenOPL1000"]
+	path = sdk/OpenOPL1000
+	url = https://github.com/divadiow/OpenOPL1000

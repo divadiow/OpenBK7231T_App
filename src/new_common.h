@@ -167,6 +167,12 @@ typedef long BaseType_t;
 #endif
 #define DEVICENAME_PREFIX_FULL "Open" PLATFORM_MCU_NAME
 #define DEF_MQTT_GROUP "esp"
+#elif PLATFORM_OPL1000
+#define DEVICENAME_PREFIX_FULL "OpenOPL1000"
+#define DEVICENAME_PREFIX_SHORT "opl1000"
+#define PLATFORM_MCU_NAME "OPL1000"
+#define MANUFACTURER "Opulinks"
+#define DEF_MQTT_GROUP "opl1000s"
 #elif PLATFORM_TR6260
 #define DEVICENAME_PREFIX_FULL "OpenTR6260"
 #define DEVICENAME_PREFIX_SHORT "tr6260"
@@ -316,6 +322,8 @@ This platform is not supported, error!
 #define USER_SW_VER "LN8825_Test"
 #elif defined(PLATFORM_ESPIDF)
 #define USER_SW_VER PLATFORM_MCU_NAME "_Test"
+#elif defined(PLATFORM_OPL1000)
+#define USER_SW_VER "OPL1000_Test"
 #elif defined(PLATFORM_TR6260)
 #define USER_SW_VER "TR6260_Test"
 #elif defined(PLATFORM_RTL87X0C)
@@ -1110,6 +1118,76 @@ OSStatus rtos_suspend_thread(beken_thread_t* thread);
 //#define GLOBAL_INT_RESTORE()		;
 
 #define OBK_OTA_EXTENSION ".bin.xz.ota"
+
+#elif PLATFORM_OPL1000
+
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <stdbool.h>
+
+/*
+ * The Opulinks SDK ships lwIP 2.0.3. When building with GCC/newlib,
+ * newlib already provides struct timeval via sys/_timeval.h. Tell lwIP
+ * not to provide its private timeval, otherwise OBK sources that include
+ * lwip/sockets.h fail with a duplicate struct definition.
+ */
+#ifndef LWIP_TIMEVAL_PRIVATE
+#define LWIP_TIMEVAL_PRIVATE 0
+#endif
+
+#include "FreeRTOS.h"
+#include "task.h"
+#include "semphr.h"
+#include "queue.h"
+#include "event_groups.h"
+#include "lwip/err.h"
+#include "lwip/sockets.h"
+#include "lwip/sys.h"
+#include "lwip/netdb.h"
+#include "lwip/dns.h"
+
+typedef unsigned int UINT32;
+
+#define ASSERT
+#define bk_printf printf
+#define os_malloc malloc
+#define os_free free
+#define os_realloc realloc
+
+#ifndef portTICK_PERIOD_MS
+#define portTICK_PERIOD_MS (1000 / configTICK_RATE_HZ)
+#endif
+#ifndef portTICK_RATE_MS
+#define portTICK_RATE_MS portTICK_PERIOD_MS
+#endif
+#ifndef portTickType
+#define portTickType TickType_t
+#endif
+
+#define rtos_delay_milliseconds(x) vTaskDelay((x) / portTICK_PERIOD_MS)
+#define delay_ms(x) vTaskDelay((x) / portTICK_PERIOD_MS)
+#define lwip_close_force(x) lwip_close(x)
+#define kNoErr 0
+typedef void* beken_thread_arg_t;
+typedef TaskHandle_t beken_thread_t;
+typedef void (*beken_thread_function_t)(beken_thread_arg_t arg);
+typedef int OSStatus;
+
+#define BEKEN_DEFAULT_WORKER_PRIORITY (3)
+#define BEKEN_APPLICATION_PRIORITY (3)
+
+OSStatus rtos_delete_thread(beken_thread_t* thread);
+OSStatus rtos_create_thread(beken_thread_t* thread,
+	uint8_t priority, const char* name,
+	beken_thread_function_t function,
+	uint32_t stack_size, beken_thread_arg_t arg);
+OSStatus rtos_suspend_thread(beken_thread_t* thread);
+
+#define GLOBAL_INT_DECLARATION() ;
+#define GLOBAL_INT_DISABLE() ;
+#define GLOBAL_INT_RESTORE() ;
+#define OBK_OTA_EXTENSION ".bin"
 
 #elif PLATFORM_GD32VW553
 

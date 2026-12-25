@@ -14,6 +14,12 @@
 extern int g_secondsElapsed;
 #endif
 
+#if PLATFORM_OPL1000
+#define OPENOPL1000_SHM_DATA __attribute__((section(".shm_data"), used, aligned(4)))
+#else
+#define OPENOPL1000_SHM_DATA
+#endif
+
 #if PLATFORM_BEKEN
 // to get uart.h
 #include "command_line.h"
@@ -118,12 +124,16 @@ char* logfeaturenames[] = {
     "ERROR",// = 28,
 };
 
+#if PLATFORM_OPL1000
+#define LOGGING_BUFFER_SIZE		384
+#else
 #define LOGGING_BUFFER_SIZE		1024
+#endif
 
 volatile int direct_serial_log = DEFAULT_DIRECT_SERIAL_LOG;
 
 static int g_extraSocketToSendLOG = 0;
-static char g_loggingBuffer[LOGGING_BUFFER_SIZE];
+static char g_loggingBuffer[LOGGING_BUFFER_SIZE] OPENOPL1000_SHM_DATA;
 
 #define MAX_TCP_LOG_PORTS 2
 int tcp_log_ports[MAX_TCP_LOG_PORTS] = {-1, -1};
@@ -144,7 +154,11 @@ static void log_serial_thread(beken_thread_arg_t arg);
 static void startSerialLog();
 static void startLogServer();
 
+#if PLATFORM_OPL1000
+#define LOGSIZE 1024
+#else
 #define LOGSIZE 4096
+#endif
 #define LOGPORT 9000
 
 int logTcpPort = LOGPORT;
@@ -159,7 +173,7 @@ static struct tag_logMemory {
 	int taillfs;
 #endif
 	SemaphoreHandle_t mutex;
-} logMemory;
+} logMemory OPENOPL1000_SHM_DATA;
 
 
 static int initialised = 0;
@@ -355,9 +369,14 @@ static void initLog(void)
 }
 
 static void inittcplog(){
+#if !PLATFORM_OPL1000
 	startLogServer();
+#endif
 	tcpLogStarted = 1;
 }
+#if PLATFORM_OPL1000
+static TaskHandle_t redirectOwner;
+#endif
 http_request_t *g_log_alsoPrintToHTTP = 0;
 bool b_guard_recursivePrint = false;
 
@@ -366,6 +385,9 @@ void LOG_DeInit() {
 }
 // all log printfs made by command will be sent also to request
 void LOG_SetCommandHTTPRedirectReply(http_request_t* request) {
+#if PLATFORM_OPL1000
+	redirectOwner = request ? xTaskGetCurrentTaskHandle() : NULL;
+#endif
 	g_log_alsoPrintToHTTP = request;
 }
 
@@ -456,7 +478,13 @@ void addLogAdv(int level, int feature, const char* fmt, ...)
 	}
 
 
+#if PLATFORM_OPL1000
+	if (!logMemory.mutex) return;
+	taken = xSemaphoreTake(logMemory.mutex, 0);
+	if (taken != pdTRUE) return;
+#else
 	taken = xSemaphoreTake(logMemory.mutex, 100);
+#endif
 	tmp = g_loggingBuffer;
 	memset(tmp, 0, LOGGING_BUFFER_SIZE);
 	t = tmp;
@@ -480,8 +508,8 @@ void addLogAdv(int level, int feature, const char* fmt, ...)
 	//vsnprintf2(t, (LOGGING_BUFFER_SIZE - (3 + t - tmp)), fmt, argList);
 	vsnprintf(t, (LOGGING_BUFFER_SIZE - (3 + t - tmp)), fmt, argList);
 	va_end(argList);
-	if (tmp[strlen(tmp) - 1] == '\n') tmp[strlen(tmp) - 1] = '\0';
-	if (tmp[strlen(tmp) - 1] == '\r') tmp[strlen(tmp) - 1] = '\0';
+	if (*tmp && tmp[strlen(tmp) - 1] == '\n') tmp[strlen(tmp) - 1] = '\0';
+	if (*tmp && tmp[strlen(tmp) - 1] == '\r') tmp[strlen(tmp) - 1] = '\0';
 
 	len = strlen(tmp); // save 3 bytes at end for /r/n/0
 	tmp[len++] = '\r';
@@ -491,7 +519,11 @@ void addLogAdv(int level, int feature, const char* fmt, ...)
 	printf("%s", tmp);
 #endif
 	// This is used by HTTP console
+#if PLATFORM_OPL1000
+	if (redirectOwner == xTaskGetCurrentTaskHandle() && g_log_alsoPrintToHTTP) {
+#else
 	if (g_log_alsoPrintToHTTP) {
+#endif
 		// guard here is used for the rare case when poststr attempts to do an addLogAdv as well
 		if (b_guard_recursivePrint == false) {
 			b_guard_recursivePrint = true;
@@ -574,7 +606,7 @@ static int getData(char* buff, int buffsize, int* tail) {
 	BaseType_t taken;
 	int count;
 	char* p;
-	if (!initialised)
+	if (!initialised || !logMemory.mutex)
 		return 0;
 	taken = xSemaphoreTake(logMemory.mutex, 100);
 	if (taken == 0)

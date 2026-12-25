@@ -124,7 +124,7 @@ void Main_ForceUnsafeInit();
 #if PLATFORM_BEKEN
 #define WFI_FUNC WFI
 #elif PLATFORM_BL602 || PLATFORM_REALTEK || PLATFORM_XRADIO || PLATFORM_W600 || PLATFORM_RDA5981 || PLATFORM_LN8825 \
-	|| PLATFORM_LN882H || PLATFORM_BL_NEW || PLATFORM_GD32VW553 || PLATFORM_ARMINO || PLATFORM_MT7687
+	|| PLATFORM_LN882H || PLATFORM_BL_NEW || PLATFORM_GD32VW553 || PLATFORM_ARMINO || PLATFORM_MT7687 || PLATFORM_OPL1000
 #define WFI_FUNC() __asm volatile("wfi")
 #elif PLATFORM_TR6260 || PLATFORM_ECR6600
 #define WFI_FUNC() __asm volatile("standby no_wake_grant")
@@ -257,7 +257,7 @@ void extended_app_waiting_for_launch2(void) {
 #endif
 
 
-#if PLATFORM_ESPIDF || PLATFORM_REALTEK_NEW || PLATFORM_BL_NEW
+#if PLATFORM_ESPIDF || PLATFORM_REALTEK_NEW || PLATFORM_BL_NEW || PLATFORM_OPL1000
 
 int LWIP_GetMaxSockets() {
 	return 0;
@@ -269,7 +269,7 @@ int LWIP_GetActiveSockets() {
 
 #if PLATFORM_BL602 || PLATFORM_W800 || PLATFORM_W600 || PLATFORM_LN882H || PLATFORM_LN8825 \
 	|| PLATFORM_ESPIDF || PLATFORM_TR6260 || PLATFORM_REALTEK || PLATFORM_ECR6600 \
-	|| PLATFORM_XRADIO || PLATFORM_ESP8266 || PLATFORM_BL_NEW || PLATFORM_GD32VW553 || PLATFORM_MT7687
+	|| PLATFORM_XRADIO || PLATFORM_ESP8266 || PLATFORM_BL_NEW || PLATFORM_GD32VW553 || PLATFORM_MT7687 || PLATFORM_OPL1000
 
 OSStatus rtos_create_thread(beken_thread_t* thread,
 	uint8_t priority, const char* name,
@@ -1230,12 +1230,17 @@ void QuickTick(void* param)
 
 #elif PLATFORM_BL602 || PLATFORM_W600 || PLATFORM_W800 || PLATFORM_TR6260 || defined(PLATFORM_REALTEK) || PLATFORM_ECR6600 \
 	|| PLATFORM_ESP8266 || PLATFORM_ESPIDF || PLATFORM_XRADIO || PLATFORM_LN882H || PLATFORM_TXW81X || PLATFORM_RDA5981 || PLATFORM_LN8825 \
-	|| PLATFORM_BL_NEW || PLATFORM_GD32VW553 || PLATFORM_RTL8196C || PLATFORM_MT7687
+	|| PLATFORM_BL_NEW || PLATFORM_GD32VW553 || PLATFORM_RTL8196C || PLATFORM_MT7687 || PLATFORM_OPL1000
 void quick_timer_thread(void* param)
 {
 	while (1) {
 		rtos_delay_milliseconds(QUICK_TMR_DURATION);
 		QuickTick(0);
+#if PLATFORM_OPL1000
+		extern void OPL_ReportMemory(const char *);
+		static unsigned samples;
+		if (++samples % 1200 == 0) OPL_ReportMemory("quick");
+#endif
 	}
 }
 #else
@@ -1244,6 +1249,9 @@ beken_timer_t g_quick_timer;
 void QuickTick_StartThread(void)
 {
 #if WINDOWS
+#elif PLATFORM_OPL1000
+	if (rtos_create_thread(NULL, BEKEN_APPLICATION_PRIORITY, "quick", quick_timer_thread, 4096, NULL) != kNoErr)
+		bk_printf("Quick timer unavailable\r\n");
 
 #elif PLATFORM_BL602 || PLATFORM_W600 || PLATFORM_W800 || PLATFORM_TR6260 || defined(PLATFORM_REALTEK) || PLATFORM_ECR6600 \
 	|| PLATFORM_ESP8266 || PLATFORM_ESPIDF || PLATFORM_XRADIO || PLATFORM_LN882H || PLATFORM_LN8825 || PLATFORM_BL_NEW || PLATFORM_GD32VW553 || PLATFORM_RTL8196C || PLATFORM_MT7687
@@ -1374,8 +1382,10 @@ void Main_Init_BeforeDelay_Unsafe(bool bAutoRunScripts) {
 	PIN_SetGenericDoubleClickCallback(app_on_generic_dbl_click);
 	ADDLOGF_DEBUG("Initialised other callbacks");
 
-	// initialise rest interface
+	// initialise REST interface
+#if !PLATFORM_OPL1000 || !defined(OBK_OPL1000_NO_REST)
 	init_rest();
+#endif
 
 	// add some commands...
 	taslike_commands_init();
@@ -1608,16 +1618,31 @@ void Main_Init_After_Delay()
 
 	if ((*wifi_ssid == 0))
 	{
+#if PLATFORM_OPL1000
+		// First-time setup uses the debug UART. There is no SoftAP.
+		g_openAP = 0;
+#else
 		// start AP mode in 5 seconds
 		g_openAP = 5;
+#endif
 		//HAL_SetupWiFiOpenAccessPoint();
 	}
 	else {
 		if (bSafeMode)
 		{
+#if !PLATFORM_OPL1000
 			g_openAP = 5;
+#endif
 		}
 		else {
+#if PLATFORM_OPL1000
+			/*
+			 * OPL1000 has no SoftAP fallback and the socket layer must be brought up
+			 * by the vendor STA path before the HTTP listener can be created. Do not
+			 * wait for the generic five-second retry timer during bring-up.
+			 */
+			Main_ConnectToWiFiNow();
+#else
 			if (Main_HasFastConnect()) {
 #if ENABLE_MQTT
 				mqtt_loopsWithDisconnected = 9999;
@@ -1627,6 +1652,7 @@ void Main_Init_After_Delay()
 			else {
 				g_connectToWiFi = 5;
 			}
+#endif
 		}
 	}
 

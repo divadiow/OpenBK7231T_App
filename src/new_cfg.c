@@ -12,10 +12,15 @@
 #include "littlefs/our_lfs.h"
 #endif
 
+#if PLATFORM_OPL1000
+#define OPENOPL1000_SHM_DATA __attribute__((section(".shm_data"), used, aligned(4)))
+#else
+#define OPENOPL1000_SHM_DATA
+#endif
 
 #define DEFAULT_BOOT_SUCCESS_TIME 5
 
-mainConfig_t g_cfg = { 0 };
+mainConfig_t g_cfg OPENOPL1000_SHM_DATA = { 0 };
 int g_configInitialized = 0;
 int g_cfg_pendingChanges = 0;
 
@@ -514,6 +519,35 @@ void CFG_SetMac(char *mac) {
 	}
 }
 void CFG_Save_IfThereArePendingChanges() {
+#if PLATFORM_OPL1000
+	extern bool OPL_LockConfig(void);
+	extern void OPL_UnlockConfig(void);
+	static mainConfig_t snapshot;
+	if (!g_cfg_pendingChanges || !OPL_LockConfig()) return;
+	/* Freeze task switching only for the RAM copy. FIM can block and
+	 * must run with scheduling enabled. New edits stay pending. */
+	vTaskSuspendAll();
+	int pending = g_cfg_pendingChanges;
+	if (pending) {
+		g_cfg.version = MAIN_CFG_VERSION;
+		g_cfg.changeCounter++;
+		memcpy(&snapshot, &g_cfg, sizeof(snapshot));
+	}
+	xTaskResumeAll();
+	if (pending) {
+		snapshot.crc = CFG_CalcChecksum(&snapshot);
+		int saved = HAL_Configuration_SaveConfigMemory(&snapshot, sizeof(snapshot));
+		vTaskSuspendAll();
+		if (saved == sizeof(snapshot)) {
+			g_cfg.crc = snapshot.crc;
+			if (g_cfg_pendingChanges >= pending) g_cfg_pendingChanges -= pending;
+		} else {
+			g_cfg.changeCounter--;
+		}
+		xTaskResumeAll();
+	}
+	OPL_UnlockConfig();
+#else
 	if(g_cfg_pendingChanges > 0) {
 		g_cfg.version = MAIN_CFG_VERSION;
 		g_cfg.changeCounter++;
@@ -521,6 +555,7 @@ void CFG_Save_IfThereArePendingChanges() {
 		HAL_Configuration_SaveConfigMemory(&g_cfg,sizeof(g_cfg));
 		g_cfg_pendingChanges = 0;
 	}
+#endif
 }
 void CFG_DeviceGroups_SetName(const char *s) {
 	// this will return non-zero if there were any changes
