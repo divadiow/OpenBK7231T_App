@@ -13,6 +13,7 @@ OUTPUT_DIR ?= ../../output/$(APP_VERSION)
 OUTPUT_BASENAME ?= $(APP_NAME)_$(APP_VERSION)
 PYTHON ?= python3
 HOSTCC ?= cc
+OPL_DIAGNOSTICS ?= 1
 
 ARM_GCC_PATH ?= $(ARM_NONE_EABI_GCC_PATH)
 ifneq (,$(wildcard $(ARM_GCC_PATH)/bin/arm-none-eabi-gcc))
@@ -92,7 +93,7 @@ OBJECTS := $(addprefix $(BUILD_DIR)/,$(notdir $(SOURCES:.c=.o)))
 VPATH := $(sort $(dir $(SOURCES)))
 
 DEFS  := -DGCC
-DEFS  += -DMQTT_OUTPUT_RINGBUF_SIZE=2048 -DMQTT_VAR_HEADER_BUFFER_LEN=256
+DEFS  += -DMQTT_REQ_MAX_IN_FLIGHT=12 -DMQTT_OUTPUT_RINGBUF_SIZE=2048 -DMQTT_VAR_HEADER_BUFFER_LEN=256
 DEFS  += -DARMCM3
 DEFS  += -DOPL1000_APS
 DEFS  += -DPLATFORM_OPL1000=1
@@ -157,6 +158,8 @@ INCLUDES += $(shell find \
 
 CFLAGS  := -mthumb -mcpu=cortex-m3 -mlittle-endian
 CFLAGS  += -std=gnu99 -Os
+CFLAGS  += -ffile-prefix-map=$(SDK_ROOT)=OpenOPL1000
+CFLAGS  += -DOPL_DIAGNOSTICS=$(OPL_DIAGNOSTICS)
 CFLAGS  += -ffunction-sections -fdata-sections
 CFLAGS  += -flto -fuse-linker-plugin -fno-fat-lto-objects
 CFLAGS  += -fno-unwind-tables -fno-asynchronous-unwind-tables
@@ -176,6 +179,9 @@ LDFLAGS += -flto -fuse-linker-plugin
 LDFLAGS += -Wl,--print-memory-usage
 LDFLAGS += -Wl,--entry=__Patch_EntryPoint
 LDFLAGS += -Wl,-Map=$(BUILD_DIR)/$(OUTPUT_BASENAME).map
+ifeq ($(OPL_DIAGNOSTICS),1)
+LDFLAGS += -Wl,--wrap=malloc -Wl,--wrap=calloc
+endif
 LDFLAGS += -Wl,--wrap=at_func_init_patch
 LDFLAGS += -Wl,--wrap=Diag_PatchInit
 LDFLAGS += -Wl,--wrap=le_ctrl_pre_patch_init

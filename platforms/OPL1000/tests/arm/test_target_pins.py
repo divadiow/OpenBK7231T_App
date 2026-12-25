@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Execute real linked OPL1000 pin HAL code in Unicorn with SDK call hooks."""
 import os
+import hashlib
 import shutil
 import struct
 import subprocess
@@ -51,7 +52,7 @@ def symbols(path):
             (line.split(maxsplit=2) for line in out.splitlines() if len(line.split(maxsplit=2)) == 3)}
 
 
-class TargetPinTest(unittest.TestCase):
+class TargetImage(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         if not ELF:
@@ -62,7 +63,10 @@ class TargetPinTest(unittest.TestCase):
         if ROM:
             cls.uc.mem_map(0, 0x000C0000)
             with open(ROM, "rb") as stream:
-                cls.uc.mem_write(0, stream.read())
+                rom = stream.read()
+                if hashlib.sha256(rom).hexdigest() != "9558283ac5d1a794183e4be94e8e8ce9bd5f7b5398eaf02704f955ed0878007f":
+                    raise ValueError("unexpected M3 ROM")
+                cls.uc.mem_write(0, rom)
         cls.uc.mem_map(0x00400000, 0x00100000)
         cls.uc.mem_map(0x80000000, 0x00010000)
         cls.uc.mem_map(0x10000000, 0x00010000)
@@ -99,7 +103,7 @@ class TargetPinTest(unittest.TestCase):
         self.uc.reg_write(UC_ARM_REG_SP, 0x2000FFF0)
         self.uc.reg_write(UC_ARM_REG_LR, RETURN | 1)
         try:
-            self.uc.emu_start(self.sym[name] | 1, RETURN + 2, count=2000)
+            self.uc.emu_start(self.sym[name] | 1, RETURN + 2, count=1000000)
         except UcError as exc:
             raise AssertionError("{} trapped pc=0x{:08x} lr=0x{:08x}: {}".format(
                 name, self.uc.reg_read(UC_ARM_REG_PC),
@@ -110,6 +114,8 @@ class TargetPinTest(unittest.TestCase):
         self.assertEqual(self.uc.reg_read(UC_ARM_REG_PC), RETURN)
         return list(self.calls)
 
+
+class TargetPinTest(TargetImage):
     def test_initial_output_valid_pins_and_exclusions(self):
         fn = "HAL_PIN_Setup_Output_Initial"
         for pin in [2, 11, 16, 23]:

@@ -412,13 +412,34 @@ static void OpenOPL1000_EarlyLog(const char *text)
 #include <stddef.h>
 _Static_assert(offsetof(TaskStatus_t, usStackHighWaterMark) == 32, "ROM task status ABI");
 
+/* Count calls from the linked application. Internal ROM calls do not
+ * pass through the ELF linker and are outside these counters. */
+static unsigned failedAllocations;
+extern void *__real_malloc(size_t);
+extern void *__real_calloc(size_t, size_t);
+
+void *__wrap_malloc(size_t size)
+{
+    void *p = __real_malloc(size);
+    if (!p && size) __atomic_fetch_add(&failedAllocations, 1, __ATOMIC_RELAXED);
+    return p;
+}
+
+void *__wrap_calloc(size_t count, size_t size)
+{
+    void *p = __real_calloc(count, size);
+    if (!p && count && size) __atomic_fetch_add(&failedAllocations, 1, __ATOMIC_RELAXED);
+    return p;
+}
+
 void OPL_ReportMemory(const char *phase)
 {
     TaskStatus_t task;
     vTaskGetInfo(xTaskGetCurrentTaskHandle(), &task, pdTRUE, eRunning);
-    printf("[mem] %s free=%u min=%u stack_free_min=%u bytes\r\n", phase,
+    printf("[mem] %s free=%u min=%u stack_free_min=%u bytes app_alloc_fail=%u\r\n", phase,
            (unsigned)xPortGetFreeHeapSize(), (unsigned)xPortGetMinimumEverFreeHeapSize(),
-           (unsigned)task.usStackHighWaterMark * (unsigned)sizeof(StackType_t));
+           (unsigned)task.usStackHighWaterMark * (unsigned)sizeof(StackType_t),
+           __atomic_load_n(&failedAllocations, __ATOMIC_RELAXED));
 }
 #else
 void OPL_ReportMemory(const char *phase) { (void)phase; }

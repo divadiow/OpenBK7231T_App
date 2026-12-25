@@ -9,14 +9,20 @@ included. Do not use on a connected load before checking output polarity.
 ## Build
 
 Use Ubuntu 24.04 with make, Python 3, host GCC, gcc-arm-none-eabi 13.2.1,
-binutils-arm-none-eabi, libnewlib-dev and libnewlib-arm-none-eabi.
+binutils-arm-none-eabi, libnewlib-dev, libnewlib-arm-none-eabi and python3-unicorn.
 Run the following from the repository root.
 
     bash platforms/OPL1000/ci.sh
 
 This checks out the pinned SDK, runs sanitizer and packaging tests, builds
 and verifies the binary and puts it beside the ELF, map, manifest, tests and
-hashes in output/opl1000. The root make OpenOPL1000 target also builds the
+hashes in output/opl1000. A second build checks that the firmware bytes
+are unchanged under a different SDK path. Three extended Thumb tests require
+the local DW2 M3 dump. Set OPL1000_ROM to its absolute path before running
+ci.sh to include these tests. The dump is never distributed in artifacts.
+The expected 786432-byte image has SHA-256
+9558283ac5d1a794183e4be94e8e8ce9bd5f7b5398eaf02704f955ed0878007f.
+ The root make OpenOPL1000 target also builds the
 firmware. Clean the platform build directory when changing toolchains or flags.
 The combined binary is a cold-boot patch for offset zero. It contains two HW
 records, two M3 records and two M0 records. Preserve the rest of the flash,
@@ -49,11 +55,12 @@ Existing v72 FIM settings can override defaults.
   or debug pins IO20/21. PWM0 through PWM5 map to IO23 down to IO18.
 * No SoftAP, OTA writes, BLE, ADC, TuyaMCU, TLS or filesystem in this profile.
   The HTTP request budget is 1150 bytes including headers and body. Use
-  Content-Length. Chunked requests and oversized frames are rejected.
+  Content-Length. MQTT commands accept up to 127 topic bytes and 2047 data bytes. Chunked requests and oversized frames are rejected.
 * Check cold and warm resets, blank FIM, missing AP, DHCP timeout, broker
   outage and recovery. Exercise concurrent HTTP, MQTT and GPIO, repeat saves,
   check actual PWM duty with a scope and record periodic [mem] output.
-  Compile with OPL_DIAGNOSTICS=0 to omit the heap and stack reports.
+  The app_alloc_fail counter covers linked application allocation calls only.
+  Build from clean with OPL_DIAGNOSTICS=0 to omit the heap and stack reports.
 * The SDK heap is separate from patch RAM. Link success does not qualify
   runtime headroom. No hardware results are claimed for this revision.
 

@@ -13,7 +13,7 @@ jobs:
       - name: Install ARM compiler and C library
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends gcc-arm-none-eabi=15:13.2.rel1-2 libnewlib-arm-none-eabi libnewlib-dev
+          sudo apt-get install -y --no-install-recommends gcc-arm-none-eabi=15:13.2.rel1-2 libnewlib-arm-none-eabi libnewlib-dev python3-unicorn
       - name: Test, build and validate the OPL1000 patch
         run: bash platforms/OPL1000/ci.sh
       - uses: actions/upload-artifact@v4

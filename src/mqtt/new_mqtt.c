@@ -170,6 +170,9 @@ int getLenData(int *len, unsigned char *data, int maxlen){
 	return l + 2;
 }
 
+#if PLATFORM_OPL1000
+_Static_assert(MQTT_REQ_MAX_IN_FLIGHT >= 9, "eight subscriptions and the online message");
+#endif
 static SemaphoreHandle_t g_mutex = 0;
 #if PLATFORM_ESPIDF || PLATFORM_OPL1000
 static SemaphoreHandle_t g_rx_mutex = 0;
@@ -1103,7 +1106,13 @@ static void mqtt_incoming_data_cb(void* arg, const u8_t* data, u16_t len, u8_t f
 			char* cbtopic = callbacks[i]->topic;
 			if (!strncmp(g_mqtt_request.topic, cbtopic, strlen(cbtopic)))
 			{
+#if PLATFORM_OPL1000
+				if (!MQTT_Post_Received(g_mqtt_request.topic, strlen(g_mqtt_request.topic),
+					data, len, flags & MQTT_DATA_FLAG_LAST))
+					g_mqtt_request.topic[0] = 0;
+#else
 				MQTT_Post_Received(g_mqtt_request.topic, strlen(g_mqtt_request.topic), data, len, flags & MQTT_DATA_FLAG_LAST);
+#endif
 				// if ANYONE is interested, store it.
 				break;
 				// note - callback must return 1 to say it ate the mqtt, else further processing can be performed.
@@ -1173,6 +1182,21 @@ int MQTT_process_received(){
 // called from tcp_thread context
 static void mqtt_incoming_publish_cb(void* arg, const char* topic, u32_t tot_len)
 {
+#if PLATFORM_OPL1000
+	/* Reject a whole oversized command and abandon any interrupted
+	 * fragment before accepting the next PUBLISH. Never execute a prefix. */
+	g_mqtt_request.topic[0] = 0;
+	if (!MQTT_RX_Mutex_Take(100)) return;
+	if (mqtt_partial) {
+		mqtt_rx_buffer_head = mqtt_partial_start_head;
+		mqtt_rx_buffer_count -= mqtt_partial_bytes;
+		mqtt_partial = false;
+		mqtt_partial_bytes = 0;
+	}
+	MQTT_RX_Mutex_Free();
+	if (tot_len >= sizeof(temp_data) || strlen(topic) >= sizeof(temp_topic) ||
+	    strlen(topic) >= sizeof(g_mqtt_request.topic)) return;
+#endif
 	//const char *p;
 	int i;
 	// unused - left here as example
@@ -2327,6 +2351,15 @@ int MQTT_RunEverySecondUpdate()
 	{
 		return 0;
 	}
+#if PLATFORM_OPL1000
+	if (!g_rx_mutex) {
+		g_rx_mutex = xSemaphoreCreateMutex();
+		if (!g_rx_mutex) {
+			MQTT_Mutex_Free();
+			return 0;
+		}
+	}
+#endif
 	if (g_mqtt_bBaseTopicDirty) {
 		addLogAdv(LOG_INFO, LOG_FEATURE_MQTT, "MQTT base topic is dirty, will reinit callbacks and reconnect");
 #if PLATFORM_OPL1000

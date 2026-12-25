@@ -1336,6 +1336,7 @@ command_t *CMD_RegisterCommand(const char* name, commandHandler_t handler, void*
 
 	hash = generateHashValue(name);
 	newCmd = (command_t*)malloc(sizeof(command_t));
+	if (!newCmd) return NULL;
 	newCmd->commandFlags = 0;
 	newCmd->handler = handler;
 	newCmd->name = name;
