@@ -55,6 +55,7 @@ extern void Main_OnEverySecond(void);
 extern uint8_t __bss_end__;
 extern uint8_t __shm_region_start__;
 extern uint8_t __shm_region_end__;
+extern uint32_t __shm_zero_start__[];
 
 typedef void (*T_Main_AppInit_fp)(void);
 extern T_Main_AppInit_fp Main_AppInit;
@@ -161,6 +162,14 @@ static void OpenOPL1000_PrintRamLayout(void)
 void __Patch_EntryPoint(void)
 {
     SysInit_EntryPoint();
+
+    /* SysInit_EntryPoint retains BSS on a warm wake. SHM holds live
+     * configuration and mutexes and must follow the same rule. */
+    if (!Boot_CheckWarmBoot()) {
+        for (volatile uint32_t *p = __shm_zero_start__;
+             (uintptr_t)p < (uintptr_t)&__shm_region_end__; ++p)
+            *p = 0;
+    }
 
 #ifdef SWITCH_TO_32K_RC
     Sys_SwitchTo32kRC();
@@ -434,12 +443,13 @@ void *__wrap_calloc(size_t count, size_t size)
 
 void OPL_ReportMemory(const char *phase)
 {
+    extern unsigned OPL_RxDrops(void);
     TaskStatus_t task;
     vTaskGetInfo(xTaskGetCurrentTaskHandle(), &task, pdTRUE, eRunning);
-    printf("[mem] %s free=%u min=%u stack_free_min=%u bytes app_alloc_fail=%u\r\n", phase,
+    printf("[mem] %s free=%u min=%u stack_free_min=%u bytes app_alloc_fail=%u rx_drop=%u\r\n", phase,
            (unsigned)xPortGetFreeHeapSize(), (unsigned)xPortGetMinimumEverFreeHeapSize(),
            (unsigned)task.usStackHighWaterMark * (unsigned)sizeof(StackType_t),
-           __atomic_load_n(&failedAllocations, __ATOMIC_RELAXED));
+           __atomic_load_n(&failedAllocations, __ATOMIC_RELAXED), OPL_RxDrops());
 }
 #else
 void OPL_ReportMemory(const char *phase) { (void)phase; }
@@ -464,7 +474,7 @@ static void provision_poll(void)
 {
     char *ssid, *pass;
     if (!__atomic_load_n(&input.ready, __ATOMIC_ACQUIRE)) return;
-    if (!OPL_LockConfig()) return;
+    if (!OPL_BeginEdit()) return;
     int action = opl_parse(input.line, &ssid, &pass);
     if (action == OPL_WIFI) {
         CFG_SetWiFiSSID(ssid);
@@ -476,15 +486,16 @@ static void provision_poll(void)
     memset(input.line, 0, sizeof(input.line));
     input.length = 0;
     __atomic_store_n(&input.ready, 0, __ATOMIC_RELEASE);
+    OPL_EndEdit();
     if (!action) {
-        OPL_UnlockConfig();
         printf("Invalid setup command\r\n");
         return;
     }
     CFG_Save_IfThereArePendingChanges();
-    OPL_UnlockConfig();
     if (g_cfg_pendingChanges) {
-        printf("Setup save failed, retry\r\n");
+        extern int OpenOPL1000_FimFault(void);
+        printf("%s\r\n", OpenOPL1000_FimFault() ?
+            "Storage fault, cold restart and verify settings" : "Setup save failed, retry");
         return;
     }
     printf("Setup saved, rebooting\r\n");
@@ -499,10 +510,15 @@ static void OpenOPL1000_OpenBekenTask(void *args)
 #if OPENOPL1000_BOOT_TRACE
     OpenOPL1000_EarlyLog("\r\nOpenBeken task entered\r\n");
 #endif
-    while (!commandLock || !configLock) {
+    for (unsigned attempt = 0; !commandLock || !configLock; ++attempt) {
         if (!commandLock) commandLock = xSemaphoreCreateRecursiveMutex();
         if (!configLock) configLock = xSemaphoreCreateRecursiveMutex();
         if (!commandLock || !configLock) {
+            if (attempt == 4) {
+                printf("Mutex allocation failed, restarting\r\n");
+                HAL_RebootModule();
+                for (;;) osDelay(1000);
+            }
             printf("Waiting for application mutex memory\r\n");
             osDelay(1000);
         }
@@ -514,9 +530,19 @@ static void OpenOPL1000_OpenBekenTask(void *args)
     Hal_DbgUart_RxIntEn(1);
     printf("Setup ready: wifi <SSID hex> <password hex or ->\r\n");
 
+    TickType_t last = xTaskGetTickCount();
     while (1)
     {
-        osDelay(1000);
+        /* Avoid accumulating the cost of saves and command processing.
+         * Never run a burst of overdue seconds after a long stall. */
+        TickType_t elapsed = xTaskGetTickCount() - last;
+        if (elapsed < configTICK_RATE_HZ) {
+            vTaskDelay(configTICK_RATE_HZ - elapsed);
+            last += configTICK_RATE_HZ;
+        } else {
+            last += elapsed;
+            vTaskDelay(1);
+        }
         static unsigned seconds;
         if (++seconds % 60 == 0) OPL_ReportMemory("main");
         provision_poll();

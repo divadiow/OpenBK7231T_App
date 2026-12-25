@@ -132,10 +132,11 @@ def apply_update(initial: bytes, image: bytes, firmware: int,
     chunk = 1024
     while programmed < len(image):
         end = min(len(image), programmed + chunk)
+        if cut and cut[0] == "program" and programmed < cut[1] <= end:
+            flash.program(target_image + programmed, image[programmed:end], cut[1] - programmed)
+            raise PowerCut(f"power cut program:{cut[1]}", bytes(flash.data))
         flash.program(target_image + programmed, image[programmed:end])
         programmed = end
-        if cut and cut[0] == "program" and programmed >= cut[1]:
-            raise PowerCut(f"power cut program:{cut[1]}", bytes(flash.data))
 
     hit("verify", 0)
     actual_sum = byte_sum(flash.data[target_image:target_image + len(image)])

@@ -41,6 +41,14 @@ class OtaLayoutTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "truncated"):
             ota_inspect.inspect(blank[:-1])
 
+    def test_partial_program_exact_prefix(self):
+        initial = ota_model.paired_fixture()
+        for n in (1, 1023, 1024, 1025, 2047):
+            with self.assertRaises(ota_model.PowerCut) as cut:
+                ota_model.apply_update(initial, b"P"*2048, firmware=3, cut=("program", n))
+            self.assertEqual(cut.exception.flash[0x5000:0x5800], b"P"*n + b"\xff"*(2048-n))
+            self.assertEqual(cut.exception.flash[0x77000:], initial[0x77000:])
+
     def test_nor_rejects_zero_to_one_and_unaligned_erase(self):
         flash = ota_model.NorFlash(b"\xff" * ota_inspect.FLASH_SIZE)
         flash.program(0x100, b"\x00")

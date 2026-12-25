@@ -31,6 +31,9 @@ typedef char OpenOPL1000FimGroupFits[
 extern const T_MwFimFileInfo g_OpenOPL1000FimGroupTable11[];
 
 void OpenOPL1000_FimRegister(void);
+int OpenOPL1000_FimWrite(uint32_t id, uint16_t size, uint8_t *data);
+int OpenOPL1000_FimFault(void);
+int OpenOPL1000_FimRead(uint32_t id, uint16_t size, uint8_t *data);
 
 #endif
 

@@ -1217,10 +1217,41 @@ int http_fn_about(http_request_t* request) {
 }
 #if ENABLE_HTTP_MQTT
 
+#if PLATFORM_OPL1000
+static int opl_unsigned(const char *value, int n) {
+	int result = 0;
+	if (n < 1 || n > 5) return -1;
+	for (int i = 0; i < n; i++) {
+		if (value[i] < '0' || value[i] > '9') return -1;
+		result = result * 10 + value[i] - '0';
+	}
+	return result;
+}
+
+extern int OpenOPL1000_FimFault(void);
+static int opl_config_error(http_request_t *request) {
+	poststr(request, OpenOPL1000_FimFault() ? "Storage fault. Cold restart and verify settings." : "Invalid settings or busy. Check values and retry.");
+	http_html_end(request);
+	poststr(request, NULL);
+	return 0;
+}
+#endif
 int http_fn_cfg_mqtt_set(http_request_t* request) {
 	char tmpA[128];
 	http_setup(request, httpMimeTypeHTML);
 	http_html_start(request, "Saving MQTT");
+#if PLATFORM_OPL1000
+	/* Reject overlength fields before applying any part of the form. */
+	const char *names[] = {"host","port","user","password","client","group"};
+	const size_t limits[] = {sizeof(tmpA),6,sizeof(g_cfg.mqtt_userName),
+		sizeof(g_cfg.mqtt_pass),sizeof(g_cfg.mqtt_clientId),sizeof(g_cfg.mqtt_group)};
+	for (unsigned i = 0; i < 6; ++i) {
+		int n = http_getArg(request->url, names[i], tmpA, sizeof(tmpA));
+		if ((size_t)n >= limits[i] || (size_t)n != strlen(tmpA)) return opl_config_error(request);
+		if (i == 1 && n && (opl_unsigned(tmpA, n) < 1 || opl_unsigned(tmpA, n) > 65535)) return opl_config_error(request);
+	}
+	if (!OPL_BeginEdit()) return opl_config_error(request);
+#endif
 
 	if (http_getArg(request->url, "host", tmpA, sizeof(tmpA))) {
 	}
@@ -1237,6 +1268,16 @@ int http_fn_cfg_mqtt_set(http_request_t* request) {
 	CFG_SetMQTTCertFile(tmpA);
 #endif
 
+#if PLATFORM_OPL1000
+	/* Browser submits empty values when the user clears credentials. */
+	http_getArg(request->url, "user", tmpA, sizeof(tmpA));
+	CFG_SetMQTTUserName(tmpA);
+	http_getArg(request->url, "password", tmpA, sizeof(tmpA));
+	CFG_SetMQTTPass(tmpA);
+	if (http_getArg(request->url, "client", tmpA, sizeof(tmpA))) CFG_SetMQTTClientId(tmpA);
+	http_getArg(request->url, "group", tmpA, sizeof(tmpA));
+	CFG_SetMQTTGroupTopic(tmpA);
+#else
 	if (http_getArg(request->url, "user", tmpA, sizeof(tmpA))) {
 		CFG_SetMQTTUserName(tmpA);
 	}
@@ -1250,7 +1291,14 @@ int http_fn_cfg_mqtt_set(http_request_t* request) {
 		CFG_SetMQTTGroupTopic(tmpA);
 	}
 
+#endif
+#if PLATFORM_OPL1000
+	OPL_EndEdit();
+	CFG_Save_IfThereArePendingChanges();
+	if (g_cfg_pendingChanges) return opl_config_error(request);
+#else
 	CFG_Save_SetupTimer();
+#endif
 
 	poststr(request, "Please wait for module to connect... if there is problem, restart it from Index html page...");
 #if ENABLE_MQTT
@@ -1901,8 +1949,13 @@ int http_fn_cfg_wifi_set(http_request_t* request) {
 		poststr(request, NULL);
 		return 0;
 	}
-	bChanged = CFG_SetWiFiSSID(tmpA);
-	bChanged |= CFG_SetWiFiPass(password);
+	if ((int)strlen(tmpA) != ssidLen || (int)strlen(password) != passLen ||
+	    !OPL_BeginEdit()) return opl_config_error(request);
+	static bool wifiRestartPending;
+	wifiRestartPending |= CFG_SetWiFiSSID(tmpA);
+	wifiRestartPending |= CFG_SetWiFiPass(password);
+	bChanged = wifiRestartPending;
+	OPL_EndEdit();
 #else
 	if (http_getArg(request->url, "open", tmpA, sizeof(tmpA))) {
 		bChanged |= CFG_SetWiFiSSID("");
@@ -1944,7 +1997,7 @@ int http_fn_cfg_wifi_set(http_request_t* request) {
 #if PLATFORM_OPL1000
 	CFG_Save_IfThereArePendingChanges();
 	if (g_cfg_pendingChanges) {
-		poststr(request, "Save pending. Retry before rebooting.");
+		poststr(request, OpenOPL1000_FimFault() ? "Storage fault. Cold restart and verify settings." : "Save pending. Retry before rebooting.");
 		http_html_end(request);
 		poststr(request, NULL);
 		return 0;
@@ -1958,6 +2011,9 @@ int http_fn_cfg_wifi_set(http_request_t* request) {
 	else {
 		poststr(request, "<p>WiFi: Please wait for module to reset...</p>");
 		RESET_ScheduleModuleReset(3);
+#if PLATFORM_OPL1000
+		wifiRestartPending = false;
+#endif
 	}
 	poststr(request, "<br><a href=\"cfg_wifi\">Return to WiFi settings</a><br>");
 	poststr(request, htmlFooterReturnToCfgOrMainPage);
@@ -2200,6 +2256,9 @@ extern void* _os_malloc(size_t size);
 extern void _os_free(void* ptr);
 #endif
 
+#if PLATFORM_OPL1000
+#include "../../platforms/OPL1000/discovery.h"
+#else
 void doHomeAssistantDiscovery(const char* topic, http_request_t* request) {
 	int i;
 	int relayCount;
@@ -2831,6 +2890,7 @@ void doHomeAssistantDiscovery(const char* topic, http_request_t* request) {
 	}
 }
 
+#endif
 /// @brief Sends HomeAssistant discovery MQTT messages.
 /// @param request 
 /// @return 
@@ -2847,8 +2907,17 @@ int http_fn_ha_discovery(http_request_t* request) {
 
 	// even if it returns the empty HA topic,
 	// the function call below will set default
+#if PLATFORM_OPL1000
+	int n = http_getArg(request->url, "prefix", topic, sizeof(topic));
+	if (n >= (int)sizeof(topic) || n != (int)strlen(topic) || !discoveryStart(topic)) {
+		poststr(request, "Busy or invalid prefix/client ID.");
+		poststr(request, NULL);
+		return 0;
+	}
+#else
 	http_getArg(request->url, "prefix", topic, sizeof(topic));
 	doHomeAssistantDiscovery(topic, request);
+#endif
 
 	poststr(request, "MQTT discovery queued.");
 	poststr(request, NULL);
@@ -3221,6 +3290,27 @@ int http_fn_cfg_pins(http_request_t* request) {
 #if PLATFORM_BK7231N || PLATFORM_BK7231T
 	poststr(request, "<p>BK7231N/BK7231T supports PWM only on pins 6, 7, 8, 9, 24 and 26!</p>");
 #endif
+#if PLATFORM_OPL1000
+	short fields[PLATFORM_GPIO_MAX][3];
+	for (i = 0; i < PLATFORM_GPIO_MAX; i++) {
+		for (int k = 0; k < 3; k++) {
+			if (!k) sprintf(tmpA, "%i", i);
+			else sprintf(tmpA, "%c%i", k == 1 ? 'r' : 'e', i);
+			int n = http_getArg(request->url, tmpA, tmpB, sizeof(tmpB));
+			int value = opl_unsigned(tmpB, n);
+			if (n && (value < 0 || (!k ? !PIN_OPLRoleAllowed(i, value) : value >= CHANNEL_MAX)))
+				return opl_config_error(request);
+			fields[i][k] = value;
+			iChangedRequested += n != 0;
+		}
+	}
+	if (iChangedRequested) {
+		if (!OPL_BeginEdit()) return opl_config_error(request);
+		for (i = 0; i < PLATFORM_GPIO_MAX; i++)
+			iChanged += PIN_OPLApply(i, fields[i][0], fields[i][1], fields[i][2]);
+		OPL_EndEdit();
+	}
+#else
 	for (i = 0; i < PLATFORM_GPIO_MAX; i++) {
 		sprintf(tmpA, "%i", i);
 		if (http_getArg(request->url, tmpA, tmpB, sizeof(tmpB))) {
@@ -3268,12 +3358,16 @@ int http_fn_cfg_pins(http_request_t* request) {
 			}
 		}
 	}
+#endif
 	if (iChangedRequested > 0) {
 		// Anecdotally, if pins are configured badly, the
 		// second-timer breaks. To reconfigure, force
 		// saving the configuration instead of waiting.
 		//CFG_Save_SetupTimer(); 
 		CFG_Save_IfThereArePendingChanges();
+#if PLATFORM_OPL1000
+		if (g_cfg_pendingChanges) return opl_config_error(request);
+#endif
 
 		// Invoke Hass discovery if configuration has changed and not in safe mode.
 #if ENABLE_HA_DISCOVERY
@@ -3292,12 +3386,22 @@ int http_fn_cfg_pins(http_request_t* request) {
 		if (i) {
 			poststr(request, ",");
 		}
+#if PLATFORM_OPL1000
+		if (!PIN_OPLRoleAllowed(23, i)) {
+			poststr(request, "null");
+			continue;
+		}
+#endif
 		// print array with ["name_of_role",<Number of channnels for this role>]
 		hprintf255(request, "[\"%s\",%i]", htmlPinRoleNames[i],PIN_IOR_NofChan(i));
 	}
 	poststr(request, "];");
 
+#if PLATFORM_OPL1000
+	poststr(request, "var sr=r.map((e,i)=>e&&[e[0],i]).filter(Boolean).sort();");
+#else
 	poststr(request, "var  sr = r.map((e,i)=>{return e[0]+'#'+i}).sort(Intl.Collator().compare).map(e=>e.split('#'));");
+#endif
 	
 	poststr(request, "function hide_show() {"
 		"n=this.name;"
@@ -3345,6 +3449,9 @@ int http_fn_cfg_pins(http_request_t* request) {
 		" }");
 
 	for (i = 0; i < PLATFORM_GPIO_MAX; i++) {
+#if PLATFORM_OPL1000
+		if (!PIN_OPLRoleAllowed(i, IOR_Relay)) continue;
+#endif
 		// On BL602, any GPIO can be mapped to one of 5 PWM channels
 		// But on Beken chips, only certain pins can be PWM
 		int bCanThisPINbePWM;

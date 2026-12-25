@@ -14,12 +14,17 @@
 #include "hal_flash.h"
 #include "cmsis_os.h"
 
-#define TEST_ZONE 3u
+#define TEST_ZONE 1u
 #define TEST_BASE 0xB0000u
 #define TEST_BLOCK_SIZE 0x1000u
 #define TEST_BLOCKS 3u
 #define TEST_FILE_ID ((TEST_ZONE << 24) | (1u << 16) | 1u)
+#ifdef TEST_APS_PATCH
+#define DATA_SIZE 3584u
+static uint32_t vars_addr[1];
+#else
 #define DATA_SIZE 128u
+#endif
 #define FLASH_SIZE (TEST_BLOCK_SIZE * TEST_BLOCKS)
 
 /* Kept intact across simulated FIM cold boots, as external NOR would be. */
@@ -38,6 +43,9 @@ static uint32_t file_addr[1];
 static T_MwFimFileInfo swap_files[] = {{0xFFFFFFFFu, 0, 0, NULL, NULL}};
 static T_MwFimFileInfo data_files[] = {
     {TEST_FILE_ID, 1, DATA_SIZE, NULL, file_addr},
+#ifdef TEST_APS_PATCH
+    {TEST_FILE_ID + 1, 1, 80, NULL, vars_addr},
+#endif
     {0xFFFFFFFFu, 0, 0, NULL, NULL}
 };
 static T_MwFimFileInfo empty_files[] = {{0xFFFFFFFFu, 0, 0, NULL, NULL}};
@@ -94,6 +102,9 @@ int32_t osSemaphoreRelease(osSemaphoreId semaphore)
 int Boot_CheckWarmBoot(void) { return 0; }
 
 #include "mw_fim.c"
+#ifdef TEST_APS_PATCH
+#include "mw_fim_patch.c"
+#endif
 
 static void cold_boot(void)
 {
@@ -103,6 +114,9 @@ static void cold_boot(void)
     versions[0] = versions[1] = versions[2] = 1;
     T_MwFimZoneInfo zone = {TEST_BASE, TEST_BLOCK_SIZE, TEST_BLOCKS, versions};
     MwFim_PreInitCold();
+#ifdef TEST_APS_PATCH
+    MwFim_PreInit_patch();
+#endif
     assert(MwFim_ZoneInfoUpdate(TEST_ZONE, &zone) == MW_FIM_OK);
     assert(MwFim_GroupInfoUpdate(TEST_ZONE, 0, swap_files) == MW_FIM_OK);
     assert(MwFim_GroupInfoUpdate(TEST_ZONE, 1, data_files) == MW_FIM_OK);
@@ -110,6 +124,9 @@ static void cold_boot(void)
     MwFim_GroupSizeCheck();
     MwFim_GroupStatusFill();
     MwFim_GroupBlockParser();
+#ifdef TEST_APS_PATCH
+    MwFim_FileDataDefaultFill();
+#endif
     g_tMwFimSemaphoreId = osSemaphoreCreate(NULL, 1);
     g_ubMwFimInit = 1;
 }
@@ -129,6 +146,54 @@ static uint8_t read_value(void)
     return data[0];
 }
 
+#ifdef TEST_APS_PATCH
+static void check_pair(uint8_t value)
+{
+    uint8_t vars[80];
+    assert(read_value() == value);
+    assert(MwFim_FileRead(TEST_FILE_ID+1, 0, sizeof(vars), vars) == MW_FIM_OK);
+    for (size_t i = 0; i < sizeof(vars); ++i) assert(vars[i] == 0x42);
+}
+
+int main(void)
+{
+    uint8_t vars[80], next[DATA_SIZE];
+    memset(nor, 0xff, sizeof(nor));
+    memset(vars, 0x42, sizeof(vars));
+    memset(next, 0x75, sizeof(next));
+    cold_boot();
+    assert(MwFim_FileWrite(TEST_FILE_ID+1, 0, sizeof(vars), vars) == MW_FIM_OK);
+    for (unsigned i = 0; i < 1000; i++) {
+        write_value((uint8_t)i);
+        cold_boot();
+        check_pair((uint8_t)i);
+    }
+    /* Each config replacement commits its group header last. */
+    for (unsigned i = 1; i <= 6; i++) {
+        fail_program_call = program_calls + i;
+        cut_after_program_bytes = 5;
+        assert(MwFim_FileWrite(TEST_FILE_ID, 0, sizeof(next), next) == MW_FIM_FAIL);
+        if (i <= 2) assert(file_addr[0] == MW_FIM_SWAP_DATA_REPLACE);
+        fail_program_call = 0;
+        cold_boot();
+        check_pair((uint8_t)999);
+    }
+    write_value(0x75);
+    cold_boot();
+    check_pair(0x75);
+    fail_erase_call = erase_calls + 1;
+    memset(next, 0x43, sizeof(next));
+    assert(MwFim_FileWrite(TEST_FILE_ID, 0, sizeof(next), next) == MW_FIM_FAIL);
+    fail_erase_call = 0;
+    cold_boot();
+    check_pair(0x43); /* reported failure after metadata commit */
+    write_value(0x55);
+    cold_boot();
+    check_pair(0x55);
+    puts("SDK patch 3584+80 rotation, reboot and interrupted swaps passed");
+    return 0;
+}
+#else
 static void fresh_near_full(void)
 {
     memset(nor, 0xFF, sizeof(nor));
@@ -218,3 +283,4 @@ int main(void)
     puts("SDK FIM rotation and corrupt-newest checks passed");
     return 0;
 }
+#endif

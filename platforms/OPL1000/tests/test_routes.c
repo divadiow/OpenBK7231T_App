@@ -27,5 +27,15 @@ int main(void)
         assert(opl_matching_routes("dev/1/set", matched) == 7);
         assert(matched[0] == noop);
     }
+    MQTT_ClearCallbacks();
+    char filter[] = "dev/+/set";
+    assert(!MQTT_RegisterCallback("dev/", filter, 1, noop));
+    filter[0]='x';
+    assert(!strcmp(callbacks[0]->subscriptionTopic, "dev/+/set"));
+    assert(!MQTT_RegisterCallback("dev2/", "dev2/+/set", 2, noop));
+    assert(opl_matching_routes("dev2/1/set", matched) == 1);
+    assert(!opl_matching_routes("dev20/1/set", matched));
+    assert(MQTT_RegisterCallback("dev/", "other/+", 1, noop) < 0);
+    assert(opl_matching_routes("dev/2/set", matched) == 1);
     return 0;
 }

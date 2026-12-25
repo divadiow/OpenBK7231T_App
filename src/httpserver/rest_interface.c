@@ -1063,6 +1063,13 @@ static int http_rest_post_logconfig(http_request_t* request) {
 	//jsmntok_t t[128]; /* We expect no more than 128 tokens */
 #define TOKEN_COUNT 128
 	jsmntok_t* t = os_malloc(sizeof(jsmntok_t) * TOKEN_COUNT);
+#if PLATFORM_OPL1000
+	if (!p || !t || !request->bodystart) {
+		if (p) os_free(p);
+		if (t) os_free(t);
+		return http_rest_error(request, 503, "No request buffer");
+	}
+#endif
 	char* json_str = request->bodystart;
 	int json_len = strlen(json_str);
 
@@ -1187,6 +1194,13 @@ static int http_rest_post_pins(http_request_t* request) {
 	//jsmntok_t t[128]; /* We expect no more than 128 tokens */
 #define TOKEN_COUNT 128
 	jsmntok_t* t = os_malloc(sizeof(jsmntok_t) * TOKEN_COUNT);
+#if PLATFORM_OPL1000
+	if (!p || !t || !request->bodystart) {
+		if (p) os_free(p);
+		if (t) os_free(t);
+		return http_rest_error(request, 503, "No request buffer");
+	}
+#endif
 	char* json_str = request->bodystart;
 	int json_len = strlen(json_str);
 
@@ -1212,6 +1226,66 @@ static int http_rest_post_pins(http_request_t* request) {
 		return http_rest_error(request, 400, tmp);
 	}
 
+#if PLATFORM_OPL1000
+	/* Stage both arrays before changing hardware, regardless of key order. */
+	short values[2][PLATFORM_GPIO_MAX];
+	memset(values, 0xff, sizeof(values));
+	int flag = -1, command = 0, seen = 0;
+	for (i = 1; i < r;) {
+		if (i + 1 >= r || t[i].type != JSMN_STRING ||
+		    !tryGetTokenString(json_str, &t[i], tokenStrValue)) goto invalidPins;
+		i++;
+		if (!strcmp(tokenStrValue, "deviceCommand")) {
+			if (command || t[i].type != JSMN_STRING ||
+			    !tryGetTokenString(json_str, &t[i], tokenStrValue)) goto invalidPins;
+			command = i++;
+			continue;
+		}
+		int kind = !strcmp(tokenStrValue, "roles") ? 0 : !strcmp(tokenStrValue, "channels") ? 1 : 2;
+		int count = 1;
+		if (kind < 2) {
+			if ((seen & (1 << kind)) || t[i].type != JSMN_ARRAY || t[i].size > PLATFORM_GPIO_MAX)
+				goto invalidPins;
+			seen |= 1 << kind;
+			count = t[i++].size;
+		} else if (flag >= 0 || strcmp(tokenStrValue, "deviceFlag")) goto invalidPins;
+		if (i + count > r) goto invalidPins;
+		for (int pin = 0; pin < count; pin++, i++) {
+			int value = 0;
+			if ((t[i].type != JSMN_PRIMITIVE && t[i].type != JSMN_STRING) ||
+			    t[i].end <= t[i].start || t[i].end - t[i].start > 3) goto invalidPins;
+			for (int k = t[i].start; k < t[i].end; k++) {
+				if (json_str[k] < '0' || json_str[k] > '9') goto invalidPins;
+				value = value * 10 + json_str[k] - '0';
+			}
+			if (kind == 0 && !PIN_OPLRoleAllowed(pin, value)) goto invalidPins;
+			if (kind == 1 && value >= CHANNEL_MAX) goto invalidPins;
+			if (kind == 2) {
+				if (value > 10) goto invalidPins;
+				flag = value;
+			} else values[kind][pin] = value;
+		}
+	}
+	if (!OPL_BeginEdit()) {
+		os_free(p);
+		os_free(t);
+		return http_rest_error(request, 503, "Busy");
+	}
+	for (i = 0; i < PLATFORM_GPIO_MAX; i++)
+		iChanged += PIN_OPLApply(i, values[0][i], values[1][i], -1);
+	if (flag >= 0) { CFG_SetFlag(flag, true); iChanged++; }
+	if (command && tryGetTokenString(json_str, &t[command], tokenStrValue)) {
+		CFG_SetShortStartupCommand_AndExecuteNow(tokenStrValue);
+		iChanged++;
+	}
+	OPL_EndEdit();
+	goto pinsDone;
+invalidPins:
+	os_free(p);
+	os_free(t);
+	return http_rest_error(request, 400, "Invalid pin configuration");
+pinsDone:
+#else
 	/* Loop over all keys of the root object */
 	for (i = 1; i < r; i++) {
 		if (tryGetTokenString(json_str, &t[i], tokenStrValue) != true) {
@@ -1285,6 +1359,7 @@ static int http_rest_post_pins(http_request_t* request) {
 				json_str + t[i].start);
 		}
 	}
+#endif
 	if (iChanged) {
 		CFG_Save_SetupTimer();
 		ADDLOG_DEBUG(LOG_FEATURE_API, "Changed %d - saved to flash", iChanged);
@@ -1308,6 +1383,13 @@ static int http_rest_post_channelTypes(http_request_t* request) {
 	//jsmntok_t t[128]; /* We expect no more than 128 tokens */
 #define TOKEN_COUNT 128
 	jsmntok_t* t = os_malloc(sizeof(jsmntok_t) * TOKEN_COUNT);
+#if PLATFORM_OPL1000
+	if (!p || !t || !request->bodystart) {
+		if (p) os_free(p);
+		if (t) os_free(t);
+		return http_rest_error(request, 503, "No request buffer");
+	}
+#endif
 	char* json_str = request->bodystart;
 	int json_len = strlen(json_str);
 
@@ -1488,6 +1570,13 @@ static int http_rest_post_channels(http_request_t* request) {
 	//jsmntok_t t[128]; /* We expect no more than 128 tokens */
 #define TOKEN_COUNT 128
 	jsmntok_t* t = os_malloc(sizeof(jsmntok_t) * TOKEN_COUNT);
+#if PLATFORM_OPL1000
+	if (!p || !t || !request->bodystart) {
+		if (p) os_free(p);
+		if (t) os_free(t);
+		return http_rest_error(request, 503, "No request buffer");
+	}
+#endif
 	char* json_str = request->bodystart;
 	int json_len = strlen(json_str);
 

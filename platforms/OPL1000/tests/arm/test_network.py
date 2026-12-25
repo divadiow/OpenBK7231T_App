@@ -33,6 +33,56 @@ class Network(arm.TargetImage):
                 self.assertEqual(self.uc.mem_read(self.sym[name], 1), b"\0")
             self.assertEqual(self.word("g_connectToWiFi"), 5)
 
+    def test_lost_lease_timer_schedules_worker_retry_on_associated_sta(self):
+        # Simulate a worker that exited after DHCP, then a lease disappearing
+        # without a disconnect event. osThreadCreate fails once so the actual
+        # retry path must release the reservation and schedule another try.
+        self.uc.mem_write(self.sym["g_secondsElapsed"], struct.pack("<I", 0))
+        self.uc.mem_write(self.sym["g_associated"], b"\1")
+        self.uc.mem_write(self.sym["g_haveIp"], b"\1")
+        self.uc.mem_write(self.sym["g_lwipStarted"], b"\1")
+        for name in ("netif_find", "dns_getserver", "sys_mutex_lock", "sys_mutex_unlock"):
+            self.uc.mem_write(self.sym[name] & ~1, b"\x00\x20\x70\x47")
+        self.uc.mem_write(self.sym["g_workerState"], b"\2")
+        self.uc.mem_write(self.sym["g_workerExitObserved"], b"\1")
+        self.uc.mem_write(self.sym["g_ip"], b"192.168.1.2\0".ljust(16, b"\0"))
+        report_fn = self.sym["OPL_ReportMemory"] & ~1
+        create_fn = 0x10006000
+        self.uc.mem_write(self.sym["osThreadCreate"], struct.pack("<I", create_fn | 1))
+        self.uc.mem_write(report_fn, b"\x70\x47")
+        self.uc.mem_write(create_fn, b"\x00\x20\x70\x47")  # return NULL
+        memory_reports = []
+
+        def capture_report(uc, address, _size, _user):
+            pointer = uc.reg_read(arm.UC_ARM_REG_R0)
+            memory_reports.append(bytes(uc.mem_read(pointer, 32)).split(b"\0", 1)[0])
+
+        self.uc.hook_add(arm.UC_HOOK_CODE, capture_report,
+                         begin=report_fn, end=report_fn)
+
+        self.call("HAL_WiFi_QuickTick", 1000)
+
+        self.assertEqual(self.uc.mem_read(self.sym["g_associated"], 1), b"\1")
+        self.assertEqual(self.uc.mem_read(self.sym["g_haveIp"], 1), b"\0")
+        self.assertEqual(self.uc.mem_read(self.sym["g_workerState"], 1), b"\0")
+        self.assertEqual(self.word("g_connectToWiFi"), 5)
+        self.assertEqual(self.uc.mem_read(self.sym["g_ip"], 8), b"0.0.0.0\0")
+        self.assertEqual(memory_reports, [b"dhcp_idle"])
+
+    def test_active_worker_keeps_running_state_during_lease_loss(self):
+        self.uc.mem_write(self.sym["g_secondsElapsed"], struct.pack("<I", 0))
+        self.uc.mem_write(self.sym["g_associated"], b"\1")
+        self.uc.mem_write(self.sym["g_haveIp"], b"\1")
+        self.uc.mem_write(self.sym["g_lwipStarted"], b"\0")
+        self.uc.mem_write(self.sym["g_workerState"], b"\1")
+
+        self.call("HAL_WiFi_QuickTick", 1000)
+
+        self.assertEqual(self.uc.mem_read(self.sym["g_workerState"], 1), b"\1")
+        self.assertEqual(self.uc.mem_read(self.sym["g_associated"], 1), b"\1")
+        self.assertEqual(self.uc.mem_read(self.sym["g_haveIp"], 1), b"\0")
+        self.assertEqual(self.word("g_connectToWiFi"), 5)
+
     @unittest.skipUnless(arm.ROM, "needs the local DW2 ROM for string functions")
     def test_mqtt_fragments(self):
         self.uc.mem_write(self.sym["g_rx_mutex"], struct.pack("<I", 1))
@@ -56,6 +106,76 @@ class Network(arm.TargetImage):
         expected = b"\0\x09dev/1/set\0\x0242"
         self.assertEqual(self.word("mqtt_rx_buffer_count"), len(expected))
         self.assertEqual(self.uc.mem_read(self.sym["mqtt_rx_buffer"], len(expected)), expected)
+
+@unittest.skipUnless(arm.ROM, "needs the local DW2 ROM for string functions")
+class BrokerWire(arm.TargetImage):
+    """Drive actual SDK PUBLISH parsing through OpenBeken channel routing."""
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        for key, value in list(cls.sym.items()):
+            cls.sym.setdefault(key.split(".")[0], value)
+        for key in ("addLogAdv", "xQueueGenericReceive", "xQueueGenericSend",
+                    "sys_mutex_lock", "sys_mutex_unlock", "xQueueTakeMutexRecursive",
+                    "xQueueGiveMutexRecursive"):
+            address = cls.sym[key] & ~1
+            if arm.ROM or address >= 0x400000:
+                cls.uc.mem_write(address, b"\x01\x20\x70\x47")
+
+    def setUp(self):
+        super().setUp()
+        self.client = 0x20002000
+        self.uc.mem_write(self.sym["g_rx_mutex"], struct.pack("<I", 1))
+        client_id = 0x20000240
+        self.uc.mem_write(client_id, b"dev\0")
+        self.call("CFG_SetMQTTClientId", client_id)
+        self.call("MQTT_InitCallbacks")
+        route = self.sym["slots"]
+        callback, = struct.unpack("<I", self.uc.mem_read(route + 12, 4))
+        self.assertEqual(callback, self.sym["channelSet"] | 1)
+        self.write_publish_callbacks()
+
+    def write_publish_callbacks(self):
+        # Offsets verified from the pinned MQTT client definition and linked
+        # target disassembly. rx_buffer starts at client + 236.
+        self.uc.mem_write(self.client + 220, struct.pack("<I", 0))
+        self.uc.mem_write(self.client + 224,
+                          struct.pack("<I", self.sym["mqtt_incoming_data_cb"] | 1))
+        self.uc.mem_write(self.client + 228,
+                          struct.pack("<I", self.sym["mqtt_incoming_publish_cb"] | 1))
+
+    def publish(self, topic, payload):
+        encoded = topic.encode("ascii")
+        variable = struct.pack(">H", len(encoded)) + encoded + payload
+        packet = bytes((0x30, len(variable))) + variable
+        self.uc.mem_write(self.client + 236, packet)
+        self.uc.mem_write(self.client + 232, struct.pack("<I", len(packet)))
+        self.call("mqtt_message_received", self.client, 2, len(variable), 0)
+
+    def test_empty_and_nonempty_channel_publish(self):
+        self.uc.mem_write(self.sym["g_enable_pins"], b"\1")
+        self.uc.mem_write(self.sym["g_pwmFrequency"], struct.pack("<I", 500))
+        self.call("PIN_SetPinChannelForPinIndex", 23, 1)
+        self.call("PIN_SetPinRoleForPinIndex", 23, arm.TargetPinTest.pin_role_index(self, "PWM_n"))
+        self.publish("dev/1/set", b"37")
+        calls = self.call("MQTT_process_received")
+        config = next(c for c in calls if c[0] == "Hal_Pwm_SimpleConfigSet")
+        self.assertEqual(config[1:4], (1, 63, 500))
+        # Empty retained /set packets must arrive and be ignored by channelSet.
+        self.publish("dev/1/set", b"")
+        self.assertEqual(self.result, 0)
+        self.call("MQTT_process_received")
+        self.assertEqual(self.result, 1)
+        self.call("CHANNEL_Get", 1)
+        self.assertEqual(self.result, 37)
+
+        self.publish("dev/1/set", b"1")
+        self.assertEqual(self.result, 0)
+        self.call("MQTT_process_received")
+        self.assertEqual(self.result, 1)
+        self.call("CHANNEL_Get", 1)
+        self.assertEqual(self.result, 1)
 
 
 @unittest.skipUnless(arm.ROM, "requires local ROM memcpy and CRC helpers")
@@ -81,6 +201,12 @@ class Configuration(arm.TargetImage):
         dirty = self.sym["g_cfg_pendingChanges"]
         self.call("CFG_Save_IfThereArePendingChanges")
         self.assertNotEqual(self.uc.mem_read(dirty, 4), bytes(4))
+        self.call("CFG_Save_IfThereArePendingChanges")
+        self.assertEqual(len(records), 1)
+        # Simulate cold reinitialization of the guard alone, retaining the
+        # pending snapshot to verify accounting. SDK reboot is tested in C.
+        self.assertEqual(self.uc.mem_read(self.sym["oplFimState"], 1), b"\2")
+        self.uc.mem_write(self.sym["oplFimState"], b"\0")
         self.uc.mem_write(0x10003000, b"\x01\x20\x70\x47")
         self.uc.mem_write(self.sym["MwFim_FileWrite"], struct.pack("<I", 0x10003001))
         self.uc.hook_add(arm.UC_HOOK_CODE, capture, begin=0x10003000, end=0x10003000)

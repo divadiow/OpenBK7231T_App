@@ -47,8 +47,15 @@ SECTIONS
         KEEP(*(.shm_rodata))
         KEEP(*(.shm_rodata*))
         . = ALIGN(4);
-        KEEP(*(.shm_data))
         KEEP(*(.shm_data*))
+        __shm_load_end__ = .;
+    } > SHM
+
+    /* Only zero-initialized objects belong here. Cold entry clears them.
+     * Retained warm wake preserves the live data. */
+    .shm_zero (NOLOAD) :
+    {
+        __shm_zero_start__ = .;
         KEEP(*(.shm_bss))
         KEEP(*(.shm_bss*))
         . = ALIGN(4);

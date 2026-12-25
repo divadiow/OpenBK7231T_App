@@ -990,6 +990,10 @@ void Main_OnEverySecond()
 
 
 #if ENABLE_HA_DISCOVERY
+#if PLATFORM_OPL1000
+	extern void OPL_DiscoveryTick(void);
+	OPL_DiscoveryTick();
+#endif
 	if (g_doHomeAssistantDiscoveryIn) {
 		if (MQTT_IsReady()) {
 			g_doHomeAssistantDiscoveryIn--;
@@ -1193,6 +1197,9 @@ void QuickTick(void* param)
 #endif
 
 	// WiFi LED
+#if PLATFORM_OPL1000
+	HAL_WiFi_QuickTick(g_deltaTimeMS);
+#endif
 	// In Open Access point mode, fast blink
 	if (Main_IsOpenAccessPointMode()) {
 		g_wifiLedToggleTime += g_deltaTimeMS;
@@ -1540,6 +1547,11 @@ void Main_Init_Before_Delay()
 		ADDLOGF_INFO("###### safe mode activated - boot failures %d", g_bootFailures);
 	}
 	CFG_InitAndLoad();
+#if PLATFORM_OPL1000
+	/* Read both records before a failed sector swap can invalidate FIM. */
+	extern void OpenOPL1000_CommitBootCount(void);
+	OpenOPL1000_CommitBootCount();
+#endif
 
 #if ENABLE_DRIVER_XIAOMI_COMPACT4
 	// Keep motor hardware inert before normal driver startup and throughout safe mode.

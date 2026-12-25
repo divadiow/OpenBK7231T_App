@@ -12,7 +12,7 @@ typedef struct {
     float TotalConsumption, TodayConsumpion, YesterdayConsumption;
     int32_t save_counter;
     float ConsumptionHistory[2];
-    int32_t ConsumptionResetTime;
+    int64_t ConsumptionResetTime;
     unsigned char reseved[3];
     char actual_mday;
 } ENERGY_METERING_DATA;
@@ -34,7 +34,7 @@ static int read_result, write_result;
 static uint32_t read_id, write_id;
 static uint16_t read_size, write_size;
 static uint8_t persisted[3584];
-static uint8_t persisted_vars[64];
+static uint8_t persisted_vars[sizeof(FLASH_VARS_STRUCTURE)];
 static int write_calls;
 static int zone_calls, group_calls, version_calls;
 static T_MwFimZoneInfo registered_zone;
@@ -106,7 +106,7 @@ int main(void)
     assert(g_OpenOPL1000FimGroupTable11[0].uwDataSize == sizeof(mainConfig_t));
     assert(g_OpenOPL1000FimGroupTable11[1].uwDataSize == sizeof(FLASH_VARS_STRUCTURE));
     assert(sizeof(mainConfig_t) == 3584);
-    assert(sizeof(FLASH_VARS_STRUCTURE) == 64);
+    assert(sizeof(FLASH_VARS_STRUCTURE) == 80);
     assert(sizeof(mainConfig_t) + sizeof(FLASH_VARS_STRUCTURE) + 2 * 12 + 12 <= 0x1000);
 
     assert(HAL_Configuration_ReadConfigMemory(NULL, sizeof(cfg)) == 0);
@@ -140,15 +140,21 @@ int main(void)
     for (size_t i = 0; i < sizeof(cfg); ++i) assert(cfg[i] == 0);
 
     memset(cfg, 0, sizeof(cfg));
-    assert(beken_hal_flash_read(0, cfg, sizeof(cfg)) == 0);
-    for (size_t i = 0; i < sizeof(cfg); ++i) assert(cfg[i] == 0xFF);
-    assert(beken_hal_flash_read(0, NULL, sizeof(cfg)) == 0);
+    assert(beken_hal_flash_read(0, cfg, sizeof(cfg)) == -1);
+    for (size_t i = 0; i < sizeof(cfg); ++i) assert(cfg[i] == 0);
+    assert(beken_hal_flash_read(0, NULL, sizeof(cfg)) == -1);
+
+    assert(OpenOPL1000_FimFault());
+    HAL_FlashVars_SaveChannel(0, 43);
+    assert(write_calls == 2);
+    oplFimState = FIM_IDLE; /* simulate cold reinitialization */
 
     /* A failed changed-value write must remain retryable on an identical call. */
     read_result = MW_FIM_FAIL;
     write_result = MW_FIM_FAIL;
     HAL_FlashVars_SaveChannel(0, 42);
     assert(write_calls == 3);
+    oplFimState = FIM_IDLE; /* model recovery before checking dirty tracking */
     write_result = MW_FIM_OK;
     HAL_FlashVars_SaveChannel(0, 42);
     assert(write_calls == 4);
@@ -158,12 +164,16 @@ int main(void)
     write_result = MW_FIM_FAIL;
     HAL_FlashVars_SaveLED(1, 22, 33, 1, 2, 3, 1);
     assert(write_calls == 5);
+    oplFimState = FIM_IDLE;
     write_result = MW_FIM_OK;
     HAL_FlashVars_SaveLED(1, 22, 33, 1, 2, 3, 1);
     assert(write_calls == 6);
     assert(((FLASH_VARS_STRUCTURE *)persisted_vars)->rgb[2] == 3);
 
+    int calls = write_calls;
     HAL_FlashVars_IncreaseBootCount();
+    assert(write_calls == calls);
+    OpenOPL1000_CommitBootCount();
     assert(((FLASH_VARS_STRUCTURE *)persisted_vars)->boot_count == 1);
     HAL_FlashVars_SaveBootComplete();
     assert(((FLASH_VARS_STRUCTURE *)persisted_vars)->boot_success_count == 1);

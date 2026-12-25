@@ -110,6 +110,30 @@ static bool mqtt_partial = false;
 static int mqtt_len_pos = 0;
 static int mqtt_partial_bytes = 0;
 static int mqtt_partial_start_head;
+#if PLATFORM_OPL1000
+/* The producer may time out without owning the RX lock. Defer rollback
+ * to the next lock owner. The saved start is also the committed head. */
+static unsigned char opl_rx_abort;
+static unsigned opl_rx_drops;
+
+static void opl_rx_cancel(void)
+{
+    if (mqtt_partial) {
+        mqtt_rx_buffer_head = mqtt_partial_start_head;
+        mqtt_rx_buffer_count -= mqtt_partial_bytes;
+        mqtt_partial_bytes = 0;
+        mqtt_partial = false;
+    }
+}
+
+static void opl_rx_cleanup(void)
+{
+    if (__atomic_exchange_n(&opl_rx_abort, 0, __ATOMIC_ACQ_REL))
+        opl_rx_cancel();
+}
+
+unsigned OPL_RxDrops(void) { return __atomic_load_n(&opl_rx_drops, __ATOMIC_RELAXED); }
+#endif
 
 int addLenData(int len, const unsigned char* data, bool add_len)
 {
@@ -232,8 +256,23 @@ int MQTT_Post_Received(const char *topic, int topiclen, const unsigned char *dat
 	// The TCP/IP callback only shares this ring buffer with our command task.
 	if(!MQTT_RX_Mutex_Take(100))
 	{
+#if PLATFORM_OPL1000
+		__atomic_store_n(&opl_rx_abort, 1, __ATOMIC_RELEASE);
+		__atomic_fetch_add(&opl_rx_drops, 1, __ATOMIC_RELAXED);
+#endif
 		return 0;
 	}
+#if PLATFORM_OPL1000
+	opl_rx_cleanup();
+	if (!topic || topiclen <= 0 || topiclen >= (int)sizeof(temp_topic) ||
+	    datalen < 0 || (datalen && !data) || datalen >= (int)sizeof(temp_data))
+		goto fail;
+	if (mqtt_partial) {
+		int prior = ((int)mqtt_rx_buffer[mqtt_len_pos] << 8) |
+			mqtt_rx_buffer[(mqtt_len_pos + 1) % MQTT_RX_BUFFER_MAX];
+		if (prior + datalen >= (int)sizeof(temp_data)) goto fail;
+	}
+#endif
 
 	if(!mqtt_partial)
 	{
@@ -265,6 +304,9 @@ int MQTT_Post_Received(const char *topic, int topiclen, const unsigned char *dat
 	}
 
 	mqtt_partial = !complete;
+#if PLATFORM_OPL1000
+	if (complete) mqtt_partial_bytes = 0;
+#endif
 
 	MQTT_RX_Mutex_Free();
 
@@ -273,12 +315,16 @@ int MQTT_Post_Received(const char *topic, int topiclen, const unsigned char *dat
 #endif
 	return 1;
 fail:
+#if PLATFORM_OPL1000
+	__atomic_fetch_add(&opl_rx_drops, 1, __ATOMIC_RELAXED);
+#endif
 	if(mqtt_partial_bytes > 0)
 	{
 		mqtt_rx_buffer_head = mqtt_partial_start_head;
 		mqtt_rx_buffer_count -= mqtt_partial_bytes;
 	}
 	mqtt_partial = false;
+	mqtt_partial_bytes = 0;
 	MQTT_RX_Mutex_Free();
 	return 0;
 }
@@ -290,7 +336,12 @@ int get_received(char **topic, int *topiclen, unsigned char **data, int *datalen
 	if (!MQTT_RX_Mutex_Take(100)) {
 		return 0;
 	}
+#if PLATFORM_OPL1000
+	opl_rx_cleanup();
+	if (mqtt_rx_buffer_tail != (mqtt_partial ? mqtt_partial_start_head : mqtt_rx_buffer_head)) {
+#else
 	if (!mqtt_partial && mqtt_rx_buffer_tail != mqtt_rx_buffer_head){
+#endif
 		getLenData(topiclen, temp_topic, sizeof(temp_topic)-1);
 		temp_topic[*topiclen] = 0;
 		getLenData(datalen, temp_data, sizeof(temp_data)-1);
@@ -336,7 +387,11 @@ typedef struct mqtt_callback_tag {
 	mqtt_callback_fn callback;
 } mqtt_callback_t;
 
+#if PLATFORM_OPL1000
+#define MAX_MQTT_CALLBACKS 8
+#else
 #define MAX_MQTT_CALLBACKS 32
+#endif
 static mqtt_callback_t* callbacks[MAX_MQTT_CALLBACKS];
 static int numCallbacks = 0;
 // note: only one incomming can be processed at a time.
@@ -911,6 +966,10 @@ int tasCmnd(obk_mqtt_request_t* request) {
 //  mqtt_get_request_stats(mqtt_client,outUsed, outMax,outFreeMem);
 //}
 
+#if PLATFORM_OPL1000
+#include "../../platforms/OPL1000/mqtt_session.h"
+#endif
+
 // copied here because for some reason renames in sdk?
 static void MQTT_disconnect(mqtt_client_t* client)
 {
@@ -918,6 +977,9 @@ static void MQTT_disconnect(mqtt_client_t* client)
 		return;
 	// this is what it was renamed to.  why?
 	LOCK_TCPIP_CORE();
+#if PLATFORM_OPL1000
+	opl_session_end();
+#endif
 	mqtt_disconnect(client);
 	UNLOCK_TCPIP_CORE();
 
@@ -1106,7 +1168,11 @@ static void mqtt_incoming_data_cb(void* arg, const u8_t* data, u16_t len, u8_t f
 			if (callbacks[i] == 0)
 				continue;
 			char* cbtopic = callbacks[i]->topic;
+#if PLATFORM_OPL1000
+			if (!strncmp(g_mqtt_request.topic, cbtopic, slots[i].prefix))
+#else
 			if (!strncmp(g_mqtt_request.topic, cbtopic, strlen(cbtopic)))
+#endif
 			{
 #if PLATFORM_OPL1000
 				if (!MQTT_Post_Received(g_mqtt_request.topic, strlen(g_mqtt_request.topic),
@@ -1131,6 +1197,9 @@ static void mqtt_incoming_data_cb(void* arg, const u8_t* data, u16_t len, u8_t f
 
 
 // run from userland (quicktick or wakeable thread)
+#if PLATFORM_OPL1000
+__attribute__((noinline))
+#endif
 int MQTT_process_received(){
 	char *topic;
 	int topiclen;
@@ -1188,13 +1257,13 @@ static void mqtt_incoming_publish_cb(void* arg, const char* topic, u32_t tot_len
 	/* Reject a whole oversized command and abandon any interrupted
 	 * fragment before accepting the next PUBLISH. Never execute a prefix. */
 	g_mqtt_request.topic[0] = 0;
-	if (!MQTT_RX_Mutex_Take(100)) return;
-	if (mqtt_partial) {
-		mqtt_rx_buffer_head = mqtt_partial_start_head;
-		mqtt_rx_buffer_count -= mqtt_partial_bytes;
-		mqtt_partial = false;
-		mqtt_partial_bytes = 0;
+	if (!MQTT_RX_Mutex_Take(100)) {
+		__atomic_store_n(&opl_rx_abort, 1, __ATOMIC_RELEASE);
+		__atomic_fetch_add(&opl_rx_drops, 1, __ATOMIC_RELAXED);
+		return;
 	}
+	opl_rx_cleanup();
+	opl_rx_cancel();
 	MQTT_RX_Mutex_Free();
 	if (tot_len >= sizeof(temp_data) || strlen(topic) >= sizeof(temp_topic) ||
 	    strlen(topic) >= sizeof(g_mqtt_request.topic)) return;
@@ -1212,7 +1281,11 @@ static void mqtt_incoming_publish_cb(void* arg, const char* topic, u32_t tot_len
 			continue;
 		}
 		char* cbtopic = callbacks[i]->topic;
+#if PLATFORM_OPL1000
+		if (!strncmp(topic, cbtopic, slots[i].prefix))
+#else
 		if (!strncmp(topic, cbtopic, strlen(cbtopic)))
+#endif
 		{
 			strncpy(g_mqtt_request.topic, topic, sizeof(g_mqtt_request.topic) - 1);
 			g_mqtt_request.topic[sizeof(g_mqtt_request.topic) - 1] = 0;
@@ -1264,6 +1337,9 @@ static void mqtt_connection_cb(mqtt_client_t* client, void* arg, mqtt_connection
 			LWIP_CONST_CAST(void*, &mqtt_client_info));
 		//UNLOCK_TCPIP_CORE();
 
+#if PLATFORM_OPL1000
+		opl_session_begin(client);
+#else
 		// subscribe to all callback subscription topics
 		// this makes a BIG assumption that we can subscribe multiple times to the same one?
 		// TODO - check that subscribing multiple times to the same topic is not BAD
@@ -1298,6 +1374,7 @@ static void mqtt_connection_cb(mqtt_client_t* client, void* arg, mqtt_connection
 		}
 
 		g_just_connected = 1;
+#endif
 
 		//mqtt_sub_unsub(client,
 		//        "topic_qos1", 1,
@@ -1310,6 +1387,11 @@ static void mqtt_connection_cb(mqtt_client_t* client, void* arg, mqtt_connection
 	}
 	else {
 		addLogAdv(LOG_INFO, LOG_FEATURE_MQTT, "mqtt_connection_cb: Disconnected, reason: %d(%s)", status, get_callback_error(status));
+#if PLATFORM_OPL1000
+		opl_session_end();
+		g_mqtt_request.topic[0] = 0;
+		__atomic_store_n(&opl_rx_abort, 1, __ATOMIC_RELEASE);
+#else
 		if(mqtt_partial && MQTT_RX_Mutex_Take(100))
 		{
 			mqtt_rx_buffer_head = (mqtt_rx_buffer_head - mqtt_partial_bytes + MQTT_RX_BUFFER_MAX) % MQTT_RX_BUFFER_MAX;
@@ -1324,6 +1406,7 @@ static void mqtt_connection_cb(mqtt_client_t* client, void* arg, mqtt_connection
 			mqtt_len_pos = 0;
 			MQTT_RX_Mutex_Free();
 		}
+#endif
 	}
 }
 
@@ -2338,7 +2421,9 @@ int MQTT_RunEverySecondUpdate()
 
 	if (Main_HasWiFiConnected() == 0)
 	{
+#if !PLATFORM_OPL1000
 		mqtt_reconnect = 0;
+#endif
 		if (Main_HasFastConnect()) {
 			mqtt_loopsWithDisconnected = LOOPS_WITH_DISCONNECTED + 1;
 		}
@@ -2366,6 +2451,7 @@ int MQTT_RunEverySecondUpdate()
 		addLogAdv(LOG_INFO, LOG_FEATURE_MQTT, "MQTT base topic is dirty, will reinit callbacks and reconnect");
 #if PLATFORM_OPL1000
 		LOCK_TCPIP_CORE();
+		opl_session_end();
 #endif
 		MQTT_InitCallbacks();
 #if PLATFORM_OPL1000
@@ -2393,7 +2479,19 @@ int MQTT_RunEverySecondUpdate()
 	if (mqtt_client){
 		LOCK_TCPIP_CORE();
 		res = mqtt_client_is_connected(mqtt_client);
+#if PLATFORM_OPL1000
+		if (res && !mqtt_reconnect) opl_session_tick(mqtt_client);
+		bool ready = opl_session.ready && !mqtt_reconnect;
+#endif
 		UNLOCK_TCPIP_CORE();
+#if PLATFORM_OPL1000
+		/* Keep the transport up while waiting for SUBACK and online PUBCOMP.
+		 * The return value also drives local MQTT state change events. */
+		if (res && !mqtt_reconnect && !ready) {
+			MQTT_Mutex_Free();
+			return 0;
+		}
+#endif
 	}
 	// if asked to reconnect (e.g. change of topic(s))
 	if (mqtt_reconnect > 0)
@@ -2410,6 +2508,10 @@ int MQTT_RunEverySecondUpdate()
 				mqtt_loopsWithDisconnected = LOOPS_WITH_DISCONNECTED - 2;
 			}
 		}
+#if PLATFORM_OPL1000
+		MQTT_Mutex_Free();
+		return 0;
+#endif
 	}
 
 	if (mqtt_client == 0 || res == 0)
@@ -2436,6 +2538,9 @@ int MQTT_RunEverySecondUpdate()
 				else
 				{
 					LOCK_TCPIP_CORE();
+#if PLATFORM_OPL1000
+					opl_session_end();
+#endif
 					mqtt_disconnect(mqtt_client);
 #if defined(MQTT_CLIENT_CLEANUP)
 					mqtt_client_cleanup(mqtt_client);
@@ -2463,8 +2568,16 @@ int MQTT_RunEverySecondUpdate()
 	}
 	else {
 		// things to do in our threads on connection accepted.
+#if PLATFORM_OPL1000
+		LOCK_TCPIP_CORE();
+		int justConnected = g_just_connected;
+		g_just_connected = 0;
+		UNLOCK_TCPIP_CORE();
+		if (justConnected) {
+#else
 		if (g_just_connected){
 			g_just_connected = 0;
+#endif
 			// publish all values on state
 			if (CFG_HasFlag(OBK_FLAG_MQTT_BROADCASTSELFSTATEONCONNECT)) {
 				g_wantTasmotaTeleSend = 1;
@@ -2729,6 +2842,9 @@ bool MQTT_IsReady() {
 	if (mqtt_client){
 		LOCK_TCPIP_CORE();
 		res = mqtt_client_is_connected(mqtt_client);
+#if PLATFORM_OPL1000
+		res = res && opl_session.ready;
+#endif
 		UNLOCK_TCPIP_CORE();
 	}
 	return mqtt_client && res;

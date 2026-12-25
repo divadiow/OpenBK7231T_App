@@ -167,7 +167,7 @@ exit:
 #include "../hal/hal_wifi.h"
 #include "../cmnds/cmd_public.h"
 
-#define OPENOPL1000_SHM_DATA   __attribute__((section(".shm_data"), used, aligned(4)))
+#define OPENOPL1000_SHM_DATA   __attribute__((section(".shm_bss"), used, aligned(4)))
 
 /*
  * v37b builds on v36 and the proven v35/v36 split-M3 layout:
@@ -189,9 +189,15 @@ static struct sockaddr_storage g_opl1000_source_addr OPENOPL1000_SHM_DATA = {0};
 
 #define OPL1000_HTTP_TOTAL_TIMEOUT_MS 8000
 
+/* This target serves one socket synchronously. Share one deadline
+ * across fragmented reads, all flushed chunks and the final send. */
+static TickType_t opl_http_start;
+
 static int opl_http_socket_send(void *context, const void *data, size_t length)
 {
 	int fd = *(int *)context;
+	if (opl_http_expired(xTaskGetTickCount(), opl_http_start,
+	    pdMS_TO_TICKS(OPL1000_HTTP_TOTAL_TIMEOUT_MS))) return -1;
 	return send(fd, data, length, 0);
 }
 
@@ -220,13 +226,13 @@ static void tcp_client_process_sync(tcp_thread_t* arg)
 	request->replymaxlen = OPL1000_HTTP_REPLY_SIZE - 1;
 	request->replylen = 0;
 
-	TickType_t start_ticks = xTaskGetTickCount();
+	opl_http_start = xTaskGetTickCount();
 	while(1)
 	{
 		int remaining = request->receivedLenmax - request->receivedLen;
 		if (remaining <= 0) break;
-		if ((TickType_t)(xTaskGetTickCount() - start_ticks) >=
-		    (TickType_t)((OPL1000_HTTP_TOTAL_TIMEOUT_MS * configTICK_RATE_HZ) / 1000)) {
+		if (opl_http_expired(xTaskGetTickCount(), opl_http_start,
+		    pdMS_TO_TICKS(OPL1000_HTTP_TOTAL_TIMEOUT_MS))) {
 			break;
 		}
 		int received = recv(fd, request->received + request->receivedLen, remaining, 0);

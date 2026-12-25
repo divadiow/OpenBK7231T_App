@@ -7,6 +7,10 @@
 #define DEFAULT_NTP_SERVER "217.147.223.78"
 
 extern int g_cfg_pendingChanges;
+#if PLATFORM_OPL1000
+bool OPL_BeginEdit(void);
+void OPL_EndEdit(void);
+#endif
 
 const char *CFG_GetDeviceName();
 const char *CFG_GetShortDeviceName();

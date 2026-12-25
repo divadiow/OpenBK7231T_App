@@ -34,7 +34,23 @@ does not validate filesystem durability or a physical power rail collapse.
 Corruption coverage targets a newest file header. The FIM format does not
 checksum file payloads, so payload bit corruption is not detected by this
 middleware and is not asserted as recoverable.
-Migration/default filling is not covered: the pinned SDK's
-`MwFim_PreInitCold` binds `MwFim_FileDataDefaultFill` to `MwFim_Dummy`, and
-this small fixture does not model the full firmware's version-registration
-sequence.
+## Production replacement path
+
+The second sanitizer build includes the SDK APS_PATCH source and invokes
+MwFim_PreInit_patch after the cold defaults. The packed ARM tests verify that
+the actual SDK dispatch table points at the patched write and write-do
+functions, and check both record sizes from the linked application table.
+The 128-byte base test above does not describe the production swap algorithm.
+
+The patched fixture exercises zone 1 group 1, 3584-byte config and 80-byte
+FlashVars, 1000 replacements with cold reparsing, six torn program operations
+and a failed old-sector erase after commit. Both files survive the simulated
+restart. Another successful rotation follows. A failed swap can leave a
+replacement sentinel in RAM, and an erase failure can return failure after
+commit. Consequently the HAL blocks further access to either file until a
+cold restart on SDK write failure. Transient writer contention remains retryable.
+Both records are read before the first boot-count write.
+
+Default fill is invoked with the same NULL defaults as the application.
+Older records, version migration, permanent erase failures and power rail
+behavior remain unqualified.

@@ -357,9 +357,26 @@ void http_html_start(http_request_t *request, const char *pagename)
 	poststr(request, htmlBodyStart2);
 }
 
+#if PLATFORM_OPL1000
+const char pageScriptPart1[] =
+    "<script>const getElement=id=>document.getElementById(id);"
+    "function updateSliderValue(e){getElement(e.dataset.valueId).textContent=e.value}"
+    "function submitSlider(e){e.form.submit()}"
+    "function submitTemperature(e){getElement('kelvin132').value=Math.round(1e6/e.value);e.form.submit()}"
+    "let u=getElement('onlineFor'),s=getElement('state'),d=";
+const char pageScriptPart2[] = ",t=";
+const char pageScriptPart3[] =
+    ";if(u)setInterval(()=>u.textContent=++u.dataset.initial+'s',1000);"
+    "async function showState(){let c=new AbortController,a=setTimeout(()=>c.abort(),t);"
+    "try{let r=await fetch('index?state=1',{signal:c.signal}),h=await r.text();"
+    "if(r.ok&&!s.contains(document.activeElement))s.innerHTML=h}catch(e){}"
+    "finally{clearTimeout(a);setTimeout(showState,d)}}"
+    "if(s)showState();history.replaceState(null,'',location.pathname)</script>";
+#else
 const char pageScriptPart1[] = "<script type='text/javascript'>var firstTime,lastTime,onlineFor,req=null,onlineForEl=null,getElement=e=>document.getElementById(e);function isEditingControl(){var e=document.activeElement,t=e&&e.tagName,n=e&&e.type;return\"SELECT\"==t||\"INPUT\"==t&&(\"number\"==n||\"color\"==n||\"range\"==n)}function updateSliderValue(e){var t=getElement(e.dataset.valueId);t&&(t.textContent=e.value)}function submitSlider(e){updateSliderValue(e),e.form.submit()}function showState(){clearTimeout(firstTime),clearTimeout(lastTime),null!=req&&req.abort();var e=getElement(\"state\");e&&((req=new XMLHttpRequest).onreadystatechange=()=>{4==req.readyState&&\"OK\"==req.statusText&&(!isEditingControl()&&(e.innerHTML=req.responseText),clearTimeout(firstTime),clearTimeout(lastTime),lastTime=setTimeout(showState,";
 const char pageScriptPart2[] = "))},req.open(\"GET\",\"index?state=1\",!0),req.send()),firstTime=setTimeout(showState,";
 const char pageScriptPart3[] = ")}function fmtUpTime(e){var t,n,o=Math.floor(e/86400);return e%=86400,t=Math.floor(e/3600),e%=3600,n=Math.floor(e/60),e=e%60,0<o?o+` days, ${t} hours, ${n} minutes and ${e} seconds`:0<t?t+` hours, ${n} minutes and ${e} seconds`:0<n?n+` minutes and ${e} seconds`:`just ${e} seconds`}function updateOnlineFor(){onlineForEl.textContent=fmtUpTime(++onlineFor)}function onLoad(){(onlineForEl=getElement(\"onlineFor\"))&&(onlineFor=parseInt(onlineForEl.dataset.initial,10))&&setInterval(updateOnlineFor,1e3),showState()}function submitTemperature(e){updateSliderValue(e);var t=getElement(\"form132\");getElement(\"kelvin132\").value=Math.round(1e6/parseInt(e.value)),t.submit()}window.addEventListener(\"load\",onLoad),history.replaceState(null,\"\",window.location.pathname.slice(1)),setTimeout(()=>{var e=getElement(\"changed\");e&&(e.innerHTML=\"\")},5e3);</script>";
+#endif
 
 void http_html_end(http_request_t *request)
 {
@@ -395,8 +412,12 @@ const char *http_checkArg(const char *p, const char *n)
 {
 	while (1)
 	{
+		#if PLATFORM_OPL1000
+		if (*n == 0) return *p == '=' ? p : NULL;
+#else
 		if (*n == 0 && (*p == 0 || *p == '='))
 			return p;
+#endif
 		if (*p != *n)
 			return 0;
 		p++;
@@ -1089,7 +1110,17 @@ See https://github.com/openshwprojects/OpenBK7231T_App/blob/main/BUILDING.md for
 */
 
 // region_start htmlHeadStyle
+#if PLATFORM_OPL1000
+const char htmlHeadStyle[] =
+    "<style>body{font:16px sans-serif;background:#21333e;color:white;margin:1em auto;max-width:42em}"
+    "a{color:#6cf}input,select,textarea,button{font:inherit;padding:.35em;margin:.1em 0}"
+    "input,select,textarea,table{width:100%;box-sizing:border-box}input[type=checkbox],input[type=radio]{width:auto}"
+    "button,input[type=submit]{background:#17668b;color:white;border:0;cursor:pointer}"
+    ".bred{background:#a33!important}.bgrn{background:#173!important}.hf,.disp-none{display:none}"
+    ".q{float:right}.p{float:left}.safe{color:salmon}.on{font-weight:bold}</style>";
+#else
 const char htmlHeadStyle[] = "<style>div,fieldset,input,select{padding:5px;font-size:1em;margin:0 0 .2em}fieldset{background:#4f4f4f}p{margin:.5em 0}input{width:100%;box-sizing:border-box;-webkit-box-sizing:border-box;-moz-box-sizing:border-box;background:#ddd;color:#000}form{margin-bottom:.5em}input[type=checkbox],input[type=radio]{width:1em;margin-right:6px;vertical-align:-1px}input[type=range]{width:99%}select{width:100%;background:#ddd;color:#000}textarea{resize:vertical;width:98%;height:318px;padding:5px;overflow:auto;background:#1f1f1f;color:#65c115}body{text-align:center;font-family:verdana,sans-serif}body,h1 a{background:#21333e;color:#eaeaea}td{padding:0}button,input[type=submit]{border:0;border-radius:.3rem;background:#1fa3ec;color:#faffff;line-height:2.4rem;font-size:1.2rem;cursor:pointer}input[type=submit]{width:100%;transition-duration:.4s}input[type=submit]:hover{background:#0e70a4}.bred{background:#d43535!important}.bred:hover{background:#931f1f!important}.bgrn{background:#47c266!important}.bgrn:hover{background:#5aaf6f!important}a{color:#1fa3ec;text-decoration:none}.p{float:left;text-align:left}.q{float:right;text-align:right}.r{border-radius:.3em;padding:2px;margin:6px 2px;background:linear-gradient(90deg,#ffa000,#a6d1ff)}.hf{display:none}.hdiv{width:95%;white-space:nowrap}.hele{width:210px;display:inline-block;margin-left:2px}div#state{padding:0}div#changed{padding:0;height:23px}div#main{text-align:left;display:inline-block;color:#eaeaea;min-width:340px;max-width:800px}table{table-layout:fixed;width:100%}.disp-none{display:none}.disp-inline{display:inline-block}.safe{color:red}form.indent{padding-left:16px}li{margin:5px 0}.off,.on{text-align:center;font-size:54px}.on{font-weight:700}</style>";
+#endif
 // region_end htmlHeadStyle
 
 // region_start ha_discovery_script

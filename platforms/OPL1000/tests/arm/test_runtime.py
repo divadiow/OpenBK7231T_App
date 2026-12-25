@@ -29,6 +29,8 @@ class TargetRuntimeTest(unittest.TestCase):
         self.uc.mem_map(0x80000000, 0x00010000)
         self.uc.mem_map(0x10000000, 0x00010000)
         self.uc.mem_map(0x20000000, 0x00010000)
+        self.uc.mem_map(0, 0xc0000)
+        self.uc.mem_write(self.sym["Boot_CheckWarmBoot"] & ~1, b"\x00\x20\x70\x47")
         for _name, addr, size, off, kind in self.sections:
             if kind != 8:  # SHT_NOBITS sections are already zero-filled.
                 self.uc.mem_write(addr, self.data[off:off + size])
@@ -53,10 +55,25 @@ class TargetRuntimeTest(unittest.TestCase):
     def run_entry(self):
         self.uc.reg_write(UC_ARM_REG_SP, 0x2000FFF0)
         self.uc.reg_write(UC_ARM_REG_LR, RETURN | 1)
-        self.uc.emu_start(self.sym["__Patch_EntryPoint"] | 1, RETURN + 2, count=1000)
+        self.uc.emu_start(self.sym["__Patch_EntryPoint"] | 1, RETURN + 2, count=30000)
 
     def read_pointer(self, name):
         return struct.unpack("<I", self.uc.mem_read(self.sym[name], 4))[0]
+
+    def test_shm_clear_preserves_ipc_and_loaded_code(self):
+        base = 0x80000000
+        start = self.sym["__shm_zero_start__"]
+        end = self.sym["__shm_region_end__"]
+        self.assertGreaterEqual(start, base + 1024)
+        self.assertLessEqual(end, base + 16384)
+        self.uc.mem_write(base, bytes([0x5a]) * 1024)
+        self.uc.mem_write(start, bytes([0xa5]) * (end - start + 4))
+        before = bytes(self.uc.mem_read(base, start - base))
+        self.run_entry()
+        self.assertEqual(self.uc.reg_read(UC_ARM_REG_PC), RETURN)
+        self.assertEqual(bytes(self.uc.mem_read(base, start - base)), before)
+        self.assertEqual(bytes(self.uc.mem_read(start, end - start)), bytes(end - start))
+        self.assertEqual(bytes(self.uc.mem_read(end, 4)), bytes([0xa5]) * 4)
 
     def test_entry_installs_expected_callbacks_and_sram_limit(self):
         self.run_entry()

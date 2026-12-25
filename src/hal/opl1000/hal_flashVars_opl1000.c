@@ -19,7 +19,7 @@ static void OpenOPL1000_LoadFlashVars(void)
     }
 
     memset(&s_flashVars, 0, sizeof(s_flashVars));
-    if (MwFim_FileRead(OPENOPL1000_FIM_FLASHVARS_FILE_ID, 0, sizeof(s_flashVars), (uint8_t *)&s_flashVars) != MW_FIM_OK)
+    if (OpenOPL1000_FimRead(OPENOPL1000_FIM_FLASHVARS_FILE_ID, sizeof(s_flashVars), (uint8_t *)&s_flashVars) != MW_FIM_OK)
     {
         memset(&s_flashVars, 0, sizeof(s_flashVars));
         printf("FlashVars FIM read miss, using defaults\r\n");
@@ -30,7 +30,7 @@ static void OpenOPL1000_LoadFlashVars(void)
 
 static int OpenOPL1000_SaveFlashVars(void)
 {
-    if (MwFim_FileWrite(OPENOPL1000_FIM_FLASHVARS_FILE_ID, 0, sizeof(s_flashVars), (uint8_t *)&s_flashVars) != MW_FIM_OK)
+    if (OpenOPL1000_FimWrite(OPENOPL1000_FIM_FLASHVARS_FILE_ID, sizeof(s_flashVars), (uint8_t *)&s_flashVars) != MW_FIM_OK)
     {
         s_flashVarsDirty = 1;
         printf("FlashVars FIM write failed\r\n");
@@ -45,7 +45,12 @@ void HAL_FlashVars_IncreaseBootCount(void)
 {
     OpenOPL1000_LoadFlashVars();
     s_flashVars.boot_count++;
-    OpenOPL1000_SaveFlashVars();
+    s_flashVarsDirty = 1;
+}
+
+void OpenOPL1000_CommitBootCount(void)
+{
+    if (s_flashVarsDirty) OpenOPL1000_SaveFlashVars();
 }
 
 void HAL_FlashVars_SaveBootComplete(void)

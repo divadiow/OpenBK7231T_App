@@ -46,16 +46,23 @@ def verify(image, elf, sdk):
     require(sections[".entry"][1] == 0x4164a0 and end <= 0x440000, "IRAM bounds")
     require(0x4164a0 + len(main) <= sections[".bss"][1], "load overlaps BSS")
     require(sections[".shm_region"] == (len(shm), 0x80000400) and len(shm) <= 0x3c00, "SHM bounds")
+    zero_size, zero_start = sections[".shm_zero"]
+    used = zero_start + zero_size - 0x80000400
+    require(zero_start >= 0x80000400 + len(shm) and used <= 0x3c00 and
+            zero_start % 4 == zero_size % 4 == 0, "SHM zero bounds")
     symbols = subprocess.check_output(["arm-none-eabi-nm", elf], text=True)
     require("004164a0 T __Patch_EntryPoint" in symbols, "entry moved")
     for symbol in ("Main_AppInit_patch", "g_cfg", "mqtt_rx_buffer", "g_opl1000_http_req"):
         require(symbol in symbols, "missing " + symbol)
     return {"target": "OPL1000 A2", "power": "internal PMU", "rom": "A2 r3447", "hardware_tested": False,
-            "profile": ["STA", "serial setup", "HTTP", "REST", "MQTT", "HA discovery", "GPIO", "PWM", "FIM"],
+            "format": "cold PTCH, no OTA agent", "flash_required": 0x100000,
+            "config_range_exclusive_end": [0xb0000, 0xb3000],
+            "profile": ["STA", "serial setup", "HTTP", "REST", "MQTT", "HA switch/number/binary_sensor", "GPIO", "PWM", "FIM"],
             "excluded": ["OTA writes", "SoftAP", "ADC", "TuyaMCU", "TLS"],
             "image_bytes": image.stat().st_size, "sha256": hashlib.sha256(image.read_bytes()).hexdigest(),
             "iram_used": end - 0x4164a0, "iram_remaining": 0x440000-end,
-            "shm_used": len(shm), "shm_remaining": 0x3c00-len(shm),
+            "shm_used": used, "shm_remaining": 0x3c00-used,
+            "shm_loaded": len(shm), "shm_zeroed": zero_size,
             "record_payload_bytes": [len(p) for _, p in records]}
 
 

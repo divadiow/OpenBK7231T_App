@@ -9,7 +9,7 @@
 #include "../hal/hal_pins.h"
 
 #if PLATFORM_OPL1000
-#define OPENOPL1000_SHM_DATA __attribute__((section(".shm_data"), used, aligned(4)))
+#define OPENOPL1000_SHM_DATA __attribute__((section(".shm_bss"), used, aligned(4)))
 #else
 #define OPENOPL1000_SHM_DATA
 #endif

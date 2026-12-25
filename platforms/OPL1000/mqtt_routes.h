@@ -2,7 +2,7 @@
 #define OPL_ROUTE_COUNT 8
 static struct {
     mqtt_callback_t route;
-    char base[CGF_MQTT_CLIENT_ID_SIZE + 16];
+    unsigned char prefix;
     char sub[CGF_MQTT_CLIENT_ID_SIZE + 16];
 } slots[OPL_ROUTE_COUNT];
 
@@ -16,11 +16,15 @@ int MQTT_RegisterCallback(const char *base, const char *sub, int id, mqtt_callba
 {
     if (!base || !sub || !fn || id < 1 || id > OPL_ROUTE_COUNT) return -1;
     int i = id - 1;
-    if (strlen(base) >= sizeof(slots[i].base) || strlen(sub) >= sizeof(slots[i].sub))
+    size_t n = strlen(base);
+    /* Every built-in route subscribes to base + a one-level wildcard.
+     * Store only the subscription and compare its stable prefix. */
+    if (!n || n >= sizeof(slots[i].sub) || strlen(sub) >= sizeof(slots[i].sub) ||
+        strncmp(sub, base, n) || sub[n] != '+')
         return -3;
-    strcpy(slots[i].base, base);
+    slots[i].prefix = (unsigned char)n;
     strcpy(slots[i].sub, sub);
-    slots[i].route = (mqtt_callback_t){slots[i].base, slots[i].sub, id, fn};
+    slots[i].route = (mqtt_callback_t){slots[i].sub, slots[i].sub, id, fn};
     callbacks[i] = &slots[i].route;
     if (numCallbacks < id) numCallbacks = id;
     return 0;
@@ -38,7 +42,7 @@ static int opl_matching_routes(const char *topic, mqtt_callback_fn *out)
     int n = 0;
     for (int i = 0; i < numCallbacks; ++i) {
         mqtt_callback_t *r = callbacks[i];
-        if (r && !strncmp(topic, r->topic, strlen(r->topic))) out[n++] = r->callback;
+        if (r && !strncmp(topic, r->topic, slots[i].prefix)) out[n++] = r->callback;
     }
     return n;
 }

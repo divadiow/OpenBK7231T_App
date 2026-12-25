@@ -10,6 +10,20 @@ one HTTP client at a time. MQTT and Home Assistant discovery are enabled.
 GPIO, buttons, relays, PWM, command processing, REST and FIM storage are
 included. Do not use on a connected load before checking output polarity.
 
+Before installing, back up the full flash and check the proposed config
+area with the read-only inspector described in [OTA.md](OTA.md). This
+profile requires a verified 1 MiB map and uses three sectors starting at
+0xb0000. It does not migrate older settings at 0x90000. Raw installations
+need a different wired bootstrap for future dual-slot upgrades. OTA is off.
+
+Discovery announces a switch per relay, a 0-100 number per raw PWM
+and a binary sensor per digital input. Use letters, digits, underscores,
+dots and hyphens for client ID and discovery prefix. The automatic birth
+subscription uses homeassistant/status. Discovery follows required SUBACKs
+and the acknowledged online publication. It sends one entity per second,
+then requests channel refresh. Remove obsolete retained entities at the
+broker when changing roles or device identity.
+
 ## Build
 
 Use Ubuntu 24.04 with make, Python 3, host GCC, gcc-arm-none-eabi 13.2.1,
@@ -48,7 +62,7 @@ following local Python snippet to encode the line without shell history.
     print("wifi", ssid.hex(), password.hex() or "-")
 
 Hex is reversible. Keep the output private. Use a trusted bench network.
-A successful save requests a reboot. Find the DHCP lease and open the device
+A successful serial save requests a reboot. On a storage fault, cold restart and verify both records before retrying. The latest save may already be committed. Find the DHCP lease and open the device
 IP over HTTP. Configure MQTT using the configuration page and test a channel
 before requesting HA discovery. The compact HTTP command interface returns
 a JSON object with the numeric OpenBeken command result (0 means success).

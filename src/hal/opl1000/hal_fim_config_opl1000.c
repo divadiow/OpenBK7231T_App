@@ -17,6 +17,43 @@ const T_MwFimFileInfo g_OpenOPL1000FimGroupTable11[] =
     {0xFFFFFFFF, 0x00, 0x00, NULL, NULL}
 };
 
+/* Both application records share a swap sector. APS_PATCH mutates the
+ * address table before committing its group header. On an I/O error it
+ * can leave a replacement marker, a partial sector, or a committed new
+ * group. Reparse on cold boot before allowing another write to either file.
+ * Contention before entering the SDK is retryable. */
+enum { FIM_IDLE, FIM_BUSY, FIM_FAULT };
+static uint8_t oplFimState;
+
+int OpenOPL1000_FimFault(void)
+{
+    return __atomic_load_n(&oplFimState, __ATOMIC_ACQUIRE) == FIM_FAULT;
+}
+
+int OpenOPL1000_FimRead(uint32_t id, uint16_t size, uint8_t *data)
+{
+    /* Both files are read once at boot before writes or worker startup. */
+    uint8_t idle = FIM_IDLE;
+    if (!__atomic_compare_exchange_n(&oplFimState, &idle, FIM_BUSY, 0,
+                                     __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE))
+        return MW_FIM_FAIL;
+    int status = MwFim_FileRead(id, 0, size, data);
+    __atomic_store_n(&oplFimState, FIM_IDLE, __ATOMIC_RELEASE);
+    return status;
+}
+
+int OpenOPL1000_FimWrite(uint32_t id, uint16_t size, uint8_t *data)
+{
+    uint8_t idle = FIM_IDLE;
+    if (!__atomic_compare_exchange_n(&oplFimState, &idle, FIM_BUSY, 0,
+                                     __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE))
+        return MW_FIM_FAIL;
+    int status = MwFim_FileWrite(id, 0, size, data);
+    __atomic_store_n(&oplFimState, status == MW_FIM_OK ? FIM_IDLE : FIM_FAULT,
+                     __ATOMIC_RELEASE);
+    return status;
+}
+
 void OpenOPL1000_FimRegister(void)
 {
     T_MwFimZoneInfo zone =

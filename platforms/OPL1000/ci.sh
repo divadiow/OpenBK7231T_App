@@ -9,10 +9,12 @@ out="$PWD/output/opl1000"
 mkdir -p "$out"
 git submodule update --init --depth=1 "$sdk"
 test "$(git -C "$sdk" rev-parse HEAD)" = 8bd279476e628874894b6d810bfce13ab5761420
+export OPL1000_SDK="$PWD/$sdk"
 bash "$platform/tests/run.sh" 2>&1 | tee "$out/tests.txt"
 make -sB -C "$platform" -j4 APP_VERSION=opl1000 BUILD_ID="$(git rev-parse --short=10 HEAD)"
 base=OpenOPL1000_opl1000
 elf="$platform/build/$base.elf"
+export OPL1000_IMAGE="$out/$base.bin"
 export OPL1000_ROM_AXF="$sdk/SDK/APS/targets/opl1000/Output/Objects/opl1000_rom_m3.axf"
 OPL1000_ELF="$elf" /usr/bin/python3 -m unittest discover -s "$platform/tests/arm" -v 2>&1 | tee -a "$out/tests.txt"
 python3 "$platform/verify.py" "$out/$base.bin" "$elf" "$sdk" | tee "$out/manifest.json"

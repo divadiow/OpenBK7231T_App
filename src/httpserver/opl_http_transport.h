@@ -75,6 +75,11 @@ static int opl_http_request_complete(const char *data, size_t length, size_t cap
 	return length >= header_end + content_length ? 1 : 0;
 }
 
+static int opl_http_expired(uint32_t now, uint32_t start, uint32_t limit)
+{
+	return (uint32_t)(now - start) >= limit;
+}
+
 static int opl_http_send_all(opl_http_send_fn send_fn, void *context, const void *data, size_t length)
 {
 	const uint8_t *bytes = (const uint8_t *)data;

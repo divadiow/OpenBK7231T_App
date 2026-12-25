@@ -37,19 +37,23 @@
 #define OPENOPL1000_WIFI_VERBOSE_SCAN         0
 #define OPENOPL1000_NETINFO_TRACE             0
 
+#define OPENOPL1000_WORKER_IDLE                0
+#define OPENOPL1000_WORKER_RUNNING             1
+#define OPENOPL1000_WORKER_EXITING             2
+
 #if OPENOPL1000_WIFI_TRACE
 #define OPL_WIFI_LOG(...) printf(__VA_ARGS__)
 #else
 #define OPL_WIFI_LOG(...) do { } while (0)
 #endif
 
-extern void OPL_ReportMemory(const char *phase);
 extern size_t xPortGetFreeHeapSize(void);
 
 static void (*g_wifiStatusCallback)(int code);
 static bool g_wifiInitialised;
 static bool g_wifiStarted;
-static volatile bool g_workerStarted;
+static volatile uint8_t g_workerState;
+static volatile bool g_workerExitObserved;
 static volatile bool g_associated;
 static volatile bool g_haveIp;
 static volatile bool g_lwipStarted;
@@ -117,7 +121,14 @@ static void OpenOPL1000_ReportStatus(int status)
 
 static bool OpenOPL1000_UpdateNetifStrings(void)
 {
-    if (!g_lwipStarted) return false;
+    if (!g_lwipStarted)
+    {
+        strcpy(g_ip, "0.0.0.0");
+        strcpy(g_gw, "0.0.0.0");
+        strcpy(g_mask, "0.0.0.0");
+        strcpy(g_dns, "0.0.0.0");
+        return false;
+    }
     LOCK_TCPIP_CORE();
     struct netif *netif = netif_find("st1");
     /* The SDK reports a link-local address on DHCP timeout. */
@@ -513,8 +524,11 @@ static void OpenOPL1000_WifiWorker(void *args)
                 OPL_WIFI_LOG("WiFi network ready, terminating worker to free stack, heap=%u\r\n",
                        OpenOPL1000_GetFreeHeap());
                 OpenOPL1000_FeedWatchdog(OPENOPL1000_WDT_NORMAL_SECONDS);
-                __atomic_store_n(&g_workerStarted, false, __ATOMIC_RELEASE);
                 OPL_ReportMemory("dhcp");
+                __atomic_store_n(&g_workerState, OPENOPL1000_WORKER_EXITING, __ATOMIC_RELEASE);
+                /* Keep the reservation until a disconnect/lease-loss path
+                 * observes that this worker is gone. The timer reaps EXITING
+                 * only after one full tick, after this task has terminated. */
                 osThreadTerminate(osThreadGetId());
                 while (1)
                 {
@@ -530,11 +544,15 @@ static void OpenOPL1000_WifiWorker(void *args)
 static void OpenOPL1000_StartWorkerOnce(void)
 {
     osThreadDef_t threadDef;
+    bool created;
 
-    if (g_workerStarted)
+    uint8_t expected = OPENOPL1000_WORKER_IDLE;
+    if (!__atomic_compare_exchange_n(&g_workerState, &expected, OPENOPL1000_WORKER_RUNNING, false,
+                                     __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE))
     {
         return;
     }
+    __atomic_store_n(&g_workerExitObserved, false, __ATOMIC_RELEASE);
 
     memset(&threadDef, 0, sizeof(threadDef));
     threadDef.name = "opl_wifi";
@@ -544,15 +562,15 @@ static void OpenOPL1000_StartWorkerOnce(void)
     threadDef.pthread = OpenOPL1000_WifiWorker;
 
     /* A higher-priority worker may finish before osThreadCreate returns. */
-    __atomic_store_n(&g_workerStarted, true, __ATOMIC_RELEASE);
-    if (osThreadCreate(&threadDef, NULL) == NULL)
+    created = osThreadCreate(&threadDef, NULL) != NULL;
+    if (!created)
     {
-        __atomic_store_n(&g_workerStarted, false, __ATOMIC_RELEASE);
+        __atomic_store_n(&g_workerState, OPENOPL1000_WORKER_IDLE, __ATOMIC_RELEASE);
         OpenOPL1000_ReportStatus(WIFI_STA_DISCONNECTED);
     }
 
     OPL_WIFI_LOG("WiFi worker task create %s, heap=%u\r\n",
-           g_workerStarted ? "ok" : "failed",
+           created ? "ok" : "failed",
            OpenOPL1000_GetFreeHeap());
 }
 
@@ -667,7 +685,7 @@ void HAL_ConnectToWiFi(const char *oob_ssid, const char *connect_key, obkStaticI
 
     /* The main task owns configuration. Its retry timer may fire while
      * the previous asynchronous scan is still using these buffers. */
-    if (__atomic_load_n(&g_workerStarted, __ATOMIC_ACQUIRE))
+    if (__atomic_load_n(&g_workerState, __ATOMIC_ACQUIRE) != OPENOPL1000_WORKER_IDLE)
         return;
     if ((oob_ssid && strlen(oob_ssid) >= sizeof(g_ssid)) ||
         (connect_key && strlen(connect_key) >= sizeof(g_password)))
@@ -768,6 +786,41 @@ const char *HAL_GetMyIPString(void)
 {
     OpenOPL1000_UpdateNetifStrings();
     return g_ip;
+}
+
+__attribute__((noinline)) void HAL_WiFi_QuickTick(unsigned int deltaMs)
+{
+    static uint32_t elapsedMs;
+    uint8_t state;
+
+    elapsedMs += deltaMs;
+    if (elapsedMs < 1000)
+        return;
+    elapsedMs %= 1000;
+
+    state = __atomic_load_n(&g_workerState, __ATOMIC_ACQUIRE);
+    if (state == OPENOPL1000_WORKER_EXITING)
+    {
+        if (!__atomic_exchange_n(&g_workerExitObserved, true, __ATOMIC_ACQ_REL))
+            return;
+        uint8_t expected = OPENOPL1000_WORKER_EXITING;
+        if (__atomic_compare_exchange_n(&g_workerState, &expected, OPENOPL1000_WORKER_IDLE,
+                                        false, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE))
+            OPL_ReportMemory("dhcp_idle");
+    }
+
+    if (g_haveIp && !OpenOPL1000_UpdateNetifStrings())
+    {
+        /* Keep STA association: lwIP can restart DHCP without re-associating. */
+        g_haveIp = false;
+        OpenOPL1000_ReportStatus(WIFI_STA_DISCONNECTED);
+    }
+
+    /* After a silent lease loss the worker may already have exited. Once its
+     * reservation is reaped, restart the DHCP polling path on the live STA. */
+    if (g_associated && !g_haveIp &&
+        __atomic_load_n(&g_workerState, __ATOMIC_ACQUIRE) == OPENOPL1000_WORKER_IDLE)
+        OpenOPL1000_StartWorkerOnce();
 }
 
 const char *HAL_GetMyGatewayString(void)

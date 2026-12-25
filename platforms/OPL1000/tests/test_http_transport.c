@@ -14,7 +14,9 @@ typedef struct {
 static int fake_send(void *opaque, const void *data, size_t length)
 {
 	send_context_t *context = (send_context_t *)opaque;
-	if (context->fail) return -1;
+	if (context->fail == 1) return -1;
+	if (context->fail == 2 && opl_http_expired(UINT32_MAX - 2 + (uint32_t)context->used,
+	    UINT32_MAX - 2, 5)) return -1;
 	if (length > context->max_chunk) length = context->max_chunk;
 	if (length > sizeof(context->data) - context->used) return -1;
 	memcpy(context->data + context->used, data, length);
@@ -64,6 +66,11 @@ static void test_short_writes_and_error(void)
 	assert(opl_http_send_all(fake_send, &context, response, sizeof(response) - 1) == 0);
 	assert(context.used == sizeof(response) - 1);
 	assert(memcmp(context.data, response, context.used) == 0);
+	context = (send_context_t){{0}, 0, 1, 2};
+	assert(opl_http_send_all(fake_send, &context, response, sizeof(response) - 1) == -1);
+	assert(context.used == 5);
+	context = (send_context_t){{0}, 0, 2, 0};
+	assert(opl_http_send_all(fake_send, &context, response, sizeof(response) - 1) == 0);
 	context.fail = 1;
 	assert(opl_http_send_all(fake_send, &context, response, sizeof(response) - 1) == -1);
 }

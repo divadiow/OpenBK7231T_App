@@ -83,7 +83,9 @@ SOURCES += $(OBK_SRCS)logging/logging.c
 SOURCES += $(OBK_SRCS)mqtt/new_mqtt.c
 SOURCES += $(OBK_SRCS)mqtt/new_mqtt_deduper.c
 SOURCES += $(OBK_SRCS)httpserver/hass.c
-SOURCES += $(APS_ROOT)/middleware/third_party/lwip-2.0.3/lwip/src/apps/mqtt/mqtt.c
+MQTT_SDK_SOURCE := $(APS_ROOT)/middleware/third_party/lwip-2.0.3/lwip/src/apps/mqtt/mqtt.c
+MQTT_TARGET_SOURCE := $(BUILD_DIR)/mqtt_target.c
+SOURCES += $(MQTT_TARGET_SOURCE)
 SOURCES += $(OBK_SRCS)new_cfg.c
 SOURCES += $(OBK_SRCS)new_common.c
 SOURCES += $(OBK_SRCS)new_pins.c
@@ -197,6 +199,12 @@ all: package
 
 $(BUILD_DIR):
 	mkdir -p $(BUILD_DIR)
+
+$(BUILD_DIR)/mqtt.o: $(MQTT_TARGET_SOURCE) Makefile | $(BUILD_DIR)
+	$(CC) $(CFLAGS) -MMD -MP -c $(MQTT_TARGET_SOURCE) -o $@
+
+$(MQTT_TARGET_SOURCE): $(MQTT_SDK_SOURCE) $(OBK_ROOT)/platforms/OPL1000/pack/patch_lwip_mqtt.py | $(BUILD_DIR)
+	$(PYTHON) $(OBK_ROOT)/platforms/OPL1000/pack/patch_lwip_mqtt.py $(MQTT_SDK_SOURCE) $@
 
 $(BUILD_DIR)/%.o: %.c Makefile | $(BUILD_DIR)
 	$(CC) $(CFLAGS) -MMD -MP -c $< -o $@

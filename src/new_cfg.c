@@ -13,7 +13,7 @@
 #endif
 
 #if PLATFORM_OPL1000
-#define OPENOPL1000_SHM_DATA __attribute__((section(".shm_data"), used, aligned(4)))
+#define OPENOPL1000_SHM_DATA __attribute__((section(".shm_bss"), used, aligned(4)))
 #else
 #define OPENOPL1000_SHM_DATA
 #endif
@@ -518,12 +518,39 @@ void CFG_SetMac(char *mac) {
 		g_cfg_pendingChanges++;
 	}
 }
+#if PLATFORM_OPL1000
+extern bool OPL_LockConfig(void);
+extern void OPL_UnlockConfig(void);
+extern bool OPL_LockCommand(void);
+extern void OPL_UnlockCommand(void);
+static unsigned editDepth;
+
+/* Command handlers and REST deviceCommand may re-enter. Always acquire
+ * command then config, and release both before writing or rendering. */
+__attribute__((noinline)) bool OPL_BeginEdit(void) {
+	if (!OPL_LockCommand()) return false;
+	if (!OPL_LockConfig()) {
+		OPL_UnlockCommand();
+		return false;
+	}
+	editDepth++;
+	return true;
+}
+__attribute__((noinline)) void OPL_EndEdit(void) {
+	editDepth--;
+	OPL_UnlockConfig();
+	OPL_UnlockCommand();
+}
+#endif
+
 void CFG_Save_IfThereArePendingChanges() {
 #if PLATFORM_OPL1000
-	extern bool OPL_LockConfig(void);
-	extern void OPL_UnlockConfig(void);
 	static mainConfig_t snapshot;
 	if (!g_cfg_pendingChanges || !OPL_LockConfig()) return;
+	if (editDepth) {
+		OPL_UnlockConfig();
+		return;
+	}
 	/* Freeze task switching only for the RAM copy. FIM can block and
 	 * must run with scheduling enabled. New edits stay pending. */
 	vTaskSuspendAll();
