@@ -17,12 +17,13 @@ Run the following from the repository root.
 This checks out the pinned SDK, runs sanitizer and packaging tests, builds
 and verifies the binary and puts it beside the ELF, map, manifest, tests and
 hashes in output/opl1000. A second build checks that the firmware bytes
-are unchanged under a different SDK path. Three extended Thumb tests require
+are unchanged under a different SDK path. Five extended Thumb tests require
 the local DW2 M3 dump. Set OPL1000_ROM to its absolute path before running
 ci.sh to include these tests. The dump is never distributed in artifacts.
 The expected 786432-byte image has SHA-256
 9558283ac5d1a794183e4be94e8e8ce9bd5f7b5398eaf02704f955ed0878007f.
- The root make OpenOPL1000 target also builds the
+
+The root make OpenOPL1000 target also builds the
 firmware. Clean the platform build directory when changing toolchains or flags.
 The combined binary is a cold-boot patch for offset zero. It contains two HW
 records, two M3 records and two M0 records. Preserve the rest of the flash,
@@ -43,7 +44,10 @@ following local Python snippet to encode the line without shell history.
 Hex is reversible. Keep the output private. Use a trusted bench network.
 A successful save requests a reboot. Find the DHCP lease and open the device
 IP over HTTP. Configure MQTT using the configuration page and test a channel
-before requesting HA discovery. For an unavailable AP, send another wifi
+before requesting HA discovery. The compact HTTP command interface returns
+a JSON object with the numeric OpenBeken command result (0 means success).
+Use /cm?cmnd=STATUS%202 for firmware identity. Full Tasmota telemetry and
+static IP configuration are outside this profile. For an unavailable AP, send another wifi
 line after boot. Sending the literal line "reset CONFIRM" restores main
 configuration defaults and reboots. It does not erase the separate flash
 variables file. The console has physical access privileges and no echo.

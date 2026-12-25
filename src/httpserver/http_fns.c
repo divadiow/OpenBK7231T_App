@@ -933,7 +933,7 @@ int http_fn_index(http_request_t* request) {
   // display temperature - thanks to giedriuslt
   // only in Normal mode, and if boot is not failing
 #ifndef NO_CHIP_TEMPERATURE
-	hprintf255(request, "<h5>Chip temperature: %.1fÂ°C</h5>", g_wifi_temperature);
+	hprintf255(request, "<h5>Chip temperature: %.1f°C</h5>", g_wifi_temperature);
 #endif
 
 #if ENABLE_PING_WATCHDOG
@@ -1582,6 +1582,9 @@ int http_fn_cfg_wifi(http_request_t* request) {
 	if(bChanged) {
 		poststr(request,"<h4> Device will reconnect after restarting</h4>");
 	}*/
+#if PLATFORM_OPL1000
+	poststr(request, "<p>Station mode with DHCP. Use the serial console to recover if the new network is unreachable.</p>");
+#else
 	poststr(request, "<h2> Check networks reachable by module</h2> This will take a few seconds<br>");
 	if (http_getArg(request->url, "scan", tmpA, sizeof(tmpA))) {
 #ifdef WINDOWS
@@ -1805,9 +1808,6 @@ int http_fn_cfg_wifi(http_request_t* request) {
 <input type=\"submit\" value=\"Scan Local Networks\">\
 </form>");
 	poststr_h4(request, "Use this to disconnect from your WiFi");
-#if PLATFORM_OPL1000
-	poststr(request, "<p>OPL1000 is STA-only in the current SDK profile, so it cannot fall back to an open configuration access point. Save another SSID/password below.</p>");
-#else
 	poststr(request, "<form action=\"/cfg_wifi_set\">\
 <input type=\"hidden\" id=\"open\" name=\"open\" value=\"1\">\
 <input type=\"submit\" value=\"Convert to Open Access WiFi\" onclick=\"return confirm('Are you sure you want to switch to open access WiFi?')\">\
@@ -1816,6 +1816,7 @@ int http_fn_cfg_wifi(http_request_t* request) {
 	poststr_h2(request, "Use this to connect to your WiFi");
 	add_label_text_field(request, "SSID", "ssid", CFG_GetWiFiSSID(), "<form action=\"/cfg_wifi_set\">");
 	add_label_password_field(request, "", "pass", CFG_GetWiFiPass(), "<br>Password<span  style=\"float:right;\"><input type=\"checkbox\" onclick=\"e=getElement('pass');if(this.checked){e.type='text'}else e.type='password'\" > enable clear text password</span>");
+#if !PLATFORM_OPL1000
 	poststr_h2(request, "Alternate WiFi (used when first one is not responding)");
 	poststr(request, "Note: It is possible to retain used SSID using command setStartupSSIDChannel in early.bat");
 #ifndef PLATFORM_BEKEN
@@ -1823,6 +1824,7 @@ int http_fn_cfg_wifi(http_request_t* request) {
 #endif
 	add_label_text_field(request, "SSID2", "ssid2", CFG_GetWiFiSSID2(), "");
 	add_label_password_field(request, "", "pass2", CFG_GetWiFiPass2(), "<br>Password2<span  style=\"float:right;\"><input type=\"checkbox\" onclick=\"e=getElement('pass2');if(this.checked){e.type='text'}else e.type='password'\" > enable clear text password</span>");
+#endif
 #if ALLOW_WEB_PASSWORD
 	int web_password_enabled = strcmp(CFG_GetWebPassword(), "") == 0 ? 0 : 1;
 	poststr_h2(request, "Web Authentication");
@@ -1887,14 +1889,25 @@ int http_fn_cfg_wifi_set(http_request_t* request) {
 
 	http_setup(request, httpMimeTypeHTML);
 	http_html_start(request, "Saving Wifi");
-	if (http_getArg(request->url, "open", tmpA, sizeof(tmpA))) {
 #if PLATFORM_OPL1000
-		poststr(request, "OPL1000 does not support SoftAP/open access point mode. Saved WiFi credentials were not changed.");
+	/* Validate both fields before changing either. Serial recovery remains
+	 * available on a station with an unreachable network. */
+	char password[128];
+	int ssidLen = http_getArg(request->url, "ssid", tmpA, sizeof(tmpA));
+	int passLen = http_getArg(request->url, "pass", password, sizeof(password));
+	if (ssidLen < 1 || ssidLen > 32 || passLen > 63 || (passLen && passLen < 8)) {
+		poststr(request, "Enter a 1-32 byte SSID and an 8-63 byte passphrase, or leave the passphrase empty for an open network.");
+		http_html_end(request);
+		poststr(request, NULL);
+		return 0;
+	}
+	bChanged = CFG_SetWiFiSSID(tmpA);
+	bChanged |= CFG_SetWiFiPass(password);
 #else
+	if (http_getArg(request->url, "open", tmpA, sizeof(tmpA))) {
 		bChanged |= CFG_SetWiFiSSID("");
 		bChanged |= CFG_SetWiFiPass("");
 		poststr(request, "WiFi mode set: open access point.");
-#endif
 	}
 	else {
 		if (http_getArg(request->url, "ssid", tmpA, sizeof(tmpA))) {
@@ -1912,6 +1925,7 @@ int http_fn_cfg_wifi_set(http_request_t* request) {
 	if (http_getArg(request->url, "pass2", tmpA, sizeof(tmpA))) {
 		bChanged |= CFG_SetWiFiPass2(tmpA);
 	}
+#endif
 #if ALLOW_WEB_PASSWORD
 	if (http_getArg(request->url, "web_admin_password_enabled", tmpA, sizeof(tmpA))) {
 		int web_password_enabled = atoi(tmpA);
@@ -1927,7 +1941,17 @@ int http_fn_cfg_wifi_set(http_request_t* request) {
 		CFG_SetWebPassword("");
 	}
 #endif
+#if PLATFORM_OPL1000
+	CFG_Save_IfThereArePendingChanges();
+	if (g_cfg_pendingChanges) {
+		poststr(request, "Save pending. Retry before rebooting.");
+		http_html_end(request);
+		poststr(request, NULL);
+		return 0;
+	}
+#else
 	CFG_Save_SetupTimer();
+#endif
 	if (bChanged == 0) {
 		poststr(request, "<p>WiFi: No changes detected.</p>");
 	}
@@ -3047,6 +3071,15 @@ int http_fn_ha_cfg(http_request_t* request) {
 #endif
 
 void runHTTPCommandInternal(http_request_t* request, const char *cmd) {
+#if PLATFORM_OPL1000 && !ENABLE_TASMOTA_JSON
+	if (!wal_stricmp(cmd, "STATUS 2")) {
+		poststr(request, "{\"StatusFWR\":{\"Version\":\"" USER_SW_VER
+			"\",\"Hardware\":\"" PLATFORM_MCU_NAME "\",\"SDK\":\"obk\"}}");
+		return;
+	}
+	commandResult_t result = CMD_ExecuteCommand(cmd, COMMAND_FLAG_SOURCE_HTTP);
+	hprintf255(request, "{\"result\":%d}", (int)result);
+#else
 	bool bEchoHack = strncmp(cmd, "echo", 4) == 0;
 	CMD_ExecuteCommand(cmd, COMMAND_FLAG_SOURCE_HTTP);
 #if ENABLE_TASMOTA_JSON
@@ -3057,6 +3090,7 @@ void runHTTPCommandInternal(http_request_t* request, const char *cmd) {
 		const char *s = Tokenizer_GetArg(0);
 		poststr(request, s);
 	}
+#endif
 #endif
 }
 int http_fn_cm(http_request_t* request) {

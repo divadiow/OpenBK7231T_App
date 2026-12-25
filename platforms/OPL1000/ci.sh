@@ -10,17 +10,18 @@ mkdir -p "$out"
 git submodule update --init --depth=1 "$sdk"
 test "$(git -C "$sdk" rev-parse HEAD)" = 8bd279476e628874894b6d810bfce13ab5761420
 bash "$platform/tests/run.sh" 2>&1 | tee "$out/tests.txt"
-make -s -C "$platform" -j4 APP_VERSION=opl1000
+make -sB -C "$platform" -j4 APP_VERSION=opl1000 BUILD_ID="$(git rev-parse --short=10 HEAD)"
 base=OpenOPL1000_opl1000
 elf="$platform/build/$base.elf"
 OPL1000_ELF="$elf" /usr/bin/python3 -m unittest discover -s "$platform/tests/arm" -v 2>&1 | tee -a "$out/tests.txt"
 python3 "$platform/verify.py" "$out/$base.bin" "$elf" "$sdk" | tee "$out/manifest.json"
 # Check reproducibility under an absolute SDK path and a new object directory.
-make -s -C "$platform" -j4 APP_VERSION=opl1000 SDK_ROOT="$PWD/$sdk" \
+make -sB -C "$platform" -j4 APP_VERSION=opl1000 BUILD_ID="$(git rev-parse --short=10 HEAD)" SDK_ROOT="$PWD/$sdk" \
     BUILD_DIR=build/repro OUTPUT_DIR=build/repro/out
 cmp "$out/$base.bin" "$platform/build/repro/out/$base.bin"
 echo "Two independent object directories and SDK paths produced identical firmware" >> "$out/tests.txt"
 cp "$elf" "$platform/build/$base.map" "$out"
+cat "$platform"/build/*.su | sort -k2,2nr > "$out/stack-frames.txt"
 arm-none-eabi-size -A "$elf" > "$out/sections.txt"
 arm-none-eabi-nm -S --size-sort "$elf" > "$out/symbols.txt"
 {
@@ -29,4 +30,4 @@ arm-none-eabi-nm -S --size-sort "$elf" > "$out/symbols.txt"
     arm-none-eabi-gcc --version
     dpkg-query -W gcc-arm-none-eabi binutils-arm-none-eabi libnewlib-arm-none-eabi
 } > "$out/build.txt"
-(cd "$out" && sha256sum ./* > SHA256SUMS)
+(cd "$out" && sha256sum ./*.bin ./*.elf ./*.map ./*.txt ./*.json > SHA256SUMS)

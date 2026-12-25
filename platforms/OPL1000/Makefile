@@ -6,6 +6,7 @@
 
 APP_NAME ?= OpenOPL1000
 APP_VERSION ?= dev
+BUILD_ID ?= $(APP_VERSION)
 SDK_ROOT ?= ../../sdk/OpenOPL1000
 OBK_ROOT ?= ../..
 BUILD_DIR ?= build
@@ -92,7 +93,7 @@ SOURCES += $(OBK_SRCS)tiny_crc8.c
 OBJECTS := $(addprefix $(BUILD_DIR)/,$(notdir $(SOURCES:.c=.o)))
 VPATH := $(sort $(dir $(SOURCES)))
 
-DEFS  := -DGCC
+DEFS  := -DGCC -DUSER_SW_VER=\"$(BUILD_ID)\"
 DEFS  += -DMQTT_REQ_MAX_IN_FLIGHT=12 -DMQTT_OUTPUT_RINGBUF_SIZE=2048 -DMQTT_VAR_HEADER_BUFFER_LEN=256
 DEFS  += -DARMCM3
 DEFS  += -DOPL1000_APS
@@ -176,7 +177,7 @@ LDFLAGS := -mthumb -mcpu=cortex-m3 -mlittle-endian
 LDFLAGS += -T $(LINK_SCRIPT)
 LDFLAGS += -Wl,--gc-sections
 LDFLAGS += -flto -fuse-linker-plugin
-LDFLAGS += -Wl,--print-memory-usage
+LDFLAGS += -Wl,--print-memory-usage -fstack-usage
 LDFLAGS += -Wl,--entry=__Patch_EntryPoint
 LDFLAGS += -Wl,-Map=$(BUILD_DIR)/$(OUTPUT_BASENAME).map
 ifeq ($(OPL_DIAGNOSTICS),1)

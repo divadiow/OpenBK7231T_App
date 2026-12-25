@@ -476,26 +476,21 @@ retry_listener:
 			else
 			{
 #if PLATFORM_OPL1000
-#if LWIP_SO_RCVTIMEO
 #if LWIP_SO_SNDRCVTIMEO_NONSTANDARD
-				int tv = 3 * 1000;
+				int timeout = 3000;
 #else
-				struct timeval tv;
-				tv.tv_sec = 3;
-				tv.tv_usec = 0;
+				struct timeval timeout = { 3, 0 };
 #endif
-				setsockopt(sock[new_idx].fd, SOL_SOCKET, SO_RCVTIMEO, (const char*)&tv, sizeof(tv));
-#endif
-#if LWIP_SO_SNDTIMEO
-#if LWIP_SO_SNDRCVTIMEO_NONSTANDARD
-			int send_tv = 3 * 1000;
-#else
-			struct timeval send_tv;
-			send_tv.tv_sec = 3;
-			send_tv.tv_usec = 0;
-#endif
-			setsockopt(sock[new_idx].fd, SOL_SOCKET, SO_SNDTIMEO, (const char*)&send_tv, sizeof(send_tv));
-#endif
+				if (setsockopt(sock[new_idx].fd, SOL_SOCKET, SO_RCVTIMEO,
+						(const char*)&timeout, sizeof(timeout)) != 0 ||
+					setsockopt(sock[new_idx].fd, SOL_SOCKET, SO_SNDTIMEO,
+						(const char*)&timeout, sizeof(timeout)) != 0)
+				{
+					/* Never leave the only client slot waiting indefinitely. */
+					lwip_close(sock[new_idx].fd);
+					sock[new_idx].fd = INVALID_SOCK;
+					continue;
+				}
 				tcp_client_process_sync(&sock[new_idx]);
 #else
 				rtos_delay_milliseconds(20);
