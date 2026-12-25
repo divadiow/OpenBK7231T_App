@@ -3,6 +3,7 @@ on:
   push:
     branches:
       - '**'
+      - '!bl602-boot-pu012'
   pull_request:
     branches: 
       - '**'

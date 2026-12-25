@@ -1,0 +1,54 @@
+--- a/components/platform/soc/bl602/bl602/evb/src/boot/gcc/start.S
++++ b/components/platform/soc/bl602/bl602/evb/src/boot/gcc/start.S
+@@ -18,6 +18,30 @@
+     /*disable IRQ*/
+ 	li t0, MSTATUS_MIE
+ 	csrc mstatus, t0
++
++	/* Keep both snapshots in callee-saved registers through Boot2
++	   metadata copy, hal_boot2_get_flash_addr, data copy and BSS clear. */
++	lui t0, 0x40000
++	lw s4, 0x100(t0)
++	lw s5, 0x104(t0)
++	lw s6, 0x188(t0)
++	lw s7, 0x190(t0)
++	fence iorw, iorw
++
++	/* Clear GPIO0/1 PU (bits 4 and 20) and GPIO2 PU (bit 4) only. */
++	li t1, 0xffefffef
++	and t1, s4, t1
++	andi t2, s5, -17
++	sw t1, 0x100(t0)
++	sw t2, 0x104(t0)
++	fence iorw, iorw
++
++	/* Read the actual registers again after both stores. */
++	lw s8, 0x100(t0)
++	lw s9, 0x104(t0)
++	lw s10, 0x188(t0)
++	lw s11, 0x190(t0)
++	fence iorw, iorw
+ 
+ 	la gp, __global_pointer$
+ .option pop
+@@ -85,6 +109,20 @@
+ 	bltu a0, a1, 1b
+ 
+ 3:
++
++	/* Both BSS clear paths converge here. */
++.option push
++.option norelax
++	la t0, obk_bl602_entry
++.option pop
++	sw s4, 0(t0)
++	sw s5, 4(t0)
++	sw s6, 8(t0)
++	sw s7, 12(t0)
++	sw s8, 16(t0)
++	sw s9, 20(t0)
++	sw s10, 24(t0)
++	sw s11, 28(t0)
+ 
+ 	/* Call global constructors */
+ #if 0
