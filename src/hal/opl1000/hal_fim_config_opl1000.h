@@ -7,7 +7,7 @@
 #include "new_pins.h"
 #include "../hal_flashVars.h"
 
-#define OPENOPL1000_FIM_ZONE_BASE_ADDR  0x00090000
+#define OPENOPL1000_FIM_ZONE_BASE_ADDR  0x000B0000
 #define OPENOPL1000_FIM_ZONE_BLOCK_SIZE 0x1000
 #define OPENOPL1000_FIM_ZONE_BLOCK_NUM  3
 

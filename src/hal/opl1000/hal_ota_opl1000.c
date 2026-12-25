@@ -15,11 +15,10 @@ int otarequest(const char *urlin)
 int HAL_FlashRead(char *buffer, int readlen, int startaddr)
 {
     (void)startaddr;
-    if (buffer && readlen > 0)
-    {
-        memset(buffer, 0xFF, readlen);
-    }
-    return 0;
+    (void)buffer;
+    (void)readlen;
+    /* No flash read implementation. Never return synthetic erased data. */
+    return -1;
 }
 
 int http_rest_post_flash(http_request_t* request, int startaddr, int maxaddr)

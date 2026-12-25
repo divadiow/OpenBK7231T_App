@@ -100,7 +100,7 @@ int main(void)
 
     OpenOPL1000_FimRegister();
     assert(zone_calls == 1 && group_calls == 1 && version_calls == 1);
-    assert(registered_zone.ulBaseAddr == 0x90000);
+    assert(registered_zone.ulBaseAddr == 0xb0000);
     assert(registered_zone.ulBlockSize == 0x1000);
     assert(registered_zone.ulBlockNum == 3);
     assert(g_OpenOPL1000FimGroupTable11[0].uwDataSize == sizeof(mainConfig_t));
