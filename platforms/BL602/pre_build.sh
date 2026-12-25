@@ -49,3 +49,8 @@ if [ -f "$LWIP_MK" ]; then
 else
 	echo "PREBUILD BL602: WARN lwip component makefile not found: $LWIP_MK"
 fi
+
+# Diagnostic branch only. Refuse to build if the entry hook no longer applies.
+if ! git -C sdk/OpenBL602 apply --reverse --check ../../platforms/BL602/boot-gpio.patch 2>/dev/null; then
+    git -C sdk/OpenBL602 apply ../../platforms/BL602/boot-gpio.patch || exit 1
+fi

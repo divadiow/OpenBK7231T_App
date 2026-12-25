@@ -3,6 +3,7 @@ on:
   push:
     branches:
       - '**'
+      - '!bl602-boot-gpio'
   pull_request:
     branches: 
       - '**'

@@ -1695,9 +1695,22 @@ int HAL_PIN_Find(const char *name) {
 #endif
 
 
+#if PLATFORM_BL602 && !PLATFORM_BL_NEW
+// Written by bl602_start after BSS clear. Keep the formatted record for HTTP.
+volatile unsigned int obk_bl602_entry[4];
+char obk_bl602_report[128];
+#endif
+
 void Main_Init()
 {
 	g_unsafeInitDone = false;
+#if PLATFORM_BL602 && !PLATFORM_BL_NEW
+	snprintf(obk_bl602_report, sizeof(obk_bl602_report),
+		"BL602 bl602_start CFG0=%08X CFG1=%08X OUT=%08X OE=%08X",
+		obk_bl602_entry[0], obk_bl602_entry[1], obk_bl602_entry[2], obk_bl602_entry[3]);
+	bk_printf("%s\r\n", obk_bl602_report);
+	ADDLOGF_INFO("%s", obk_bl602_report);
+#endif
 	bk_printf("%s, version %s\r\n", DEVICENAME_PREFIX_FULL, USER_SW_VER);
 
 #ifdef WINDOWS

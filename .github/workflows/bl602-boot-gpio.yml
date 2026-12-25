@@ -1,0 +1,36 @@
+name: BL602 boot GPIO diagnostic
+on:
+  push:
+    branches: [bl602-boot-gpio]
+permissions:
+  contents: read
+jobs:
+  capture:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.10'
+      - run: make APP_VERSION=bootgpio APP_NAME=OpenBL602 VARIANT=default OpenBL602
+      - name: Verify entry and OTA payload
+        run: |
+          set -eu
+          objdump=sdk/OpenBL602/toolchain/riscv/Linux/bin/riscv64-unknown-elf-objdump
+          "$objdump" -d --disassemble=bl602_start sdk/OpenBL602/customer_app/bl602_sharedApp/build_out/bl602_sharedApp.elf > entry.txt
+          cat entry.txt
+          grep -q 's7,400(t0)' entry.txt
+          grep -q 'obk_bl602_entry' entry.txt
+          cd output/bootgpio
+          tail -c +513 OpenBL602_bootgpio_OTA.bin.xz.ota | xz -dc | cmp - OpenBL602_bootgpio_OTA.bin
+          sha256sum OpenBL602_bootgpio_OTA.bin.xz.ota OpenBL602_bootgpio.bin
+      - uses: actions/upload-artifact@v6
+        with:
+          name: OpenBL602-bootgpio-OTA
+          path: output/bootgpio/OpenBL602_bootgpio_OTA.bin.xz.ota
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v6
+        with:
+          name: OpenBL602-bootgpio-serial
+          path: output/bootgpio/OpenBL602_bootgpio.bin
+          if-no-files-found: error
