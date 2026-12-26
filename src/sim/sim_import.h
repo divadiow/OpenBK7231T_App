@@ -13,6 +13,7 @@ extern "C" {
 	void SIM_SetVoltageOnADCPin(int index, float v);
 	void SIM_SetIntegerValueADCPin(int index, int v);
 	int SIM_GetPWMValue(int index);
+	void Sim_SendFakeBL0942Packet(float v, float c, float p, unsigned int cfCount);
 	// flash control simulation
 	void SIM_SetupFlashFileReading(const char *flashPath);
 	void SIM_SaveFlashData(const char *flashPath);

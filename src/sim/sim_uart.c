@@ -1,4 +1,6 @@
 #include "../new_common.h"
+#include "../driver/drv_uart.h"
+#include "sim_import.h"
 
 static byte *g_recvBuf = 0;
 static int g_recvBufSize = 0;
@@ -78,4 +80,29 @@ bool SIM_UART_ExpectAndConsumeHexStr(const char *hexString) {
 		correctBytes++;
 	}
 	return true;
+}
+
+static void BL0942_WriteLE24(byte *dest, unsigned int value) {
+	dest[0] = (byte)value;
+	dest[1] = (byte)(value >> 8);
+	dest[2] = (byte)(value >> 16);
+}
+
+// Use the default calibration and a 50 Hz line period in both simulators.
+void Sim_SendFakeBL0942Packet(float v, float c, float p, unsigned int cfCount) {
+	byte data[23] = { 0x55 };
+	byte checksum = 0x58; // read command
+	BL0942_WriteLE24(data + 1, (int)(251210.0f * c));
+	BL0942_WriteLE24(data + 4, (int)(15188.0f * v));
+	BL0942_WriteLE24(data + 10, (int)(598.0f * p));
+	BL0942_WriteLE24(data + 13, cfCount);
+	data[16] = (byte)(20000 & 0xFF);
+	data[17] = (byte)(20000 >> 8);
+	for (int i = 0; i < 22; i++) {
+		checksum += data[i];
+	}
+	data[22] = (byte)~checksum;
+	for (int i = 0; i < 23; i++) {
+		UART_AppendByteToReceiveRingBuffer(data[i]);
+	}
 }

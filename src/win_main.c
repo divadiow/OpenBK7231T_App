@@ -385,9 +385,6 @@ bool SIM_ReadDHT11(int pin, byte *data)
 {
 	return false;
 }
-void Sim_SendFakeBL0942Packet(float v, float c, float p)
-{
-}
 void SIM_GeneratePowerStateDesc(char *o, int outLen)
 {
 	*o = 0;
