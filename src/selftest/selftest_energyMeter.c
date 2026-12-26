@@ -77,7 +77,7 @@ void Test_EnergyMeter_BL0942() {
 
 	CMD_ExecuteCommand("EnergyCntReset", 0);
 	// The first counter reading establishes a baseline, even near rollover.
-	Sim_SendFakeBL0942Packet(230, 0.26, 60, 0xFFFFFC);
+	Sim_SendFakeBL0942Packet(230, 0.26f, 60, 0xFFFFFC);
 	Sim_RunSeconds(1, false);
 	SELFTEST_ASSERT_EXPRESSION("$energy", 0);
 	SELFTEST_ASSERT_EXPRESSION("$frequency", 50);
@@ -85,7 +85,7 @@ void Test_EnergyMeter_BL0942() {
 	CMD_ExecuteCommand("PowerSet 60", 0);
 	CMD_ExecuteCommand("VoltageSet 230", 0);
 	CMD_ExecuteCommand("CurrentSet 0.26", 0);
-	Sim_SendFakeBL0942Packet(230, 0.26, 60, 0xFFFFFE);
+	Sim_SendFakeBL0942Packet(230, 0.26f, 60, 0xFFFFFE);
 	Sim_RunSeconds(1, false);
 	// verify calibration worked
 	SELFTEST_ASSERT_EXPRESSION("$voltage", 230);
@@ -94,7 +94,7 @@ void Test_EnergyMeter_BL0942() {
 	// Each count represents 1638.4 * 256 / (598 * 3600) Wh.
 	SELFTEST_ASSERT_FLOATCOMPAREEPSILON(CMD_EvaluateExpression("$energy", 0), 0.38966f, 0.0001f);
 	// Three more counts cross the 24-bit boundary.
-	Sim_SendFakeBL0942Packet(230, 0.13, 30, 1);
+	Sim_SendFakeBL0942Packet(230, 0.13f, 30, 1);
 	Sim_RunSeconds(1, false);
 	SELFTEST_ASSERT_EXPRESSION("$voltage", 230);
 	SELFTEST_ASSERT_EXPRESSION("$current", 0.13f);
@@ -102,7 +102,7 @@ void Test_EnergyMeter_BL0942() {
 	SELFTEST_ASSERT_FLOATCOMPAREEPSILON(CMD_EvaluateExpression("$energy", 0), 0.97415f, 0.0001f);
 	// simulate user calibrating 30W from BL0942 to be 60W IRL
 	CMD_ExecuteCommand("PowerSet 60", 0);
-	Sim_SendFakeBL0942Packet(230, 0.13, 30, 1);
+	Sim_SendFakeBL0942Packet(230, 0.13f, 30, 1);
 	Sim_RunSeconds(1, false);
 	SELFTEST_ASSERT_EXPRESSION("$power", 60);
 	Sim_RunSeconds(1, false);
@@ -111,30 +111,30 @@ void Test_EnergyMeter_BL0942() {
 	CMD_ExecuteCommand("EnergyCntReset", 0);
 	SELFTEST_ASSERT_EXPRESSION("$energy", 0);
 	// The raw counter continues from 1 after the energy reset.
-	Sim_SendFakeBL0942Packet(230, 0.13, 60, 6);
+	Sim_SendFakeBL0942Packet(230, 0.13f, 60, 6);
 	Sim_RunSeconds(1, false);
 	SELFTEST_ASSERT_EXPRESSION("$power", 120);
 	// Five counts at twice the original power scale.
 	SELFTEST_ASSERT_FLOATCOMPAREEPSILON(CMD_EvaluateExpression("$energy", 0), 1.94830f, 0.0001f);
 	CMD_ExecuteCommand("EnergyCntReset", 0);
 	// as above, but non-integer
-	Sim_SendFakeBL0942Packet(230, 0.13, 30, 6);
+	Sim_SendFakeBL0942Packet(230, 0.13f, 30, 6);
 	Sim_RunSeconds(1, false);
 	CMD_ExecuteCommand("PowerSet 60.5", 0);
-	Sim_SendFakeBL0942Packet(230, 0.13, 30, 6);
+	Sim_SendFakeBL0942Packet(230, 0.13f, 30, 6);
 	Sim_RunSeconds(1, false);
 	SELFTEST_ASSERT_EXPRESSION("$power", 60.5);
 	Sim_RunSeconds(1, false);
 	// now. if 30W from BL0942 is 60.5W IRL,
 	// then 60W frm BL0942 should give us 121W
-	Sim_SendFakeBL0942Packet(230, 0.13, 60, 6);
+	Sim_SendFakeBL0942Packet(230, 0.13f, 60, 6);
 	Sim_RunSeconds(1, false);
 	SELFTEST_ASSERT_EXPRESSION("$power", 121);
 
 	// The 24-bit active power field is signed.
 	bool allowNegative = CFG_HasFlag(OBK_FLAG_POWER_ALLOW_NEGATIVE);
 	CFG_SetFlag(OBK_FLAG_POWER_ALLOW_NEGATIVE, true);
-	Sim_SendFakeBL0942Packet(230, 0.13, -60, 6);
+	Sim_SendFakeBL0942Packet(230, 0.13f, -60, 6);
 	Sim_RunSeconds(1, false);
 	SELFTEST_ASSERT_EXPRESSION("$power", -121);
 	CFG_SetFlag(OBK_FLAG_POWER_ALLOW_NEGATIVE, allowNegative);
