@@ -77,7 +77,8 @@ static uint32_t PrevCfCnt[1] = {CF_CNT_INVALID};
 #endif
 
 static int32_t Int24ToInt32(int32_t val) {
-    return (val & (1 << 23) ? val | (0xFF << 24) : val);
+    // Decode the signed 24-bit register without shifting into the sign bit.
+    return (val & 0x800000) ? val - 0x1000000 : val;
 }
 
 #if ENABLE_BL_TWIN
