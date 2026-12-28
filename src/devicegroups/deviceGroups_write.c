@@ -1,4 +1,5 @@
 #include "deviceGroups_local.h"
+#include "../new_cfg.h"
 #include "../bitmessage/bitmessage_public.h"
 #include "../logging/logging.h"
 
@@ -163,21 +164,73 @@ int DGR_Quick_FormatFullStatus(byte *buffer, int maxSize, const char *groupName,
 	return msg.position;
 }
 
-static uint32_t dgr_command_values_8[4][64];
-static uint32_t dgr_command_values_16[4][64];
-static uint32_t dgr_command_values_32[4][64];
+// Keep received values for the first relative command too. Allocate one
+// 64-item bank per wire width only when that group uses it.
+typedef struct {
+	// Common relay and lighting values need no heap allocation.
+	uint32_t power;
+	byte light[DGR_ITEM_LAST_8BIT];
+	byte *small;
+	uint16_t *medium;
+	uint32_t *large;
+} dgrHistory_t;
 
-static uint32_t *DGR_CommandValueSlot(int stateIndex, byte item) {
-	if (stateIndex < 0 || stateIndex >= 4) stateIndex = 0;
-	if (item <= DGR_ITEM_MAX_8BIT) return &dgr_command_values_8[stateIndex][item];
-	if (item <= DGR_ITEM_MAX_16BIT) return &dgr_command_values_16[stateIndex][item - DGR_ITEM_MAX_8BIT - 1];
-	if (item <= DGR_ITEM_MAX_32BIT) return &dgr_command_values_32[stateIndex][item - DGR_ITEM_MAX_16BIT - 1];
-	return 0;
+static dgrHistory_t history[CFG_DEVICE_GROUP_MAX];
+
+void DGR_ClearHistory(int index) {
+	dgrHistory_t *h = &history[index];
+	if (h->small) free(h->small);
+	if (h->medium) free(h->medium);
+	if (h->large) free(h->large);
+	memset(h, 0, sizeof(*h));
+}
+
+static void *DGR_NewBank(unsigned int size) {
+	void *bank = malloc(size);
+	if (bank) memset(bank, 0, size);
+	return bank;
+}
+
+static bool DGR_UpdateValue(int index, byte item, char op, uint32_t *value) {
+	dgrHistory_t *h;
+	uint32_t old;
+	int offset = item & 63;
+	if (index < 0 || index >= CFG_DEVICE_GROUP_MAX || item > DGR_ITEM_MAX_32BIT) return false;
+	h = &history[index];
+	if (item == DGR_ITEM_POWER) old = h->power;
+	else if (item < DGR_ITEM_LAST_8BIT) old = h->light[item];
+	else if (item <= DGR_ITEM_MAX_8BIT) {
+		if (!h->small) h->small = DGR_NewBank(64 * sizeof(*h->small));
+		if (!h->small) return false;
+		old = h->small[offset];
+	} else if (item <= DGR_ITEM_MAX_16BIT) {
+		if (!h->medium) h->medium = DGR_NewBank(64 * sizeof(*h->medium));
+		if (!h->medium) return false;
+		old = h->medium[offset];
+	} else {
+		if (!h->large) h->large = DGR_NewBank(64 * sizeof(*h->large));
+		if (!h->large) return false;
+		old = h->large[offset];
+	}
+	switch (op) {
+	case 0: break;
+	case '+': *value = old + *value; break;
+	case '-': *value = old - *value; break;
+	case '^': *value = old ^ *value; break;
+	case '|': *value = old | *value; break;
+	case '&': *value = old & *value; break;
+	default: return false;
+	}
+	if (item == DGR_ITEM_POWER) h->power = *value;
+	else if (item < DGR_ITEM_LAST_8BIT) h->light[item] = (byte)*value;
+	else if (item <= DGR_ITEM_MAX_8BIT) h->small[offset] = (byte)*value;
+	else if (item <= DGR_ITEM_MAX_16BIT) h->medium[offset] = (uint16_t)*value;
+	else h->large[offset] = *value;
+	return true;
 }
 
 void DGR_CommandSetValue(int stateIndex, byte item, uint32_t value) {
-	uint32_t *slot = DGR_CommandValueSlot(stateIndex, item);
-	if (slot) *slot = value;
+	DGR_UpdateValue(stateIndex, item, 0, &value);
 }
 
 int DGR_Quick_FormatCommand(byte *buffer, int maxSize, const char *groupName, uint16_t sequence,
@@ -203,21 +256,15 @@ int DGR_Quick_FormatCommand(byte *buffer, int maxSize, const char *groupName, ui
 		if (!MSG_WriteByte(&msg, item)) return -1;
 		if (item <= DGR_ITEM_MAX_32BIT) {
 			uint32_t value;
-			uint32_t *slot = DGR_CommandValueSlot(stateIndex, item);
 			char oper = 0;
 			if (*p == '@') { oper = p[1]; p += 2; }
 			value = (*p >= '0' && *p <= '9') ? strtoul(p, &end, 0) : (oper == '^' ? 0xFFFFFFFF : 1);
 			if (*p >= '0' && *p <= '9') p = end;
-			if (oper && slot) {
-				if (oper == '+') value = *slot + value;
-				else if (oper == '-') value = *slot - value;
-				else if (oper == '^') value = *slot ^ value;
-				else if (oper == '|') value = *slot | value;
-				else if (oper == '&') value = *slot & value;
-				else return -1;
+			if (!DGR_UpdateValue(stateIndex, item, oper, &value)) return -1;
+			if (item == DGR_ITEM_POWER && !(value >> 24)) {
+				value |= 1UL << 24;
+				DGR_CommandSetValue(stateIndex, item, value);
 			}
-			if (item == DGR_ITEM_POWER && !(value >> 24)) value |= 1UL << 24;
-			DGR_CommandSetValue(stateIndex, item, value);
 			if (!MSG_WriteByte(&msg, value & 0xFF)) return -1;
 			if (item > DGR_ITEM_MAX_8BIT && !MSG_WriteByte(&msg, (value >> 8) & 0xFF)) return -1;
 			if (item > DGR_ITEM_MAX_16BIT

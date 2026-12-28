@@ -60,6 +60,7 @@ int DGR_Quick_FormatFullStatus(byte *buffer, int maxSize, const char *groupName,
 	byte brightness, byte scheme, const byte *rgbcw);
 int DGR_Quick_FormatCommand(byte *buffer, int maxSize, const char *groupName, uint16_t sequence,
 	int stateIndex, const char *items);
+void DGR_ClearHistory(int index);
 void DGR_CommandSetValue(int stateIndex, byte item, uint32_t value);
 
 #endif

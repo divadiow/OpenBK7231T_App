@@ -10,6 +10,7 @@ void DGR_FlushSendQueue(void);
 int DGR_GetPendingPacketCountForTest(void);
 int DGR_GetPendingPacketByteForTest(int packetIndex, int byteIndex);
 int DGR_GetMemberCountForTest(void);
+int DGR_AllocatedGroupsForTest(void);
 int DGR_IsTimeReachedForTest(uint32_t now, uint32_t deadline);
 int DGR_IsSequenceNewerForTest(uint16_t sequence, uint16_t previous);
 uint32_t DGR_TicksToMillisecondsForTest(uint32_t ticks);
@@ -507,6 +508,37 @@ void Test_DeviceGroups_RGB() {
 	SELFTEST_ASSERT_CHANNEL(3, 0);
 
 }
+static void Test_DeviceGroups_Storage(void) {
+	byte buffer[64];
+	int len;
+	SIM_ClearOBK(0);
+	CFG_DeviceGroups_SetName("storage");
+	CMD_ExecuteCommand("startDriver DGR", 0);
+	SELFTEST_ASSERT(DGR_AllocatedGroupsForTest() == 1);
+	CMD_ExecuteCommand("DevGroupName4 room", 0);
+	SELFTEST_ASSERT(DGR_AllocatedGroupsForTest() == 2);
+	CMD_ExecuteCommand("DevGroupName4 0", 0);
+	SELFTEST_ASSERT(DGR_AllocatedGroupsForTest() == 1);
+	DGR_CommandSetValue(0, 5, 255);
+	DGR_CommandSetValue(0, 64, 65535);
+	DGR_CommandSetValue(0, 130, 0xFFFFFFFF);
+	len = DGR_Quick_FormatCommand(buffer, sizeof(buffer), "storage", 1, 0, "5=@+1 64=@+1 130=@+1");
+	SELFTEST_ASSERT(len >= 11);
+	if (len >= 11) {
+		static const byte tail[] = { 5, 0, 64, 0, 0, 130, 0, 0, 0, 0, 0 };
+		SELFTEST_ASSERT(!memcmp(buffer + len - sizeof(tail), tail, sizeof(tail)));
+	}
+	DGR_CommandSetValue(0, 5, 42);
+	DGR_AddToSendQueue(buffer, 3);
+	CMD_ExecuteCommand("stopDriver DGR", 0);
+	SELFTEST_ASSERT(DGR_AllocatedGroupsForTest() == 0);
+	SELFTEST_ASSERT(DGR_GetPendingPacketCountForTest() == 0);
+	CMD_ExecuteCommand("startDriver DGR", 0);
+	len = DGR_Quick_FormatCommand(buffer, sizeof(buffer), "storage", 2, 0, "5=@+1");
+	SELFTEST_ASSERT(len >= 3 && buffer[len - 2] == 1);
+	CMD_ExecuteCommand("stopDriver DGR", 0);
+}
+
 void Test_DeviceGroups() {
 	Test_DeviceGroups_BoundedStrings();
 	Test_DeviceGroups_TruncatedItems();
@@ -523,6 +555,7 @@ void Test_DeviceGroups() {
 	Test_DeviceGroups_TwoRelays();
 	Test_DeviceGroups_RGB();
 	Test_DeviceGroups_QueueSaturation();
+	Test_DeviceGroups_Storage();
 
 }
 
