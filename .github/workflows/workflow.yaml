@@ -47,7 +47,7 @@ jobs:
           if ${{ steps.semantic.outputs.new_release_published == 'true' }}; then
             export VERSION=${{ steps.semantic.outputs.new_release_version }}
           else
-            export VERSION=${BRANCHTRANSLATED}_$(git rev-parse --short=12 HEAD)
+            export VERSION=1.18.331
           fi
           echo "new_release=${{ steps.semantic.outputs.new_release_published }}" >> $GITHUB_OUTPUT
           echo "short_ref=${BRANCHTRANSLATED}" >> $GITHUB_OUTPUT
@@ -331,6 +331,18 @@ jobs:
       - name: Run make
         run: make APP_VERSION=${{ needs.refs.outputs.version }}${{ matrix.variant != 'default' && '_' || '' }}${{ matrix.variant != 'default' && matrix.variant || '' }} APP_NAME=${{ matrix.platform }} VARIANT="${{ matrix.variant }}" ${{ matrix.platform }}
 
+      - name: Report linked memory use
+        if: always()
+        run: |
+          find . -type f \( -iname '*.elf' -o -iname '*.axf' -o -iname '*.out' -o -iname '*.axf.bin' \) -size +100k -print0 | while IFS= read -r -d '' file; do
+            if readelf -h "$file" 2>/dev/null | grep -q EXEC; then
+              echo "DGR_ELF $file"
+              size "$file" || true
+              readelf -SW "$file" | grep -E ' (PROGBITS|NOBITS|INIT_ARRAY|FINI_ARRAY) ' | grep -E ' [A-Z]*A[A-Z]* ' | sed 's/^/DGR_SEC /' || true
+              readelf -sW "$file" | grep -E 'g_dgr_groups|g_dgrMembers|dgr_command_values_|g_dgr_current|dgr_pending_tail|DRV_DGR_Init' | sed 's/^/DGR_SYM /' || true
+            fi
+          done
+          find output -type f -printf 'DGR_FILE %f %s\n' || true
       - name: Save build assets
         uses: actions/upload-artifact@v6
         with:
@@ -467,6 +479,18 @@ jobs:
           . ./add_path.sh
           cd ../..
           make APP_VERSION=${{ needs.refs.outputs.version }}${{ matrix.variant != 'default' && '_' || '' }}${{ matrix.variant != 'default' && matrix.variant || '' }} APP_NAME=${{ matrix.platform }} VARIANT="${{ matrix.variant }}" ${{ matrix.platform }}
+      - name: Report linked memory use
+        if: always()
+        run: |
+          find . -type f \( -iname '*.elf' -o -iname '*.axf' -o -iname '*.out' -o -iname '*.axf.bin' \) -size +100k -print0 | while IFS= read -r -d '' file; do
+            if readelf -h "$file" 2>/dev/null | grep -q EXEC; then
+              echo "DGR_ELF $file"
+              size "$file" || true
+              readelf -SW "$file" | grep -E ' (PROGBITS|NOBITS|INIT_ARRAY|FINI_ARRAY) ' | grep -E ' [A-Z]*A[A-Z]* ' | sed 's/^/DGR_SEC /' || true
+              readelf -sW "$file" | grep -E 'g_dgr_groups|g_dgrMembers|dgr_command_values_|g_dgr_current|dgr_pending_tail|DRV_DGR_Init' | sed 's/^/DGR_SYM /' || true
+            fi
+          done
+          find output -type f -printf 'DGR_FILE %f %s\n' || true
       - name: Save build assets
         uses: actions/upload-artifact@v6
         with:
