@@ -36,6 +36,7 @@ typedef struct dgrMember_s {
 typedef struct dgrRuntime_s {
 	uint16_t send_seq;
 	bool status_pending;
+	uint32_t discovery_power_source;
 	uint32_t next_announcement_time;
 	uint32_t initial_discovery_remaining;
 	uint32_t next_discovery_time;
@@ -116,7 +117,7 @@ static uint32_t DGR_TicksToMilliseconds(uint32_t ticks) {
 }
 
 void DRV_DGR_Dump(byte *message, int len);
-void DRV_DGR_SendFullStatus(const char *groupName);
+static void DGR_SendFullStatus(const char *groupName, uint32_t target);
 
 static void DGR_ReleaseGroup(int index) {
 	if (g_dgr_current == g_dgr_groups[index]) g_dgr_current = NULL;
@@ -435,11 +436,24 @@ static bool DGR_BeginSend(const char *groupName, bool automatic) {
 	return false;
 }
 
+static bool DGR_HasLight(void) {
+#if ENABLE_LED_BASIC
+	return PIN_CountPinsWithRoleOrRole(IOR_PWM, IOR_PWM_n) > 0 || LED_IsLedDriverChipRunning();
+#else
+	return false;
+#endif
+}
+
+static bool DGR_IsRelayGroup(void) {
+	return CFG_DeviceGroups_GetTie(g_dgr_current_index) || !DGR_HasLight();
+}
+
 static void DGR_FinishSend(byte *message, int len, const char *groupName, bool automatic) {
 	// Only automatic updates describe local state. Explicit DGR_Send* values
 	// can differ from it and must never be replaced by a local status packet.
-	if (automatic && g_dgr_reliable_message_length) {
-		DRV_DGR_SendFullStatus(groupName);
+	// For relay-only groups a power update already contains the whole state.
+	if (automatic && g_dgr_reliable_message_length && !DGR_IsRelayGroup()) {
+		DGR_SendFullStatus(groupName, 0);
 	} else if (DGR_AddToSendQueueInternal(message, len, 0)) {
 		if (automatic) DGR_RecordReliableMessage(message, len, g_dgr_send_seq);
 		if (++g_dgr_send_seq == 0) g_dgr_send_seq = 1;
@@ -591,10 +605,6 @@ void DRV_DGR_CreateSocket_Receive() {
 }
 
 #if ENABLE_LED_BASIC
-static bool DGR_HasLight(void) {
-	return PIN_CountPinsWithRoleOrRole(IOR_PWM, IOR_PWM_n) > 0 || LED_IsLedDriverChipRunning();
-}
-
 void DRV_DGR_processRGBCW(byte *rgbcw) {
 	addLogAdv(LOG_DEBUG, LOG_FEATURE_DGR, "DRV_DGR_setFinalRGBCW: %i,%i,%i,%i,%i", (int)rgbcw[0], (int)rgbcw[1], (int)rgbcw[2], (int)rgbcw[3], (int)rgbcw[4]);
 
@@ -765,6 +775,7 @@ static bool DGR_TimeReached(uint32_t now, uint32_t deadline) {
 
 static void DGR_StartDiscovery(void) {
 	uint32_t now = DGR_TicksToMilliseconds(xTaskGetTickCount());
+	g_dgr_current->discovery_power_source = 0;
 	g_dgr_initial_discovery_remaining = 10;
 	g_dgr_discovery_sequence = g_dgr_send_seq++;
 	if (g_dgr_send_seq == 0) {
@@ -847,7 +858,7 @@ void DGR_SpoofNextDGRPacketSource(const char *ipStrs) {
 	addr.sin_port = htons(dgr_port);
 }
 
-void DRV_DGR_SendFullStatus(const char *groupName) {
+static void DGR_SendFullStatus(const char *groupName, uint32_t target) {
 	byte message[128];
 	byte rgbcw[5] = { 0 };
 	int len;
@@ -892,23 +903,25 @@ void DRV_DGR_SendFullStatus(const char *groupName) {
 
 	len = DGR_Quick_FormatFullStatus(message, sizeof(message), groupName, g_dgr_send_seq,
 		relayStates, numChannels, shareFlags, g_dgr_no_status_share, brightness, scheme, rgbcw);
-	g_dgr_current->status_pending = !DGR_AddToSendQueueInternal(message, len, 0);
-	if (!g_dgr_current->status_pending) {
-		// Tasmota multicasts full status so every member can refresh its view.
-		DGR_RecordReliableMessage(message, len, g_dgr_send_seq);
-		g_dgr_last_full_status_sequence = g_dgr_send_seq;
-		g_dgr_send_seq++;
-		if (g_dgr_send_seq == 0) {
-			g_dgr_send_seq = 1;
-		}
+	// Discovery probes repeat. Never replace the group retry or schedule a
+	// multicast fallback when a reply to one joining peer cannot be queued.
+	if (!DGR_AddToSendQueueInternal(message, len, target)) {
+		if (!target) g_dgr_current->status_pending = true;
+		return;
 	}
+	if (!target) {
+		g_dgr_current->status_pending = false;
+		DGR_RecordReliableMessage(message, len, g_dgr_send_seq);
+	}
+	g_dgr_last_full_status_sequence = g_dgr_send_seq;
+	if (++g_dgr_send_seq == 0) g_dgr_send_seq = 1;
 }
 
 static void DRV_DGR_SendFullStatus_Callback(void) {
 	dgrMember_t *member = findMember();
-	if ((g_dgr_incoming_flags & DGR_FLAG_RESET) || member == 0
-		|| member->acked_sequence != g_dgr_last_full_status_sequence) {
-		DRV_DGR_SendFullStatus(CFG_DeviceGroups_GetNameByIndex(g_dgr_current_index));
+	if (member && member->ip && ((g_dgr_incoming_flags & DGR_FLAG_RESET)
+		|| member->acked_sequence != g_dgr_last_full_status_sequence)) {
+		DGR_SendFullStatus(CFG_DeviceGroups_GetNameByIndex(g_dgr_current_index), member->ip);
 	}
 }
 
@@ -922,6 +935,14 @@ static void DGR_RunDiscovery(uint32_t now) {
 		return;
 	}
 	groupName = CFG_DeviceGroups_GetNameByIndex(g_dgr_current_index);
+	// Like Tasmota, leave one probe interval for replies before publishing.
+	g_dgr_next_discovery_time = now + DGR_DISCOVERY_INTERVAL;
+	if (g_dgr_initial_discovery_remaining == 1) {
+		g_dgr_initial_discovery_remaining = 0;
+		DGR_SendFullStatus(groupName, 0);
+		if (g_dgr_current->status_pending) g_dgr_initial_discovery_remaining = 1;
+		return;
+	}
 	flags = DGR_FLAG_STATUS_REQUEST;
 	// Repeat RESET on the first three probes so a lost first multicast
 	// does not leave peers rejecting this boot's low sequence numbers.
@@ -930,20 +951,8 @@ static void DGR_RunDiscovery(uint32_t now) {
 	}
 	len = DGR_Quick_FormatStatusRequestWithFlags(message, sizeof(message), groupName,
 		g_dgr_discovery_sequence, flags);
-	if (!DGR_AddToSendQueueInternal(message, len, 0)) {
-		g_dgr_next_discovery_time = now + DGR_DISCOVERY_INTERVAL;
-		return;
-	}
-	g_dgr_initial_discovery_remaining--;
-	if (g_dgr_initial_discovery_remaining) {
-		g_dgr_next_discovery_time = now + DGR_DISCOVERY_INTERVAL;
-	} else {
-		uint16_t fullStatusSequence = g_dgr_send_seq;
-		DRV_DGR_SendFullStatus(groupName);
-		if (g_dgr_last_full_status_sequence != fullStatusSequence) {
-			g_dgr_initial_discovery_remaining = 1;
-			g_dgr_next_discovery_time = now + DGR_DISCOVERY_INTERVAL;
-		}
+	if (DGR_AddToSendQueueInternal(message, len, 0)) {
+		g_dgr_initial_discovery_remaining--;
 	}
 }
 
@@ -1006,6 +1015,15 @@ static void DGR_RunReliability(uint32_t now) {
 }
 
 #if WINDOWS
+void DGR_SetDiscoveringForTest(bool discovering) {
+	if (discovering) DGR_StartDiscovery();
+	else g_dgr_initial_discovery_remaining = 0;
+}
+
+bool DGR_FirstPacketTargetsForTest(const char *ip) {
+	return dgr_pending && dgr_pending->length && dgr_pending->target_ip == inet_addr(ip);
+}
+
 void DGR_RunRetryForTest(uint32_t deadline, uint32_t now) {
 	g_dgr_next_ack_check_time = deadline;
 	g_dgr_member_timeout_time = deadline + DGR_MEMBER_TIMEOUT;
@@ -1014,7 +1032,8 @@ void DGR_RunRetryForTest(uint32_t deadline, uint32_t now) {
 #endif
 
 // Applying LED values without a light can overwrite ordinary relay channels.
-static void DGR_SetOutputCallbacks(dgrCallbacks_t *cbs) {
+static void DGR_SetOutputCallbacks(dgrDevice_t *dev) {
+	dgrCallbacks_t *cbs = &dev->cbs;
 #if ENABLE_LED_BASIC
 	if (DGR_HasLight()) {
 		cbs->processBrightnessPowerOn = DRV_DGR_processBrightnessPowerOn;
@@ -1024,6 +1043,10 @@ static void DGR_SetOutputCallbacks(dgrCallbacks_t *cbs) {
 	}
 #endif
 	cbs->processPower = DRV_DGR_processPower;
+	// A lamp snapshot can restore brightness and power together.
+	if (g_dgr_initial_discovery_remaining && DGR_IsRelayGroup()) {
+		dev->gr.discoveryPowerSource = &g_dgr_current->discovery_power_source;
+	}
 }
 
 static void DGR_ProcessIncomingPacketLocked(char *msgbuf, int nbytes) {
@@ -1079,7 +1102,7 @@ static void DGR_ProcessIncomingPacketLocked(char *msgbuf, int nbytes) {
 	def.gr.devGroupShare_Out = CFG_DeviceGroups_GetSendFlags();
 	def.gr.noStatusShare = &g_dgr_no_status_share;
 	def.gr.stateIndex = g_dgr_current_index;
-	DGR_SetOutputCallbacks(&def.cbs);
+	DGR_SetOutputCallbacks(&def);
 	def.cbs.processEvent = DRV_DGR_ProcessEvent;
 	// Only locally issued DevGroupSend may invoke the command interpreter.
 	def.cbs.checkSequence = DGR_CheckSequence;
@@ -1133,7 +1156,7 @@ static void DRV_DGR_RunQuickTickLocked() {
 			DGR_RunDiscovery(now);
 			// A full queue can drop the final change in a burst. Rebuild from live state.
 			if (g_dgr_current->status_pending && !g_dgr_initial_discovery_remaining) {
-				DRV_DGR_SendFullStatus(CFG_DeviceGroups_GetNameByIndex(groupIndex));
+				DGR_SendFullStatus(CFG_DeviceGroups_GetNameByIndex(groupIndex), 0);
 			} else {
 				DGR_RunReliability(now);
 			}
@@ -1442,7 +1465,7 @@ static commandResult_t CMD_DGR_DevGroupSendLocked(const void *context, const cha
 	/* Tasmota reserves "DevGroupSend 1" for publishing every current item. */
 	if (strcmp(args, "1") == 0) {
 		g_dgr_no_status_share = 0;
-		DRV_DGR_SendFullStatus(groupName);
+		DGR_SendFullStatus(groupName, 0);
 		return CMD_RES_OK;
 	}
 	len = DGR_Quick_FormatCommand(message, sizeof(message), groupName, g_dgr_send_seq, groupIndex, args);
@@ -1459,7 +1482,7 @@ static commandResult_t CMD_DGR_DevGroupSendLocked(const void *context, const cha
 	def.gr.noStatusShare = &g_dgr_no_status_share;
 	def.gr.local = true;
 	def.gr.stateIndex = groupIndex;
-	DGR_SetOutputCallbacks(&def.cbs);
+	DGR_SetOutputCallbacks(&def);
 	def.cbs.processEvent = DRV_DGR_ProcessEvent;
 	def.cbs.processCommand = DRV_DGR_ProcessTextCommand;
 	g_inCmdProcessing = 1;

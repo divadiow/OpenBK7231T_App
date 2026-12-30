@@ -27,6 +27,7 @@ int DGR_Parse(const byte *data, int len, dgrDevice_t *dev, struct sockaddr *addr
 	byte itemFlags = 0;
 	uint32_t snapshotPower = 0;
 	bool havePower = false;
+	uint32_t source = addr ? ((struct sockaddr_in *)addr)->sin_addr.s_addr : 0;
 
 	if (data == 0 || len <= 0) return -2;
 	MSG_BeginReading(&msg, data, len);
@@ -98,6 +99,14 @@ int DGR_Parse(const byte *data, int len, dgrDevice_t *dev, struct sockaddr *addr
 		}
 		/* Validate values independently of the configured receive mask. */
 		if (item == DGR_ITEM_POWER && (value >> 24) > 24) return -2;
+		// A snapshot from a different peer can predate a live power update.
+		// During our own discovery, keep both the output and its command history.
+		if (item == DGR_ITEM_POWER && (flags & DGR_FLAG_FULL_STATUS) && dev
+			&& dev->gr.discoveryPowerSource && *dev->gr.discoveryPowerSource
+			&& *dev->gr.discoveryPowerSource != source) {
+			itemFlags = 0;
+			continue;
+		}
 		DGR_CommandSetValue(dev ? dev->gr.stateIndex : 0, item, value);
 		process = DGR_ShouldProcessItem(dev, item, itemFlags);
 		if (process) {
@@ -114,7 +123,10 @@ int DGR_Parse(const byte *data, int len, dgrDevice_t *dev, struct sockaddr *addr
 					if (flags & DGR_FLAG_FULL_STATUS) {
 						snapshotPower = value;
 						havePower = true;
-					} else if (dev->cbs.processPower) dev->cbs.processPower(value & 0xFFFFFF, value >> 24);
+					} else if (dev->cbs.processPower) {
+						if (dev->gr.discoveryPowerSource) *dev->gr.discoveryPowerSource = source;
+						dev->cbs.processPower(value & 0xFFFFFF, value >> 24);
+					}
 					break;
 			}
 		}

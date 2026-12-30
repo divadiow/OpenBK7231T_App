@@ -37,6 +37,7 @@ typedef struct dgrGroupDef_s {
 	unsigned int devGroupShare_Out;
 	unsigned int *noStatusShare;
 	bool local;
+	uint32_t *discoveryPowerSource;
 	int stateIndex;
 } dgrGroupDef_t;
 

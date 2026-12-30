@@ -700,7 +700,79 @@ static void DGR_TestRetryState(void) {
 	CMD_ExecuteCommand("stopDriver DGR", 0);
 }
 
+void DGR_SetDiscoveringForTest(bool discovering);
+bool DGR_FirstPacketTargetsForTest(const char *ip);
+
+static void Test_DeviceGroups_DiscoveryCollision(void) {
+	byte packet[MAX_DGR_PACKET];
+	int len;
+	int power;
+	const char *name = "join";
+	const char *peer = "192.168.0.110";
+	SIM_ClearOBK(0);
+	CFG_DeviceGroups_SetName(name);
+	CFG_DeviceGroups_SetRecvFlags(DGR_SHARE_POWER);
+	CFG_DeviceGroups_SetSendFlags(DGR_SHARE_POWER);
+	CMD_ExecuteCommand("startDriver DGR", 0);
+	CMD_ExecuteCommand("DevGroupTie 1", 0);
+	DGR_SetDiscoveringForTest(false);
+	DGR_FlushSendQueue();
+
+	// An established member must answer only the requester, without replacing
+	// an outstanding live update with its reply.
+	SELFTEST_ASSERT(CMD_ExecuteCommand("DevGroupSend 128=1", 0) == CMD_RES_OK);
+	DGR_FlushSendQueue();
+	DGR_SpoofNextDGRPacketSource(peer);
+	len = DGR_Quick_FormatStatusRequestWithFlags(packet, sizeof(packet), name, 1,
+		DGR_FLAG_RESET | DGR_FLAG_STATUS_REQUEST);
+	DGR_ProcessIncomingPacket((char *)packet, len);
+	SELFTEST_ASSERT(DGR_FirstPacketTargetsForTest(peer));
+	DGR_FlushSendQueue();
+	DGR_RunRetryForTest(1, 2);
+	SELFTEST_ASSERT(DGR_GetPendingPacketByteForTest(0, strlen(TASMOTA_DEVICEGROUPS_HEADER "join") + 3) == 0);
+	DGR_FlushSendQueue();
+
+	// A joining member needs the initial snapshot, then a live change wins
+	// over another peer's older snapshot regardless of its sequence number.
+	for (power = 0; power <= 1; power++) {
+		int seq = 194 + power * 3;
+		DGR_SetDiscoveringForTest(true);
+		CHANNEL_Set(1, power, 0);
+		DGR_SpoofNextDGRPacketSource("192.168.0.111");
+		len = DGR_Quick_FormatFullStatus(packet, sizeof(packet), name, seq,
+			!power, 1, DGR_SHARE_POWER, 0, 0, 0, NULL);
+		DGR_ProcessIncomingPacket((char *)packet, len);
+		SELFTEST_ASSERT_CHANNEL(1, !power);
+		len = DGR_Quick_FormatPowerState(packet, sizeof(packet), name, seq + 1, 0, power, 1);
+		DGR_ProcessIncomingPacket((char *)packet, len);
+		SELFTEST_ASSERT_CHANNEL(1, power);
+		DGR_SpoofNextDGRPacketSource("192.168.0.112");
+		len = DGR_Quick_FormatFullStatus(packet, sizeof(packet), name, 190 + power * 3,
+			!power, 1, DGR_SHARE_POWER, 0, 0, 0, NULL);
+		DGR_ProcessIncomingPacket((char *)packet, len);
+		SELFTEST_ASSERT_CHANNEL(1, power);
+		len = DGR_Quick_FormatPowerState(packet, sizeof(packet), name, 191 + power * 3, 0, !power, 1);
+		DGR_ProcessIncomingPacket((char *)packet, len);
+		SELFTEST_ASSERT_CHANNEL(1, !power);
+		// This peer just sent the live change. A newer status from it can
+		// include the next change after queue recovery.
+		len = DGR_Quick_FormatFullStatus(packet, sizeof(packet), name, 192 + power * 3,
+			power, 1, DGR_SHARE_POWER, 0, 0, 0, NULL);
+		DGR_ProcessIncomingPacket((char *)packet, len);
+		SELFTEST_ASSERT_CHANNEL(1, power);
+		DGR_FlushSendQueue();
+	}
+	// Outside discovery an explicit full status still resynchronises power.
+	DGR_SetDiscoveringForTest(false);
+	len = DGR_Quick_FormatFullStatus(packet, sizeof(packet), name, 200,
+		0, 1, DGR_SHARE_POWER, 0, 0, 0, NULL);
+	DGR_ProcessIncomingPacket((char *)packet, len);
+	SELFTEST_ASSERT_CHANNEL(1, 0);
+	CMD_ExecuteCommand("stopDriver DGR", 0);
+}
+
 void Test_DeviceGroups() {
+	Test_DeviceGroups_DiscoveryCollision();
 	DGR_TestRetryState();
 	Test_DeviceGroups_Reconfigure();
 	Test_DeviceGroups_StringBounds();
