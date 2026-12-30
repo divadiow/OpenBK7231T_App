@@ -764,7 +764,9 @@ static void Test_DeviceGroups_DiscoveryCollision(void) {
 		SELFTEST_ASSERT_CHANNEL(1, power);
 		DGR_FlushSendQueue();
 	}
+	// Joining an established group must not publish its old state back to it.
 	DGR_SetDiscoveringForTest(false);
+	SELFTEST_ASSERT(DGR_GetPendingPacketCountForTest() == 0);
 	// A delayed reply is not a new group command.
 	DGR_SpoofNextDGRPacketSource("192.168.0.111");
 	len = DGR_Quick_FormatFullStatus(packet, sizeof(packet), name, 199, true,

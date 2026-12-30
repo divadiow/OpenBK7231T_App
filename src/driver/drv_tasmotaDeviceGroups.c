@@ -36,6 +36,7 @@ typedef struct dgrMember_s {
 typedef struct dgrRuntime_s {
 	uint16_t send_seq;
 	bool status_pending;
+	bool discovery_synced;
 	uint32_t discovery_power_source;
 	uint32_t next_announcement_time;
 	uint32_t initial_discovery_remaining;
@@ -653,6 +654,9 @@ void DRV_DGR_processPower(int relayStates, byte relaysCount) {
 
 	addLogAdv(LOG_DEBUG, LOG_FEATURE_DGR, "DRV_DGR_processPower: cnt %i, val %i", (int)relaysCount, relayStates);
 
+	if (g_dgr_current && g_dgr_initial_discovery_remaining && relaysCount) {
+		g_dgr_current->discovery_synced = true;
+	}
 	if (CFG_DeviceGroups_GetTie(g_dgr_current_index) > 0) {
 		int relay = CFG_DeviceGroups_GetTie(g_dgr_current_index);
 		startIndex = DGR_FirstRelayChannel();
@@ -775,6 +779,7 @@ static bool DGR_TimeReached(uint32_t now, uint32_t deadline) {
 
 static void DGR_StartDiscovery(void) {
 	uint32_t now = DGR_TicksToMilliseconds(xTaskGetTickCount());
+	g_dgr_current->discovery_synced = false;
 	g_dgr_current->discovery_power_source = 0;
 	g_dgr_initial_discovery_remaining = 10;
 	g_dgr_discovery_sequence = g_dgr_send_seq++;
@@ -939,6 +944,11 @@ static void DGR_RunDiscovery(uint32_t now) {
 	g_dgr_next_discovery_time = now + DGR_DISCOVERY_INTERVAL;
 	if (g_dgr_initial_discovery_remaining == 1) {
 		g_dgr_initial_discovery_remaining = 0;
+		// Echoing a learned snapshot can undo a switch made as we finish joining.
+		if (g_dgr_current->discovery_synced && DGR_IsRelayGroup()) {
+			g_dgr_next_announcement_time = now;
+			return;
+		}
 		DGR_SendFullStatus(groupName, 0);
 		if (g_dgr_current->status_pending) g_dgr_initial_discovery_remaining = 1;
 		return;
@@ -1017,7 +1027,10 @@ static void DGR_RunReliability(uint32_t now) {
 #if WINDOWS
 void DGR_SetDiscoveringForTest(bool discovering) {
 	if (discovering) DGR_StartDiscovery();
-	else g_dgr_initial_discovery_remaining = 0;
+	else {
+		g_dgr_initial_discovery_remaining = 1;
+		DGR_RunDiscovery(g_dgr_next_discovery_time);
+	}
 }
 
 bool DGR_FirstPacketTargetsForTest(const char *ip) {
