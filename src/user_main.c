@@ -73,6 +73,12 @@ extern void WFI(void);
 #endif
 
 int g_secondsElapsed = 0;
+#if PLATFORM_ESPIDF && CONFIG_IDF_TARGET_ESP32S3
+// Diagnostic only. Sample the long-lived quick task from the one-second task
+// so the formatting and UART output do not consume the stack being measured.
+static TaskHandle_t s_quickTask;
+#define S3_DIAG_QUICK_BYTES 4096
+#endif
 // open access point after this number of seconds
 int g_openAP = 0;
 // connect to wifi after this number of seconds
@@ -928,6 +934,12 @@ void Main_OnEverySecond()
 	g_secondsElapsed++;
 #elif defined(PLATFORM_ESPIDF)
 	g_secondsElapsed = (int)(esp_timer_get_time() / 1000000);
+#if CONFIG_IDF_TARGET_ESP32S3
+	if (s_quickTask) {
+		unsigned int left = (unsigned int)uxTaskGetStackHighWaterMark(s_quickTask);
+		ADDLOGF_INFO("S3Q t=%i stack=%u min_free=%u", g_secondsElapsed, (unsigned int)S3_DIAG_QUICK_BYTES, left);
+	}
+#endif
 #else
 	vTaskSetTimeOutState( &myTimeout );
 	g_secondsElapsed = (int)((((uint64_t) myTimeout.xOverflowCount << (sizeof(portTickType)*8) | myTimeout.xTimeOnEntering)*portTICK_RATE_MS ) / 1000 );
@@ -1218,7 +1230,9 @@ void QuickTick(void* param)
 
 }
 
-#if ENABLE_DRIVER_XIAOMI_COMPACT4
+#if PLATFORM_ESPIDF && CONFIG_IDF_TARGET_ESP32S3
+#define QT_STACK_SIZE S3_DIAG_QUICK_BYTES
+#elif ENABLE_DRIVER_XIAOMI_COMPACT4
 #define QT_STACK_SIZE 4096
 #else
 #define QT_STACK_SIZE 2048
@@ -1247,7 +1261,13 @@ void QuickTick_StartThread(void)
 
 #elif PLATFORM_BL602 || PLATFORM_W600 || PLATFORM_W800 || PLATFORM_TR6260 || defined(PLATFORM_REALTEK) || PLATFORM_ECR6600 \
 	|| PLATFORM_ESP8266 || PLATFORM_ESPIDF || PLATFORM_XRADIO || PLATFORM_LN882H || PLATFORM_LN8825 || PLATFORM_BL_NEW || PLATFORM_GD32VW553 || PLATFORM_RTL8196C || PLATFORM_MT7687
+#if PLATFORM_ESPIDF && CONFIG_IDF_TARGET_ESP32S3
+	if (xTaskCreate(quick_timer_thread, "quick", QT_STACK_SIZE, NULL, 15, &s_quickTask) != pdPASS) {
+		ADDLOGF_INFO("S3Q quick task creation failed");
+	}
+#else
 	xTaskCreate(quick_timer_thread, "quick", QT_STACK_SIZE, NULL, 15, NULL);
+#endif
 #elif PLATFORM_TXW81X
 	os_task_create("quick", quick_timer_thread, NULL, 15, 0, NULL, QT_STACK_SIZE);
 #elif PLATFORM_RDA5981
