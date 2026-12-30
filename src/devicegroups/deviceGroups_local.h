@@ -2,6 +2,14 @@
 #include "../new_common.h"
 #include "deviceGroups_public.h"
 
+// The BK7231N ALT linker places application BSS in TCM, outside the
+// FreeRTOS heap. Keep bounded group storage there on that target only.
+#if PLATFORM_BK7231N && PLATFORM_BEKEN_NEW
+#define DGR_USE_TCM 1
+#else
+#define DGR_USE_TCM 0
+#endif
+
 #define TASMOTA_DEVICEGROUPS_HEADER "TASMOTA_DGR"
 
 // Device Group Message Flags (must match Tasmota)

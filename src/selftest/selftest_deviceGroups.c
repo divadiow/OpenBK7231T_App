@@ -515,7 +515,12 @@ static void Test_DeviceGroups_Storage(void) {
 	CFG_DeviceGroups_SetName("storage");
 	CMD_ExecuteCommand("startDriver DGR", 0);
 	SELFTEST_ASSERT(DGR_AllocatedGroupsForTest() == 1);
-	CMD_ExecuteCommand("DevGroupName4 room", 0);
+	SELFTEST_ASSERT(CMD_ExecuteCommand("DevGroupName0 invalid", 0) == CMD_RES_BAD_ARGUMENT);
+	SELFTEST_ASSERT(CMD_ExecuteCommand("DevGroupName5 invalid", 0) == CMD_RES_BAD_ARGUMENT);
+	SELFTEST_ASSERT(CMD_ExecuteCommand("DevGroupName12 invalid", 0) == CMD_RES_BAD_ARGUMENT);
+	SELFTEST_ASSERT(CMD_ExecuteCommand("DevGroupName4 room", 0) == CMD_RES_OK);
+	SELFTEST_ASSERT(!strcmp(CFG_DeviceGroups_GetNameByIndex(3), "room"));
+	SELFTEST_ASSERT(!strcmp(CFG_DeviceGroups_GetNameByIndex(0), "storage"));
 	SELFTEST_ASSERT(DGR_AllocatedGroupsForTest() == 2);
 	CMD_ExecuteCommand("DevGroupName4 0", 0);
 	SELFTEST_ASSERT(DGR_AllocatedGroupsForTest() == 1);

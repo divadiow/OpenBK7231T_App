@@ -100,6 +100,7 @@ static const char* dgr_group = "239.255.250.250";
 static int dgr_port = 4447;
 static int dgr_retry_time_left = 5;
 static int g_inCmdProcessing = 0;
+// lwIP can return descriptor zero, particularly before Wi-Fi is up.
 static int g_dgr_socket_receive = -1;
 static int g_dgr_socket_send = -1;
 // statistics
@@ -118,19 +119,26 @@ void DRV_DGR_SendFullStatus(const char *groupName);
 
 static void DGR_ReleaseGroup(int index) {
 	if (g_dgr_current == g_dgr_groups[index]) g_dgr_current = NULL;
+#if !DGR_USE_TCM
 	if (g_dgr_groups[index]) free(g_dgr_groups[index]);
+#endif
 	g_dgr_groups[index] = NULL;
 	DGR_ClearHistory(index);
 }
 
-// Allocate only configured groups, or slot zero for an explicit standalone send.
+// Activate configured groups, or slot zero for an explicit standalone send.
 static bool DGR_SelectGroup(int index) {
 	dgrRuntime_t *runtime;
 	if (index < 0 || index >= CFG_DEVICE_GROUP_MAX) return false;
 	runtime = g_dgr_groups[index];
 	if (!runtime) {
+#if DGR_USE_TCM
+		static dgrRuntime_t slots[CFG_DEVICE_GROUP_MAX];
+		runtime = &slots[index];
+#else
 		runtime = malloc(sizeof(*runtime));
 		if (!runtime) return false;
+#endif
 		memset(runtime, 0, sizeof(*runtime));
 		runtime->send_seq = 1;
 		runtime->last_full_status_sequence = 0xFFFF;
@@ -822,19 +830,19 @@ static void DRV_DGR_RunEverySecondLocked() {
 	myip = HAL_GetMyIPString();
 	g_mySockAddr.sin_addr.s_addr = inet_addr(myip);
 
-	if(g_dgr_socket_receive<=0 || g_dgr_socket_send <= 0) {
+	if(g_dgr_socket_receive < 0 || g_dgr_socket_send < 0) {
 		dgr_retry_time_left--;
 		addLogAdv(LOG_INFO, LOG_FEATURE_DGR,"no sockets, will retry creation soon, in %i secs",dgr_retry_time_left);
 
 		if(dgr_retry_time_left <= 0){
 			dgr_retry_time_left = 5;
-				if(g_dgr_socket_receive <= 0){
+				if(g_dgr_socket_receive < 0){
 					DRV_DGR_CreateSocket_Receive();
 				}
-				if(g_dgr_socket_send <= 0){
+				if(g_dgr_socket_send < 0){
 					DRV_DGR_CreateSocket_Send();
 				}
-				if (g_dgr_socket_receive > 0 && g_dgr_socket_send > 0) {
+				if (g_dgr_socket_receive >= 0 && g_dgr_socket_send >= 0) {
 					for (groupIndex = 0; groupIndex < CFG_DEVICE_GROUP_MAX; groupIndex++) {
 						groupName = CFG_DeviceGroups_GetNameByIndex(groupIndex);
 						if (groupName[0]) {
@@ -1129,7 +1137,7 @@ static void DRV_DGR_RunQuickTickLocked() {
 	int nbytes;
 	int i;
 
-	if(g_dgr_socket_receive<=0 || g_dgr_socket_send <= 0) {
+	if(g_dgr_socket_receive < 0 || g_dgr_socket_send < 0) {
 		return ;
 	}
 	{
@@ -1241,7 +1249,7 @@ commandResult_t CMD_DGR_SendPower(const void *context, const char *cmd, const ch
 }
 void DRV_DGR_OnLedDimmerChange(int iVal) {
 	//addLogAdv(LOG_INFO, LOG_FEATURE_DGR,"DRV_DGR_OnLedDimmerChange: called");
-	if (g_dgr_socket_receive == 0) {
+	if (g_dgr_socket_receive < 0) {
 		return;
 	}
 	// if this send is as a result of use RXing something, 
@@ -1258,7 +1266,7 @@ void DRV_DGR_OnLedDimmerChange(int iVal) {
 
 void DRV_DGR_OnLedFinalColorsChange(byte rgbcw[5]) {
 	//addLogAdv(LOG_INFO, LOG_FEATURE_DGR,"DRV_DGR_OnLedFinalColorsChange: called");
-	if (g_dgr_socket_receive == 0) {
+	if (g_dgr_socket_receive < 0) {
 		return;
 	}
 	// if this send is as a result of use RXing something, 
@@ -1275,7 +1283,7 @@ void DRV_DGR_OnLedFinalColorsChange(byte rgbcw[5]) {
 
 
 void DRV_DGR_OnLedEnableAllChange(int iVal) {
-	if(g_dgr_socket_receive==0) {
+	if(g_dgr_socket_receive < 0) {
 		return;
 	}
 	// if this send is as a result of use RXing something, 
@@ -1300,7 +1308,7 @@ void DRV_DGR_OnChannelChanged(int ch, int value) {
 	int groupIndex;
 	int relayNumber;
 
-	if(g_dgr_socket_receive==0) {
+	if(g_dgr_socket_receive < 0) {
 		return;
 	}
 	// if this send is as a result of use RXing something, 
@@ -1445,12 +1453,23 @@ commandResult_t CMD_DGR_SendFixedColor(const void *context, const char *cmd, con
 	return CMD_RES_OK;
 }
 
+// CMD_ExecuteCommandArgs dispatches numbered commands to their base name
+// and passes the original spelling. Avoid 16 permanent command allocations.
+static int DGR_CommandIndex(const char *cmd) {
+	while (*cmd && (*cmd < '0' || *cmd > '9')) cmd++;
+	if (!*cmd) return 0;
+	if (cmd[1] || *cmd < '1' || *cmd >= '1' + CFG_DEVICE_GROUP_MAX) return -1;
+	return *cmd - '1';
+}
+
 static commandResult_t CMD_DGR_DevGroupSendLocked(const void *context, const char *cmd, const char *args, int flags) {
 	byte message[MAX_DGR_PACKET];
 	dgrDevice_t def;
 	int len;
-	int groupIndex = (int)(intptr_t)context;
-	const char *groupName = CFG_DeviceGroups_GetNameByIndex(groupIndex);
+	const char *groupName;
+	int groupIndex = DGR_CommandIndex(cmd);
+	if (groupIndex < 0) return CMD_RES_BAD_ARGUMENT;
+	groupName = CFG_DeviceGroups_GetNameByIndex(groupIndex);
 	if (!groupName || !groupName[0] || !args || !args[0]) return CMD_RES_NOT_ENOUGH_ARGUMENTS;
 	if (!DGR_SelectGroup(groupIndex)) return CMD_RES_ERROR;
 	/* Tasmota reserves "DevGroupSend 1" for publishing every current item. */
@@ -1497,13 +1516,14 @@ static commandResult_t CMD_DGR_DevGroupSend(const void *context, const char *cmd
 }
 
 static commandResult_t CMD_DGR_DevGroupNameLocked(const void *context, const char *cmd, const char *args, int flags) {
-	int groupIndex = (int)(intptr_t)context;
+	int groupIndex = DGR_CommandIndex(cmd);
+	if (groupIndex < 0) return CMD_RES_BAD_ARGUMENT;
 	if (args && args[0]) {
 		CFG_DeviceGroups_SetNameByIndex(groupIndex, (strcmp(args, "0") == 0 || strcmp(args, "\"") == 0) ? "" : args);
 		CFG_Save_IfThereArePendingChanges();
 		DGR_ReleaseGroup(groupIndex);
 		if (CFG_DeviceGroups_GetNameByIndex(groupIndex)[0] && DGR_SelectGroup(groupIndex)
-			&& g_dgr_socket_receive > 0 && g_dgr_socket_send > 0) DGR_StartDiscovery();
+			&& g_dgr_socket_receive >= 0 && g_dgr_socket_send >= 0) DGR_StartDiscovery();
 	}
 	addLogAdv(LOG_INFO, LOG_FEATURE_DGR, "DevGroupName%u %s", groupIndex + 1, CFG_DeviceGroups_GetNameByIndex(groupIndex));
 	return CMD_RES_OK;
@@ -1518,7 +1538,8 @@ static commandResult_t CMD_DGR_DevGroupName(const void *context, const char *cmd
 }
 
 static commandResult_t CMD_DGR_DevGroupTie(const void *context, const char *cmd, const char *args, int flags) {
-	int groupIndex = (int)(intptr_t)context;
+	int groupIndex = DGR_CommandIndex(cmd);
+	if (groupIndex < 0) return CMD_RES_BAD_ARGUMENT;
 	if (args && args[0]) {
 		int relay = strtol(args, 0, 0);
 		if (relay < 0 || relay > 24) return CMD_RES_BAD_ARGUMENT;
@@ -1548,7 +1569,8 @@ static commandResult_t CMD_DGR_DevGroupShare(const void *context, const char *cm
 
 static commandResult_t CMD_DGR_DevGroupStatusLocked(const void *context, const char *cmd, const char *args, int flags) {
 	int i;
-	int groupIndex = (int)(intptr_t)context;
+	int groupIndex = DGR_CommandIndex(cmd);
+	if (groupIndex < 0) return CMD_RES_BAD_ARGUMENT;
 	if (!CFG_DeviceGroups_GetNameByIndex(groupIndex)[0]) {
 		addLogAdv(LOG_INFO, LOG_FEATURE_DGR, "DevGroupStatus Index=%u unconfigured", groupIndex + 1);
 		return CMD_RES_OK;
@@ -1574,27 +1596,8 @@ static commandResult_t CMD_DGR_DevGroupStatus(const void *context, const char *c
 	return result;
 }
 
-static void DGR_RegisterIndexedCommands(const char *const names[CFG_DEVICE_GROUP_MAX], commandHandler_t handler) {
-	int i;
-	for (i = 0; i < CFG_DEVICE_GROUP_MAX; i++) {
-		CMD_RegisterCommand(names[i], handler, (void *)(intptr_t)i);
-	}
-}
-
 void DRV_DGR_Init()
 {
-	static const char *const sendCommands[CFG_DEVICE_GROUP_MAX] = {
-		"DevGroupSend1", "DevGroupSend2", "DevGroupSend3", "DevGroupSend4"
-	};
-	static const char *const nameCommands[CFG_DEVICE_GROUP_MAX] = {
-		"DevGroupName1", "DevGroupName2", "DevGroupName3", "DevGroupName4"
-	};
-	static const char *const statusCommands[CFG_DEVICE_GROUP_MAX] = {
-		"DevGroupStatus1", "DevGroupStatus2", "DevGroupStatus3", "DevGroupStatus4"
-	};
-	static const char *const tieCommands[CFG_DEVICE_GROUP_MAX] = {
-		"DevGroupTie1", "DevGroupTie2", "DevGroupTie3", "DevGroupTie4"
-	};
 	int groupIndex;
 	if (!g_mutex) g_mutex = xSemaphoreCreateMutex();
 	if (!g_stateMutex) g_stateMutex = xSemaphoreCreateMutex();
@@ -1619,7 +1622,7 @@ void DRV_DGR_Init()
 	for (groupIndex = 0; groupIndex < CFG_DEVICE_GROUP_MAX; groupIndex++) {
 		if (!CFG_DeviceGroups_GetNameByIndex(groupIndex)[0]) continue;
 		if (!DGR_SelectGroup(groupIndex)) continue;
-		if (g_dgr_socket_receive > 0 && g_dgr_socket_send > 0) DGR_StartDiscovery();
+		if (g_dgr_socket_receive >= 0 && g_dgr_socket_send >= 0) DGR_StartDiscovery();
 	}
 
 	//cmddetail:{"name":"DGR_SendPower","args":"[GroupName][ChannelValues][ChannelsCount]",
@@ -1642,14 +1645,10 @@ void DRV_DGR_Init()
 	//cmddetail:"fn":"CMD_DGR_SendFixedColor","file":"driver/drv_tasmotaDeviceGroups.c","requires":"",
 	//cmddetail:"examples":""}
 	CMD_RegisterCommand("DGR_SendFixedColor", CMD_DGR_SendFixedColor, NULL);
-	CMD_RegisterCommand("DevGroupSend", CMD_DGR_DevGroupSend, (void *)(intptr_t)0);
-	CMD_RegisterCommand("DevGroupName", CMD_DGR_DevGroupName, (void *)(intptr_t)0);
+	CMD_RegisterCommand("DevGroupSend", CMD_DGR_DevGroupSend, NULL);
+	CMD_RegisterCommand("DevGroupName", CMD_DGR_DevGroupName, NULL);
 	CMD_RegisterCommand("DevGroupShare", CMD_DGR_DevGroupShare, NULL);
-	CMD_RegisterCommand("DevGroupStatus", CMD_DGR_DevGroupStatus, (void *)(intptr_t)0);
-	CMD_RegisterCommand("DevGroupTie", CMD_DGR_DevGroupTie, (void *)(intptr_t)0);
-	DGR_RegisterIndexedCommands(sendCommands, CMD_DGR_DevGroupSend);
-	DGR_RegisterIndexedCommands(nameCommands, CMD_DGR_DevGroupName);
-	DGR_RegisterIndexedCommands(statusCommands, CMD_DGR_DevGroupStatus);
-	DGR_RegisterIndexedCommands(tieCommands, CMD_DGR_DevGroupTie);
+	CMD_RegisterCommand("DevGroupStatus", CMD_DGR_DevGroupStatus, NULL);
+	CMD_RegisterCommand("DevGroupTie", CMD_DGR_DevGroupTie, NULL);
 	DGR_FinishState();
 }

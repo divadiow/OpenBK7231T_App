@@ -170,26 +170,36 @@ typedef struct {
 	// Common relay and lighting values need no heap allocation.
 	uint32_t power;
 	byte light[DGR_ITEM_LAST_8BIT];
+#if DGR_USE_TCM
+	byte small[64];
+	uint16_t medium[64];
+	uint32_t large[64];
+#else
 	byte *small;
 	uint16_t *medium;
 	uint32_t *large;
+#endif
 } dgrHistory_t;
 
 static dgrHistory_t history[CFG_DEVICE_GROUP_MAX];
 
 void DGR_ClearHistory(int index) {
 	dgrHistory_t *h = &history[index];
+#if !DGR_USE_TCM
 	if (h->small) free(h->small);
 	if (h->medium) free(h->medium);
 	if (h->large) free(h->large);
+#endif
 	memset(h, 0, sizeof(*h));
 }
 
+#if !DGR_USE_TCM
 static void *DGR_NewBank(unsigned int size) {
 	void *bank = malloc(size);
 	if (bank) memset(bank, 0, size);
 	return bank;
 }
+#endif
 
 static bool DGR_UpdateValue(int index, byte item, char op, uint32_t *value) {
 	dgrHistory_t *h;
@@ -200,16 +210,22 @@ static bool DGR_UpdateValue(int index, byte item, char op, uint32_t *value) {
 	if (item == DGR_ITEM_POWER) old = h->power;
 	else if (item < DGR_ITEM_LAST_8BIT) old = h->light[item];
 	else if (item <= DGR_ITEM_MAX_8BIT) {
+#if !DGR_USE_TCM
 		if (!h->small) h->small = DGR_NewBank(64 * sizeof(*h->small));
 		if (!h->small) return false;
+#endif
 		old = h->small[offset];
 	} else if (item <= DGR_ITEM_MAX_16BIT) {
+#if !DGR_USE_TCM
 		if (!h->medium) h->medium = DGR_NewBank(64 * sizeof(*h->medium));
 		if (!h->medium) return false;
+#endif
 		old = h->medium[offset];
 	} else {
+#if !DGR_USE_TCM
 		if (!h->large) h->large = DGR_NewBank(64 * sizeof(*h->large));
 		if (!h->large) return false;
+#endif
 		old = h->large[offset];
 	}
 	switch (op) {
