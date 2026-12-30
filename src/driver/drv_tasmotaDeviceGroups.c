@@ -902,7 +902,7 @@ static void DGR_SendFullStatus(const char *groupName, uint32_t target) {
 	}
 
 	len = DGR_Quick_FormatFullStatus(message, sizeof(message), groupName, g_dgr_send_seq,
-		relayStates, numChannels, shareFlags, g_dgr_no_status_share, brightness, scheme, rgbcw);
+		target && DGR_IsRelayGroup(), relayStates, numChannels, shareFlags, g_dgr_no_status_share, brightness, scheme, rgbcw);
 	// Discovery probes repeat. Never replace the group retry or schedule a
 	// multicast fallback when a reply to one joining peer cannot be queued.
 	if (!DGR_AddToSendQueueInternal(message, len, target)) {
@@ -1077,6 +1077,9 @@ static void DGR_ProcessIncomingPacketLocked(char *msgbuf, int nbytes) {
 	if (DGR_SelectGroupByName(groupName) < 0) {
 		return;
 	}
+	// OBK uses FULL_STATUS | DIRECT for solicited relay replies only.
+	// A delayed reply must not undo a change after we finish joining.
+	if (flags == (DGR_FLAG_FULL_STATUS | DGR_FLAG_DIRECT) && !g_dgr_initial_discovery_remaining) return;
 	g_dgr_incoming_flags = flags;
 	member = findMember();
 	if (member == 0) {

@@ -103,7 +103,7 @@ static void Test_DeviceGroups_FullStatusFormat(void) {
 	char groupName[32];
 	int len;
 
-	len = DGR_Quick_FormatFullStatus(buffer, sizeof(buffer), "status-test", 42,
+	len = DGR_Quick_FormatFullStatus(buffer, sizeof(buffer), "status-test", 42, false,
 		5, 3, DGR_SHARE_POWER | DGR_SHARE_LIGHT_BRI | DGR_SHARE_LIGHT_SCHEME | DGR_SHARE_LIGHT_COLOR,
 		0, 127, 2, rgbcw);
 	SELFTEST_ASSERT(len > 0);
@@ -560,7 +560,7 @@ void Test_DeviceGroups_RGB() {
 	// An OFF snapshot must remain OFF even if dimmer changes normally turn the lamp on.
 	{
 		byte packet[MAX_DGR_PACKET];
-		int len = DGR_Quick_FormatFullStatus(packet, sizeof(packet), testName, 1,
+		int len = DGR_Quick_FormatFullStatus(packet, sizeof(packet), testName, 1, false,
 			0, 1, DGR_SHARE_POWER | DGR_SHARE_LIGHT_BRI, 0, 128, 0, NULL);
 		CFG_SetFlag(OBK_FLAG_LED_AUTOENABLE_ON_ANY_ACTION, true);
 		DGR_SpoofNextDGRPacketSource("192.168.0.146");
@@ -727,6 +727,8 @@ static void Test_DeviceGroups_DiscoveryCollision(void) {
 		DGR_FLAG_RESET | DGR_FLAG_STATUS_REQUEST);
 	DGR_ProcessIncomingPacket((char *)packet, len);
 	SELFTEST_ASSERT(DGR_FirstPacketTargetsForTest(peer));
+	SELFTEST_ASSERT(DGR_GetPendingPacketByteForTest(0, strlen(TASMOTA_DEVICEGROUPS_HEADER "join") + 3)
+		== (DGR_FLAG_FULL_STATUS | DGR_FLAG_DIRECT));
 	DGR_FlushSendQueue();
 	DGR_RunRetryForTest(1, 2);
 	SELFTEST_ASSERT(DGR_GetPendingPacketByteForTest(0, strlen(TASMOTA_DEVICEGROUPS_HEADER "join") + 3) == 0);
@@ -739,7 +741,7 @@ static void Test_DeviceGroups_DiscoveryCollision(void) {
 		DGR_SetDiscoveringForTest(true);
 		CHANNEL_Set(1, power, 0);
 		DGR_SpoofNextDGRPacketSource("192.168.0.111");
-		len = DGR_Quick_FormatFullStatus(packet, sizeof(packet), name, seq,
+		len = DGR_Quick_FormatFullStatus(packet, sizeof(packet), name, seq, false,
 			!power, 1, DGR_SHARE_POWER, 0, 0, 0, NULL);
 		DGR_ProcessIncomingPacket((char *)packet, len);
 		SELFTEST_ASSERT_CHANNEL(1, !power);
@@ -747,7 +749,7 @@ static void Test_DeviceGroups_DiscoveryCollision(void) {
 		DGR_ProcessIncomingPacket((char *)packet, len);
 		SELFTEST_ASSERT_CHANNEL(1, power);
 		DGR_SpoofNextDGRPacketSource("192.168.0.112");
-		len = DGR_Quick_FormatFullStatus(packet, sizeof(packet), name, 190 + power * 3,
+		len = DGR_Quick_FormatFullStatus(packet, sizeof(packet), name, 190 + power * 3, true,
 			!power, 1, DGR_SHARE_POWER, 0, 0, 0, NULL);
 		DGR_ProcessIncomingPacket((char *)packet, len);
 		SELFTEST_ASSERT_CHANNEL(1, power);
@@ -756,15 +758,21 @@ static void Test_DeviceGroups_DiscoveryCollision(void) {
 		SELFTEST_ASSERT_CHANNEL(1, !power);
 		// This peer just sent the live change. A newer status from it can
 		// include the next change after queue recovery.
-		len = DGR_Quick_FormatFullStatus(packet, sizeof(packet), name, 192 + power * 3,
+		len = DGR_Quick_FormatFullStatus(packet, sizeof(packet), name, 192 + power * 3, false,
 			power, 1, DGR_SHARE_POWER, 0, 0, 0, NULL);
 		DGR_ProcessIncomingPacket((char *)packet, len);
 		SELFTEST_ASSERT_CHANNEL(1, power);
 		DGR_FlushSendQueue();
 	}
-	// Outside discovery an explicit full status still resynchronises power.
 	DGR_SetDiscoveringForTest(false);
-	len = DGR_Quick_FormatFullStatus(packet, sizeof(packet), name, 200,
+	// A delayed reply is not a new group command.
+	DGR_SpoofNextDGRPacketSource("192.168.0.111");
+	len = DGR_Quick_FormatFullStatus(packet, sizeof(packet), name, 199, true,
+		0, 1, DGR_SHARE_POWER, 0, 0, 0, NULL);
+	DGR_ProcessIncomingPacket((char *)packet, len);
+	SELFTEST_ASSERT_CHANNEL(1, 1);
+	// Outside discovery an explicit full status still resynchronises power.
+	len = DGR_Quick_FormatFullStatus(packet, sizeof(packet), name, 200, false,
 		0, 1, DGR_SHARE_POWER, 0, 0, 0, NULL);
 	DGR_ProcessIncomingPacket((char *)packet, len);
 	SELFTEST_ASSERT_CHANNEL(1, 0);

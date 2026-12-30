@@ -138,13 +138,13 @@ int DGR_Quick_FormatStatusRequestWithFlags(byte *buffer, int maxSize, const char
 	return msg.position;
 }
 
-int DGR_Quick_FormatFullStatus(byte *buffer, int maxSize, const char *groupName, uint16_t sequence,
+int DGR_Quick_FormatFullStatus(byte *buffer, int maxSize, const char *groupName, uint16_t sequence, bool direct,
 	int relayStates, int numChannels, int shareFlags, unsigned int noStatusShare,
 	byte brightness, byte scheme, const byte *rgbcw) {
 	bitMessage_t msg;
 	shareFlags &= ~noStatusShare;
 	MSG_BeginWriting(&msg, buffer, maxSize);
-	if (DGR_BeginWriting(&msg, groupName, sequence, DGR_FLAG_FULL_STATUS)) {
+	if (DGR_BeginWriting(&msg, groupName, sequence, DGR_FLAG_FULL_STATUS | (direct ? DGR_FLAG_DIRECT : 0))) {
 		return 0;
 	}
 	DGR_AppendNoStatusShare(&msg, noStatusShare);
