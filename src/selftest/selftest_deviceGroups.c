@@ -609,6 +609,11 @@ static void Test_DeviceGroups_Reconfigure(void) {
 	SELFTEST_ASSERT(DGR_GetPendingPacketCountForTest() == 2);
 	// 11-byte prefix, group and NUL, sequence and flags, power item.
 	SELFTEST_ASSERT(DGR_GetPendingPacketByteForTest(1, strlen(TASMOTA_DEVICEGROUPS_HEADER "second") + 6) == 1);
+	CMD_ExecuteCommand("DevGroupName third", 0);
+	SELFTEST_ASSERT(DGR_GetPendingPacketCountForTest() == 0);
+	CMD_ExecuteCommand("DGR_SendPower third 1 1", 0);
+	CMD_ExecuteCommand("DevGroupTie 1", 0);
+	SELFTEST_ASSERT(DGR_GetPendingPacketCountForTest() == 0);
 	SELFTEST_ASSERT_CHANNEL(1, 0);
 	CMD_ExecuteCommand("stopDriver DGR", 0);
 }

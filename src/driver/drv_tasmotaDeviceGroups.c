@@ -172,6 +172,7 @@ typedef struct dgrPacket_s {
 	struct dgrPacket_s *next;
 	byte buffer[MAX_DGR_PACKET];
 	uint16_t length;
+	byte group_index;
 	uint32_t target_ip;  // 0 = multicast, non-zero = unicast to this IP
 } dgrPacket_t;
 
@@ -242,13 +243,7 @@ static bool DGR_AddToSendQueueInternal(byte *data, int len, uint32_t target_ip) 
 		addLogAdv(LOG_INFO, LOG_FEATURE_DGR, "DGR_AddToSendQueue: invalid DGR packet length - %i", len);
 		return false;
 	}	
-	if (g_mutex == 0)
-	{
-		g_mutex = xSemaphoreCreateMutex();
-		if (g_mutex == 0) {
-			return false;
-		}
-	}
+	if (!g_mutex) return false;
 	taken = xSemaphoreTake(g_mutex, 10);
 	if (taken == false) {
 		return false;
@@ -282,6 +277,7 @@ static bool DGR_AddToSendQueueInternal(byte *data, int len, uint32_t target_ip) 
 		dgr_pending_tail = p;
 	}
 	p->length = len;
+	p->group_index = g_dgr_current_index;
 	p->target_ip = target_ip;
 	memcpy(p->buffer,data,len);
 	xSemaphoreGive(g_mutex);
@@ -315,13 +311,7 @@ void DGR_FlushSendQueue() {
 	int nbytes;
 	bool taken;
 
-	if (g_mutex == 0)
-	{
-		g_mutex = xSemaphoreCreateMutex();
-		if (g_mutex == 0) {
-			return;
-		}
-	}
+	if (!g_mutex) return;
 	taken = xSemaphoreTake(g_mutex, 1);
 	if (taken == false) {
 		return;
@@ -607,9 +597,28 @@ void DRV_DGR_processRGBCW(byte *rgbcw) {
 	LED_SetFinalRGBCW(rgbcw);
 }
 #endif
+static bool DGR_IsPowerChannel(int ch) {
+	return CHANNEL_HasChannelPinWithRoleOrRole(ch, IOR_Relay, IOR_Relay_n)
+		|| CHANNEL_HasChannelPinWithRoleOrRole(ch, IOR_LED, IOR_LED_n)
+		|| CHANNEL_HasChannelPinWithRoleOrRole(ch, IOR_Button, IOR_Button_n)
+		|| CHANNEL_HasChannelPinWithRoleOrRole(ch, IOR_Button_pd, IOR_Button_pd_n);
+}
+
 static int DGR_FirstRelayChannel(void) {
-	return CHANNEL_HasChannelPinWithRoleOrRole(0, IOR_Relay, IOR_Relay_n)
-		|| CHANNEL_HasChannelPinWithRoleOrRole(0, IOR_LED, IOR_LED_n) ? 0 : 1;
+	return DGR_IsPowerChannel(0) ? 0 : 1;
+}
+
+static int DGR_GetRelayState(int *count) {
+	int start = DGR_FirstRelayChannel();
+	int states = 0;
+	int i;
+	*count = 0;
+	for (i = 0; i < CHANNEL_MAX - start && i < 24; i++) {
+		if (!DGR_IsPowerChannel(start + i)) continue;
+		*count = i + 1;
+		if (CHANNEL_Get(start + i)) states |= 1 << i;
+	}
+	return states;
 }
 
 void DRV_DGR_processPower(int relayStates, byte relaysCount) {
@@ -856,19 +865,11 @@ void DRV_DGR_SendFullStatus(const char *groupName) {
 	} else
 #endif
 	{
-		startIndex = DGR_FirstRelayChannel();
-		for (i = 0; i < CHANNEL_MAX - startIndex && i < 24; i++) {
-			int ch = i + startIndex;
-			if (CHANNEL_HasChannelPinWithRoleOrRole(ch, IOR_Relay, IOR_Relay_n)
-				|| CHANNEL_HasChannelPinWithRoleOrRole(ch, IOR_LED, IOR_LED_n)) {
-				numChannels = i + 1;
-				if (CHANNEL_Get(ch)) {
-					relayStates |= (1 << i);
-				}
-			}
-		}
+		relayStates = DGR_GetRelayState(&numChannels);
+		shareFlags &= DGR_SHARE_POWER;
 	}
 	if (tie > 0) {
+		shareFlags &= DGR_SHARE_POWER;
 		startIndex = DGR_FirstRelayChannel();
 		relayStates = CHANNEL_Get(startIndex + tie - 1) ? 1 : 0;
 		numChannels = 1;
@@ -1043,7 +1044,7 @@ static void DGR_ProcessIncomingPacketLocked(char *msgbuf, int nbytes) {
 #endif
 	def.cbs.processPower = DRV_DGR_processPower;
 	def.cbs.processEvent = DRV_DGR_ProcessEvent;
-	def.cbs.processCommand = DRV_DGR_ProcessTextCommand;
+	// Only locally issued DevGroupSend may invoke the command interpreter.
 	def.cbs.checkSequence = DGR_CheckSequence;
 	def.cbs.sendFullStatus = DRV_DGR_SendFullStatus_Callback;
 
@@ -1253,7 +1254,6 @@ void DRV_DGR_OnLedEnableAllChange(int iVal) {
 void DRV_DGR_OnChannelChanged(int ch, int value) {
 	int channelValues;
 	int channelsCount;
-	int i;
 	const char *groupName;
 	int firstChannelOffset;
 	int groupIndex;
@@ -1272,8 +1272,6 @@ void DRV_DGR_OnChannelChanged(int ch, int value) {
 
 		return;
 	}
-	channelValues = 0;
-	channelsCount = 0;
 	groupName = CFG_DeviceGroups_GetNameByIndex(0);
 
 	firstChannelOffset = DGR_FirstRelayChannel();
@@ -1288,18 +1286,7 @@ void DRV_DGR_OnChannelChanged(int ch, int value) {
 	if (CFG_DeviceGroups_GetTie(0) > 0) return;
 
 
-	for(i = 0; i < CHANNEL_MAX-1; i++) {
-		int chIndex = i + firstChannelOffset;
-		if(CHANNEL_HasChannelPinWithRole(chIndex,IOR_Relay) || CHANNEL_HasChannelPinWithRole(chIndex,IOR_Relay_n)
-			|| CHANNEL_HasChannelPinWithRole(chIndex,IOR_LED) || CHANNEL_HasChannelPinWithRole(chIndex,IOR_LED_n)
-			|| CHANNEL_HasChannelPinWithRole(chIndex, IOR_Button) || CHANNEL_HasChannelPinWithRole(chIndex, IOR_Button_n)
-			|| CHANNEL_HasChannelPinWithRole(chIndex, IOR_Button_pd) || CHANNEL_HasChannelPinWithRole(chIndex, IOR_Button_pd_n)) {
-			channelsCount = i + 1;
-			if(CHANNEL_Get(chIndex)) {
-				BIT_SET(channelValues ,i);
-			}
-		} 
-	}
+	channelValues = DGR_GetRelayState(&channelsCount);
 	if(channelsCount > 0 && groupName[0]){
 		DRV_DGR_Send_Power(groupName,channelValues,channelsCount, true);
 	}
@@ -1458,16 +1445,29 @@ static commandResult_t CMD_DGR_DevGroupSend(const void *context, const char *cmd
 	return result;
 }
 
-bool DRV_DGR_SetGroupName(int index, const char *name) {
+bool DRV_DGR_ConfigureGroup(int index, const char *name, int tie) {
 	bool active = g_dgrActive;
+	if (index < 0 || index >= CFG_DEVICE_GROUP_MAX || tie < -1 || tie > 24) return false;
 	if (active && !DGR_BeginState()) return false;
-	if (strcmp(CFG_DeviceGroups_GetNameByIndex(index), name)) {
-		CFG_DeviceGroups_SetNameByIndex(index, name);
+	if ((name && strcmp(CFG_DeviceGroups_GetNameByIndex(index), name))
+		|| (tie >= 0 && tie != CFG_DeviceGroups_GetTie(index))) {
 		if (active) {
+			dgrPacket_t *p;
+			// Discard queued traffic for the old mapping only.
+			if (!xSemaphoreTake(g_mutex, 10)) {
+				DGR_FinishState();
+				return false;
+			}
+			for (p = dgr_pending; p; p = p->next) {
+				if (p->group_index == index) p->length = 0;
+			}
+			xSemaphoreGive(g_mutex);
 			DGR_ReleaseGroup(index);
-			if (name[0] && DGR_SelectGroup(index)
-				&& g_dgr_socket_receive >= 0 && g_dgr_socket_send >= 0) DGR_StartDiscovery();
 		}
+		if (name) CFG_DeviceGroups_SetNameByIndex(index, name);
+		if (tie >= 0) CFG_DeviceGroups_SetTie(index, tie);
+		if (active && CFG_DeviceGroups_GetNameByIndex(index)[0] && DGR_SelectGroup(index)
+			&& g_dgr_socket_receive >= 0 && g_dgr_socket_send >= 0) DGR_StartDiscovery();
 	}
 	if (active) DGR_FinishState();
 	return true;
@@ -1478,7 +1478,7 @@ static commandResult_t CMD_DGR_DevGroupName(const void *context, const char *cmd
 	if (index < 0) return CMD_RES_BAD_ARGUMENT;
 	if (args && args[0]) {
 		const char *name = (!strcmp(args, "0") || !strcmp(args, "\"")) ? "" : args;
-		if (!DRV_DGR_SetGroupName(index, name)) return CMD_RES_ERROR;
+		if (!DRV_DGR_ConfigureGroup(index, name, -1)) return CMD_RES_ERROR;
 		CFG_Save_IfThereArePendingChanges();
 	}
 	addLogAdv(LOG_INFO, LOG_FEATURE_DGR, "DevGroupName%u %s", index + 1, CFG_DeviceGroups_GetNameByIndex(index));
@@ -1491,7 +1491,7 @@ static commandResult_t CMD_DGR_DevGroupTie(const void *context, const char *cmd,
 	if (args && args[0]) {
 		int relay = strtol(args, 0, 0);
 		if (relay < 0 || relay > 24) return CMD_RES_BAD_ARGUMENT;
-		CFG_DeviceGroups_SetTie(groupIndex, relay);
+		if (!DRV_DGR_ConfigureGroup(groupIndex, NULL, relay)) return CMD_RES_ERROR;
 		CFG_Save_IfThereArePendingChanges();
 	}
 	addLogAdv(LOG_INFO, LOG_FEATURE_DGR, "DevGroupTie%u %u", groupIndex + 1, CFG_DeviceGroups_GetTie(groupIndex));
