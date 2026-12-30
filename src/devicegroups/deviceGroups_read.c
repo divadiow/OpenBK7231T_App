@@ -25,6 +25,8 @@ int DGR_Parse(const byte *data, int len, dgrDevice_t *dev, struct sockaddr *addr
 	uint16_t sequence;
 	uint16_t flags;
 	byte itemFlags = 0;
+	uint32_t snapshotPower = 0;
+	bool havePower = false;
 
 	if (data == 0 || len <= 0) return -2;
 	MSG_BeginReading(&msg, data, len);
@@ -52,7 +54,7 @@ int DGR_Parse(const byte *data, int len, dgrDevice_t *dev, struct sockaddr *addr
 		byte item = MSG_ReadByte(&msg);
 		uint32_t value = 0;
 		bool process;
-		if (item == DGR_ITEM_EOL) return 0;
+		if (item == DGR_ITEM_EOL) break;
 		if (item <= DGR_ITEM_MAX_8BIT) {
 			if (msg.position + 1 > msg.totalSize) return -2;
 			value = MSG_ReadByte(&msg);
@@ -109,11 +111,18 @@ int DGR_Parse(const byte *data, int len, dgrDevice_t *dev, struct sockaddr *addr
 				case DGR_ITEM_BRI_PRESET_HIGH: if (dev->cbs.processBrightnessPresetHigh) dev->cbs.processBrightnessPresetHigh((byte)value); break;
 				case DGR_ITEM_BRI_POWER_ON: if (dev->cbs.processBrightnessPowerOn) dev->cbs.processBrightnessPowerOn((byte)value); break;
 				case DGR_ITEM_POWER:
-					if (dev->cbs.processPower) dev->cbs.processPower(value & 0xFFFFFF, value >> 24);
+					if (flags & DGR_FLAG_FULL_STATUS) {
+						snapshotPower = value;
+						havePower = true;
+					} else if (dev->cbs.processPower) dev->cbs.processPower(value & 0xFFFFFF, value >> 24);
 					break;
 			}
 		}
 		itemFlags = 0;
 	}
+	// Colour and dimmer callbacks can auto-enable the lamp. The snapshot's
+	// explicit power state takes precedence, regardless of wire order.
+	if (havePower && dev->cbs.processPower)
+		dev->cbs.processPower(snapshotPower & 0xFFFFFF, snapshotPower >> 24);
 	return 0;
 }

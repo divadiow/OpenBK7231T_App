@@ -1218,7 +1218,8 @@ void QuickTick(void* param)
 
 }
 
-#if ENABLE_DRIVER_XIAOMI_COMPACT4
+// ESP-IDF sizes tasks in bytes. S3 DGR discovery exceeded 2 KiB on hardware.
+#if ENABLE_DRIVER_XIAOMI_COMPACT4 || (PLATFORM_ESPIDF && CONFIG_IDF_TARGET_ESP32S3 && ENABLE_TASMOTADEVICEGROUPS)
 #define QT_STACK_SIZE 4096
 #else
 #define QT_STACK_SIZE 2048

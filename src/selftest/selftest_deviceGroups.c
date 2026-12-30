@@ -242,8 +242,12 @@ static void Test_DeviceGroups_CommandStateIsPerGroup(void) {
 
 	len = DGR_Quick_FormatCommand(buffer, sizeof(buffer), "state-test", 1, 0, "5=10");
 	SELFTEST_ASSERT(len > 0);
+	device.gr.stateIndex = 0;
+	SELFTEST_ASSERT(DGR_Parse(buffer, len, &device, (struct sockaddr *)&source) == 0);
 	len = DGR_Quick_FormatCommand(buffer, sizeof(buffer), "state-test", 1, 1, "5=20");
 	SELFTEST_ASSERT(len > 0);
+	device.gr.stateIndex = 1;
+	SELFTEST_ASSERT(DGR_Parse(buffer, len, &device, (struct sockaddr *)&source) == 0);
 
 	device.gr.stateIndex = 0;
 	len = DGR_Quick_FormatCommand(buffer, sizeof(buffer), "state-test", 2, 0, "5=@+1");
@@ -553,7 +557,34 @@ void Test_DeviceGroups_RGB() {
 	SELFTEST_ASSERT_CHANNEL(2, 0);
 	SELFTEST_ASSERT_CHANNEL(3, 0);
 
+	// An OFF snapshot must remain OFF even if dimmer changes normally turn the lamp on.
+	{
+		byte packet[MAX_DGR_PACKET];
+		int len = DGR_Quick_FormatFullStatus(packet, sizeof(packet), testName, 1,
+			0, 1, DGR_SHARE_POWER | DGR_SHARE_LIGHT_BRI, 0, 128, 0, NULL);
+		CFG_SetFlag(OBK_FLAG_LED_AUTOENABLE_ON_ANY_ACTION, true);
+		DGR_SpoofNextDGRPacketSource("192.168.0.146");
+		DGR_ProcessIncomingPacket((char *)packet, len);
+		SELFTEST_ASSERT_CHANNEL(1, 0);
+		CFG_SetFlag(OBK_FLAG_LED_AUTOENABLE_ON_ANY_ACTION, false);
+	}
+
 }
+static void Test_DeviceGroups_RelayOffset(void) {
+	SIM_ClearOBK(0);
+	PIN_SetPinRoleForPinIndex(8, IOR_Button);
+	PIN_SetPinChannelForPinIndex(8, 0);
+	PIN_SetPinRoleForPinIndex(9, IOR_Relay);
+	PIN_SetPinChannelForPinIndex(9, 1);
+	CFG_DeviceGroups_SetName("offset");
+	CFG_DeviceGroups_SetRecvFlags(DGR_SHARE_POWER);
+	CMD_ExecuteCommand("startDriver DGR", 0);
+	SIM_SendFakeDGRPowerPacketToSelf("offset", 1, 1, 1);
+	SELFTEST_ASSERT_CHANNEL(0, 0);
+	SELFTEST_ASSERT_CHANNEL(1, 1);
+	CMD_ExecuteCommand("stopDriver DGR", 0);
+}
+
 static void Test_DeviceGroups_Storage(void) {
 	byte buffer[64];
 	int len;
@@ -579,7 +610,12 @@ static void Test_DeviceGroups_Storage(void) {
 		static const byte tail[] = { 5, 0, 64, 0, 0, 130, 0, 0, 0, 0, 0 };
 		SELFTEST_ASSERT(!memcmp(buffer + len - sizeof(tail), tail, sizeof(tail)));
 	}
+	len = DGR_Quick_FormatCommand(buffer, sizeof(buffer), "storage", 2, 0, "5=10 5=@+1");
+	SELFTEST_ASSERT(len >= 3 && buffer[len - 2] == 11);
 	DGR_CommandSetValue(0, 5, 42);
+	SELFTEST_ASSERT(DGR_Quick_FormatCommand(buffer, sizeof(buffer), "storage", 2, 0, "5=100 junk") < 0);
+	len = DGR_Quick_FormatCommand(buffer, sizeof(buffer), "storage", 2, 0, "5=@+1");
+	SELFTEST_ASSERT(len >= 3 && buffer[len - 2] == 43);
 	DGR_AddToSendQueue(buffer, 3);
 	CMD_ExecuteCommand("stopDriver DGR", 0);
 	SELFTEST_ASSERT(DGR_AllocatedGroupsForTest() == 0);
@@ -627,7 +663,31 @@ static void Test_DeviceGroups_Reconfigure(void) {
 	CMD_ExecuteCommand("stopDriver DGR", 0);
 }
 
+void DGR_RunRetryForTest(uint32_t deadline, uint32_t now);
+static void DGR_TestRetryState(void) {
+	byte ack[64];
+	int len;
+	SIM_ClearOBK(0);
+	CFG_DeviceGroups_SetName("retry");
+	CMD_ExecuteCommand("startDriver DGR", 0);
+	DGR_SpoofNextDGRPacketSource("192.168.0.130");
+	len = DGR_Quick_FormatACK(ack, sizeof(ack), "retry", 0);
+	DGR_ProcessIncomingPacket((char *)ack, len);
+	SELFTEST_ASSERT(CMD_ExecuteCommand("DevGroupSend 128=1", 0) == CMD_RES_OK);
+	DGR_FlushSendQueue();
+	// A valid deadline can wrap to zero.
+	DGR_RunRetryForTest(0, 0);
+	SELFTEST_ASSERT(DGR_GetPendingPacketCountForTest() == 1);
+	CMD_ExecuteCommand("DGR_SendPower retry 0 1", 0);
+	len = DGR_Quick_FormatACK(ack, sizeof(ack), "retry", 3);
+	DGR_ProcessIncomingPacket((char *)ack, len);
+	DGR_RunRetryForTest(1, 45001);
+	SELFTEST_ASSERT(DGR_GetMemberCountForTest() == 1);
+	CMD_ExecuteCommand("stopDriver DGR", 0);
+}
+
 void Test_DeviceGroups() {
+	DGR_TestRetryState();
 	Test_DeviceGroups_Reconfigure();
 	Test_DeviceGroups_StringBounds();
 	Test_DeviceGroups_TruncatedItems();
@@ -644,6 +704,7 @@ void Test_DeviceGroups() {
 	Test_DeviceGroups_TwoRelays();
 	Test_DeviceGroups_RGB();
 	Test_DeviceGroups_QueueSaturation();
+	Test_DeviceGroups_RelayOffset();
 	Test_DeviceGroups_Storage();
 
 }

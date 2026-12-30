@@ -609,7 +609,9 @@ static bool DGR_IsPowerChannel(int ch) {
 }
 
 static int DGR_FirstRelayChannel(void) {
-	return DGR_IsPowerChannel(0) ? 0 : 1;
+	// A button on channel zero must not shift the first relay to bit one.
+	return CHANNEL_HasChannelPinWithRoleOrRole(0, IOR_Relay, IOR_Relay_n)
+		|| CHANNEL_HasChannelPinWithRoleOrRole(0, IOR_LED, IOR_LED_n) ? 0 : 1;
 }
 
 static int DGR_GetRelayState(int *count) {
@@ -936,20 +938,25 @@ static void DGR_RunDiscovery(uint32_t now) {
 	}
 }
 
+// A peer that ACKed a later explicit send will ignore the older retry.
+static bool DGR_MemberCaughtUp(const dgrMember_t *member) {
+	uint16_t ack = member->acked_sequence;
+	return ack && (ack == g_dgr_reliable_sequence || DGR_IsSequenceNewer(ack, g_dgr_reliable_sequence));
+}
+
 static void DGR_RunReliability(uint32_t now) {
-	bool allAcked = true;
+	bool sent = false;
 	int memberCount;
 	int startCursor;
 	int visited;
 	int i;
 
-	if (!g_dgr_reliable_message_length || !g_dgr_next_ack_check_time
-		|| !DGR_TimeReached(now, g_dgr_next_ack_check_time)) {
+	if (!g_dgr_reliable_message_length || !DGR_TimeReached(now, g_dgr_next_ack_check_time)) {
 		return;
 	}
 	if (DGR_TimeReached(now, g_dgr_member_timeout_time)) {
 		for (i = 0; i < g_curDGRMembers; i++) {
-			if (g_dgrMembers[i].acked_sequence == g_dgr_reliable_sequence) {
+			if (DGR_MemberCaughtUp(&g_dgrMembers[i])) {
 				continue;
 			}
 			if (i < g_curDGRMembers - 1) {
@@ -965,17 +972,19 @@ static void DGR_RunReliability(uint32_t now) {
 	startCursor = g_dgr_retry_member_cursor;
 	for (visited = 0; visited < memberCount; visited++) {
 		i = (startCursor + visited) % memberCount;
-		if (g_dgrMembers[i].acked_sequence != g_dgr_reliable_sequence) {
-			allAcked = false;
+		if (!DGR_MemberCaughtUp(&g_dgrMembers[i])) {
 			if (!DGR_AddToSendQueueInternal(g_dgr_reliable_message,
 				g_dgr_reliable_message_length, g_dgrMembers[i].ip)) {
+				// If another group filled the queue, try again after this tick flushes it.
+				if (!sent) return;
 				break;
 			}
+			sent = true;
 			g_dgrMembers[i].unicast_count++;
 			g_dgr_retry_member_cursor = (i + 1) % memberCount;
 		}
 	}
-	if (allAcked) {
+	if (!sent) {
 		g_dgr_reliable_message_length = 0;
 		g_dgr_next_ack_check_time = 0;
 	} else {
@@ -986,6 +995,14 @@ static void DGR_RunReliability(uint32_t now) {
 		g_dgr_next_ack_check_time = now + g_dgr_ack_check_interval;
 	}
 }
+
+#if WINDOWS
+void DGR_RunRetryForTest(uint32_t deadline, uint32_t now) {
+	g_dgr_next_ack_check_time = deadline;
+	g_dgr_member_timeout_time = deadline + DGR_MEMBER_TIMEOUT;
+	DGR_RunReliability(now);
+}
+#endif
 
 // Applying LED values without a light can overwrite ordinary relay channels.
 static void DGR_SetOutputCallbacks(dgrCallbacks_t *cbs) {

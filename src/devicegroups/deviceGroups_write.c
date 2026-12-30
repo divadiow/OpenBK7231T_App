@@ -201,13 +201,17 @@ static void *DGR_NewBank(unsigned int size) {
 }
 #endif
 
-static bool DGR_UpdateValue(int index, byte item, char op, uint32_t *value) {
+static bool DGR_UpdateValue(int index, byte item, char op, uint32_t *value, const byte *prior) {
 	dgrHistory_t *h;
 	uint32_t old;
 	int offset = item & 63;
 	if (index < 0 || index >= CFG_DEVICE_GROUP_MAX || item > DGR_ITEM_MAX_32BIT) return false;
 	h = &history[index];
-	if (item == DGR_ITEM_POWER) old = h->power;
+	if (prior) {
+		old = prior[0];
+		if (item > DGR_ITEM_MAX_8BIT) old |= (uint32_t)prior[1] << 8;
+		if (item > DGR_ITEM_MAX_16BIT) old |= ((uint32_t)prior[2] << 16) | ((uint32_t)prior[3] << 24);
+	} else if (item == DGR_ITEM_POWER) old = h->power;
 	else if (item < DGR_ITEM_LAST_8BIT) old = h->light[item];
 	else if (item <= DGR_ITEM_MAX_8BIT) {
 #if !DGR_USE_TCM
@@ -228,14 +232,16 @@ static bool DGR_UpdateValue(int index, byte item, char op, uint32_t *value) {
 #endif
 		old = h->large[offset];
 	}
-	switch (op) {
-	case 0: break;
-	case '+': *value = old + *value; break;
-	case '-': *value = old - *value; break;
-	case '^': *value = old ^ *value; break;
-	case '|': *value = old | *value; break;
-	case '&': *value = old & *value; break;
-	default: return false;
+	if (op) {
+		switch (op) {
+		case '+': *value = old + *value; break;
+		case '-': *value = old - *value; break;
+		case '^': *value = old ^ *value; break;
+		case '|': *value = old | *value; break;
+		case '&': *value = old & *value; break;
+		default: return false;
+		}
+		return true;
 	}
 	if (item == DGR_ITEM_POWER) h->power = *value;
 	else if (item < DGR_ITEM_LAST_8BIT) h->light[item] = (byte)*value;
@@ -246,7 +252,7 @@ static bool DGR_UpdateValue(int index, byte item, char op, uint32_t *value) {
 }
 
 void DGR_CommandSetValue(int stateIndex, byte item, uint32_t value) {
-	DGR_UpdateValue(stateIndex, item, 0, &value);
+	DGR_UpdateValue(stateIndex, item, 0, &value, NULL);
 }
 
 int DGR_Quick_FormatCommand(byte *buffer, int maxSize, const char *groupName, uint16_t sequence,
@@ -254,7 +260,12 @@ int DGR_Quick_FormatCommand(byte *buffer, int maxSize, const char *groupName, ui
 	bitMessage_t msg;
 	const char *p = items;
 	int itemCount = 0;
+	// Keep offsets only. A repeated relative item can reference an earlier
+	// value in this packet without committing an unsent command to history.
+	byte offsets[32];
+	if (maxSize > MAX_DGR_PACKET) maxSize = MAX_DGR_PACKET;
 	MSG_BeginWriting(&msg, buffer, maxSize);
+	if (stateIndex < 0 || stateIndex >= CFG_DEVICE_GROUP_MAX) return -1;
 	if (DGR_BeginWriting(&msg, groupName, sequence, 0)) return -1;
 	while (p && *p) {
 		char *end;
@@ -269,17 +280,28 @@ int DGR_Quick_FormatCommand(byte *buffer, int maxSize, const char *groupName, ui
 		p = end + 1;
 		if (*p == 'N' || *p == 'n') { noShare = true; p++; }
 		if (noShare && (!MSG_WriteByte(&msg, DGR_ITEM_FLAGS) || !MSG_WriteByte(&msg, DGR_ITEM_FLAG_NO_SHARE))) return -1;
+		offsets[itemCount] = msg.position;
 		if (!MSG_WriteByte(&msg, item)) return -1;
 		if (item <= DGR_ITEM_MAX_32BIT) {
 			uint32_t value;
 			char oper = 0;
-			if (*p == '@') { oper = p[1]; p += 2; }
+			if (*p == '@') {
+				if (!p[1]) return -1;
+				oper = p[1];
+				p += 2;
+			}
 			value = (*p >= '0' && *p <= '9') ? strtoul(p, &end, 0) : (oper == '^' ? 0xFFFFFFFF : 1);
 			if (*p >= '0' && *p <= '9') p = end;
-			if (!DGR_UpdateValue(stateIndex, item, oper, &value)) return -1;
+			if (oper) {
+				int i;
+				for (i = itemCount - 1; i >= 0; i--) {
+					if (buffer[offsets[i]] == item) break;
+				}
+				if (!DGR_UpdateValue(stateIndex, item, oper, &value,
+					i < 0 ? NULL : buffer + offsets[i] + 1)) return -1;
+			}
 			if (item == DGR_ITEM_POWER && !(value >> 24)) {
 				value |= 1UL << 24;
-				DGR_CommandSetValue(stateIndex, item, value);
 			}
 			if (!MSG_WriteByte(&msg, value & 0xFF)) return -1;
 			if (item > DGR_ITEM_MAX_8BIT && !MSG_WriteByte(&msg, (value >> 8) & 0xFF)) return -1;
