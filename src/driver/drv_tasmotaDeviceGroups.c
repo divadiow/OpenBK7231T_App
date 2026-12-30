@@ -591,6 +591,10 @@ void DRV_DGR_CreateSocket_Receive() {
 }
 
 #if ENABLE_LED_BASIC
+static bool DGR_HasLight(void) {
+	return PIN_CountPinsWithRoleOrRole(IOR_PWM, IOR_PWM_n) > 0 || LED_IsLedDriverChipRunning();
+}
+
 void DRV_DGR_processRGBCW(byte *rgbcw) {
 	addLogAdv(LOG_DEBUG, LOG_FEATURE_DGR, "DRV_DGR_setFinalRGBCW: %i,%i,%i,%i,%i", (int)rgbcw[0], (int)rgbcw[1], (int)rgbcw[2], (int)rgbcw[3], (int)rgbcw[4]);
 
@@ -637,7 +641,7 @@ void DRV_DGR_processPower(int relayStates, byte relaysCount) {
 	}
 
 #if ENABLE_LED_BASIC
-	if(PIN_CountPinsWithRoleOrRole(IOR_PWM,IOR_PWM_n) > 0 || LED_IsLedDriverChipRunning()) {
+	if (DGR_HasLight()) {
 		LED_SetEnableAll(BIT_CHECK(relayStates,0));
 	} else 
 #endif
@@ -851,7 +855,7 @@ void DRV_DGR_SendFullStatus(const char *groupName) {
 	tie = CFG_DeviceGroups_GetTie(g_dgr_current_index);
 
 #if ENABLE_LED_BASIC
-	if(PIN_CountPinsWithRoleOrRole(IOR_PWM, IOR_PWM_n) > 0 || LED_IsLedDriverChipRunning()) {
+	if (DGR_HasLight()) {
 		relayStates = LED_GetEnableAll() ? 1 : 0;
 		numChannels = 1;
 		brightness = Val100ToVal255(LED_GetDimmer());
@@ -983,6 +987,19 @@ static void DGR_RunReliability(uint32_t now) {
 	}
 }
 
+// Applying LED values without a light can overwrite ordinary relay channels.
+static void DGR_SetOutputCallbacks(dgrCallbacks_t *cbs) {
+#if ENABLE_LED_BASIC
+	if (DGR_HasLight()) {
+		cbs->processBrightnessPowerOn = DRV_DGR_processBrightnessPowerOn;
+		cbs->processLightBrightness = DRV_DGR_processLightBrightness;
+		cbs->processLightFixedColor = DRV_DGR_processLightFixedColor;
+		cbs->processRGBCW = DRV_DGR_processRGBCW;
+	}
+#endif
+	cbs->processPower = DRV_DGR_processPower;
+}
+
 static void DGR_ProcessIncomingPacketLocked(char *msgbuf, int nbytes) {
 	dgrDevice_t def;
 	bitMessage_t msg;
@@ -1036,13 +1053,7 @@ static void DGR_ProcessIncomingPacketLocked(char *msgbuf, int nbytes) {
 	def.gr.devGroupShare_Out = CFG_DeviceGroups_GetSendFlags();
 	def.gr.noStatusShare = &g_dgr_no_status_share;
 	def.gr.stateIndex = g_dgr_current_index;
-#if ENABLE_LED_BASIC
-	def.cbs.processBrightnessPowerOn = DRV_DGR_processBrightnessPowerOn;
-	def.cbs.processLightBrightness = DRV_DGR_processLightBrightness;
-	def.cbs.processLightFixedColor = DRV_DGR_processLightFixedColor;
-	def.cbs.processRGBCW = DRV_DGR_processRGBCW;
-#endif
-	def.cbs.processPower = DRV_DGR_processPower;
+	DGR_SetOutputCallbacks(&def.cbs);
 	def.cbs.processEvent = DRV_DGR_ProcessEvent;
 	// Only locally issued DevGroupSend may invoke the command interpreter.
 	def.cbs.checkSequence = DGR_CheckSequence;
@@ -1422,13 +1433,7 @@ static commandResult_t CMD_DGR_DevGroupSendLocked(const void *context, const cha
 	def.gr.noStatusShare = &g_dgr_no_status_share;
 	def.gr.local = true;
 	def.gr.stateIndex = groupIndex;
-#if ENABLE_LED_BASIC
-	def.cbs.processBrightnessPowerOn = DRV_DGR_processBrightnessPowerOn;
-	def.cbs.processLightBrightness = DRV_DGR_processLightBrightness;
-	def.cbs.processLightFixedColor = DRV_DGR_processLightFixedColor;
-	def.cbs.processRGBCW = DRV_DGR_processRGBCW;
-#endif
-	def.cbs.processPower = DRV_DGR_processPower;
+	DGR_SetOutputCallbacks(&def.cbs);
 	def.cbs.processEvent = DRV_DGR_ProcessEvent;
 	def.cbs.processCommand = DRV_DGR_ProcessTextCommand;
 	g_inCmdProcessing = 1;

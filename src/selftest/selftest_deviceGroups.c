@@ -464,6 +464,15 @@ void Test_DeviceGroups_TwoRelays() {
 	SELFTEST_ASSERT_CHANNEL(2, 0);
 	// Exercise the full receive capacity as well as the normal short packets.
 	Test_DeviceGroups_FullPacket(testName);
+	// Colour items from a lamp must not write PWM values into relay channels.
+	{
+		byte packet[MAX_DGR_PACKET];
+		int len = DGR_Quick_FormatCommand(packet, sizeof(packet), testName, 1, 0, "128=1 5=128 224=#FF00000000");
+		CFG_DeviceGroups_SetRecvFlags(DGR_SHARE_POWER | DGR_SHARE_LIGHT_BRI | DGR_SHARE_LIGHT_COLOR);
+		DGR_SpoofNextDGRPacketSource("192.168.0.145");
+		DGR_ProcessIncomingPacket((char *)packet, len);
+		SELFTEST_ASSERT_CHANNEL(1, 1);
+	}
 }
 
 void Test_DeviceGroups_RGB() {
