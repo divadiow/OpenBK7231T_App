@@ -2,6 +2,7 @@
 
 #include "selftest_local.h"
 #include "../driver/drv_local.h"
+#include "../driver/drv_public.h"
 #include "../devicegroups/deviceGroups_local.h"
 #include "../bitmessage/bitmessage_public.h"
 
@@ -320,6 +321,7 @@ static void Test_DeviceGroups_WrapSafeTimer(void) {
 }
 
 static void Test_DeviceGroups_WrapSafeSequence(void) {
+	SELFTEST_ASSERT(!DGR_IsSequenceNewerForTest(0, 0));
 	SELFTEST_ASSERT(DGR_IsSequenceNewerForTest(101, 100));
 	SELFTEST_ASSERT(!DGR_IsSequenceNewerForTest(100, 100));
 	SELFTEST_ASSERT(!DGR_IsSequenceNewerForTest(99, 100));
@@ -579,7 +581,40 @@ static void Test_DeviceGroups_Storage(void) {
 	CMD_ExecuteCommand("stopDriver DGR", 0);
 }
 
+static void Test_DeviceGroups_Reconfigure(void) {
+	SIM_ClearOBK(0);
+	PIN_SetPinRoleForPinIndex(9, IOR_Relay);
+	PIN_SetPinChannelForPinIndex(9, 1);
+	CFG_DeviceGroups_SetSendFlags(DGR_SHARE_LIGHT_SCHEME);
+	Test_FakeHTTPClientPacket_GET("cfg_dgr?name=first&name2=&name3=&name4=&r_pwr=1&s_pwr=1&bSet=1");
+	SELFTEST_ASSERT(DRV_IsRunning("DGR"));
+	SELFTEST_ASSERT(CFG_DeviceGroups_GetSendFlags() == (DGR_SHARE_LIGHT_SCHEME | DGR_SHARE_POWER));
+	CMD_ExecuteCommand("DevGroupName2 other", 0);
+	SIM_SendFakeDGRPowerPacketToSelf("first", 100, 1, 1);
+	SELFTEST_ASSERT_CHANNEL(1, 1);
+	Test_FakeHTTPClientPacket_GET("cfg_dgr?name=second&name2=&name3=&name4=&r_pwr=1&bSet=1");
+	SELFTEST_ASSERT(CFG_DeviceGroups_GetCount() == 1);
+	SIM_SendFakeDGRPowerPacketToSelf("second", 0, 0, 1);
+	SELFTEST_ASSERT_CHANNEL(1, 0);
+	// A repeat of sequence zero must not reapply the same command.
+	CHANNEL_Set(1, 1, 0);
+	SIM_SendFakeDGRPowerPacketToSelf("second", 0, 0, 1);
+	SELFTEST_ASSERT_CHANNEL(1, 1);
+	SIM_SendFakeDGRPowerPacketToSelf("second", 1, 0, 1);
+	SELFTEST_ASSERT_CHANNEL(1, 0);
+
+	DGR_FlushSendQueue();
+	CMD_ExecuteCommand("DGR_SendPower second 0 1", 0);
+	CMD_ExecuteCommand("DGR_SendPower second 1 1", 0);
+	SELFTEST_ASSERT(DGR_GetPendingPacketCountForTest() == 2);
+	// 11-byte prefix, group and NUL, sequence and flags, power item.
+	SELFTEST_ASSERT(DGR_GetPendingPacketByteForTest(1, strlen(TASMOTA_DEVICEGROUPS_HEADER "second") + 6) == 1);
+	SELFTEST_ASSERT_CHANNEL(1, 0);
+	CMD_ExecuteCommand("stopDriver DGR", 0);
+}
+
 void Test_DeviceGroups() {
+	Test_DeviceGroups_Reconfigure();
 	Test_DeviceGroups_StringBounds();
 	Test_DeviceGroups_TruncatedItems();
 	Test_DeviceGroups_FullStatusFormat();

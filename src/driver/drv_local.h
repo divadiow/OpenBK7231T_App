@@ -4,6 +4,7 @@
 #include "../cmnds/cmd_public.h"
 
 void DRV_DGR_Init();
+bool DRV_DGR_SetGroupName(int index, const char *name);
 void DRV_DGR_RunQuickTick();
 void DRV_DGR_RunEverySecond();
 void DRV_DGR_Shutdown();

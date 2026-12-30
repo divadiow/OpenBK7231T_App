@@ -3596,8 +3596,9 @@ int http_fn_cfg_dgr(http_request_t* request) {
 		int newSendFlags;
 		int newRecvFlags;
 
-		newSendFlags = 0;
-		newRecvFlags = 0;
+		const int formMask = DGR_SHARE_POWER | DGR_SHARE_LIGHT_BRI | DGR_SHARE_LIGHT_COLOR | DGR_SHARE_EVENT;
+		newSendFlags = CFG_DeviceGroups_GetSendFlags() & ~formMask;
+		newRecvFlags = CFG_DeviceGroups_GetRecvFlags() & ~formMask;
 
 		if (http_getArgInteger(request->url, "s_pwr"))
 			newSendFlags |= DGR_SHARE_POWER;
@@ -3619,23 +3620,27 @@ int http_fn_cfg_dgr(http_request_t* request) {
 			if (http_getArgInteger(request->url, argumentName)) newRecvFlags |= extraOptions[i].mask;
 		}
 
-		CFG_DeviceGroups_SetName(tmpA);
-		for (int groupIndex = 1; groupIndex < CFG_DEVICE_GROUP_MAX; groupIndex++) {
-			char argumentName[12];
-			snprintf(argumentName, sizeof(argumentName), "name%i", groupIndex + 1);
-			if (http_getArg(request->url, argumentName, tmpA, sizeof(tmpA))) {
-				CFG_DeviceGroups_SetNameByIndex(groupIndex, tmpA);
-			}
-		}
 		for (int groupIndex = 0; groupIndex < CFG_DEVICE_GROUP_MAX; groupIndex++) {
 			char argumentName[12];
+			if (groupIndex) snprintf(argumentName, sizeof(argumentName), "name%i", groupIndex + 1);
+			else strcpy(argumentName, "name");
+			// An empty form field removes the group. A partial URL may omit it.
+			if (http_getArg(request->url, argumentName, tmpA, sizeof(tmpA)) || bForceSet) {
+#if ENABLE_TASMOTADEVICEGROUPS && !defined(OBK_DISABLE_ALL_DRIVERS)
+				if (!DRV_DGR_SetGroupName(groupIndex, tmpA)) poststr(request, "DGR busy, please retry.<br>");
+#else
+				CFG_DeviceGroups_SetNameByIndex(groupIndex, tmpA);
+#endif
+			}
 			snprintf(argumentName, sizeof(argumentName), "tie%i", groupIndex + 1);
-			CFG_DeviceGroups_SetTie(groupIndex, http_getArgInteger(request->url, argumentName));
+			if (http_getArg(request->url, argumentName, tmpA, sizeof(tmpA))) {
+				CFG_DeviceGroups_SetTie(groupIndex, atoi(tmpA));
+			}
 		}
 		CFG_DeviceGroups_SetSendFlags(newSendFlags);
 		CFG_DeviceGroups_SetRecvFlags(newRecvFlags);
 
-		if (tmpA[0] != 0) {
+		if (CFG_DeviceGroups_GetCount() > 0) {
 #ifndef OBK_DISABLE_ALL_DRIVERS
 			DRV_StartDriver("DGR");
 #endif
