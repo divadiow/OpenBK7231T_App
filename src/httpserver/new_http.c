@@ -683,8 +683,8 @@ int postany(http_request_t *request, const char *str, int len)
 
 	if (NULL == str)
 	{
-		// fd will be NULL for unit tests where HTTP packet is faked locally
-		if (request->fd == 0)
+		// A simulated request has no socket. Zero is a valid lwIP descriptor.
+		if (request->fd < 0)
 		{
 			return request->replylen;
 		}
