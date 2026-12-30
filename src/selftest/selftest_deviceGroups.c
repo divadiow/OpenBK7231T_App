@@ -700,6 +700,7 @@ static void DGR_TestRetryState(void) {
 	CMD_ExecuteCommand("stopDriver DGR", 0);
 }
 
+void DGR_SendLocalPowerForTest(const char *groupName, int power);
 void DGR_SetDiscoveringForTest(bool discovering);
 bool DGR_FirstPacketTargetsForTest(const char *ip);
 
@@ -778,6 +779,14 @@ static void Test_DeviceGroups_DiscoveryCollision(void) {
 		0, 1, DGR_SHARE_POWER, 0, 0, 0, NULL);
 	DGR_ProcessIncomingPacket((char *)packet, len);
 	SELFTEST_ASSERT_CHANNEL(1, 0);
+	// A local switch after receiving a snapshot is a new command.
+	DGR_SetDiscoveringForTest(true);
+	len = DGR_Quick_FormatFullStatus(packet, sizeof(packet), name, 201, true,
+		0, 1, DGR_SHARE_POWER, 0, 0, 0, NULL);
+	DGR_ProcessIncomingPacket((char *)packet, len);
+	DGR_FlushSendQueue();
+	DGR_SendLocalPowerForTest(name, 1);
+	SELFTEST_ASSERT(DGR_GetPendingPacketByteForTest(0, strlen(TASMOTA_DEVICEGROUPS_HEADER "join") + 3) == 0);
 	CMD_ExecuteCommand("stopDriver DGR", 0);
 }
 

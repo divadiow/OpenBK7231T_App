@@ -424,19 +424,6 @@ void DRV_DGR_CreateSocket_Send() {
     }
 	addLogAdv(LOG_INFO, LOG_FEATURE_DGR,"DRV_DGR_CreateSocket_Send: socket created");
 }
-static bool DGR_BeginSend(const char *groupName, bool automatic) {
-	int index;
-	if (g_inCmdProcessing || !DGR_BeginState()) return false;
-	index = DGR_SelectGroupByName(groupName);
-	if (index >= 0) {
-		if (!automatic || !g_dgr_initial_discovery_remaining) return true;
-	} else if (!automatic && index == -1 && DGR_SelectGroup(0)) {
-		return true;
-	}
-	DGR_FinishState();
-	return false;
-}
-
 static bool DGR_HasLight(void) {
 #if ENABLE_LED_BASIC
 	return PIN_CountPinsWithRoleOrRole(IOR_PWM, IOR_PWM_n) > 0 || LED_IsLedDriverChipRunning();
@@ -447,6 +434,24 @@ static bool DGR_HasLight(void) {
 
 static bool DGR_IsRelayGroup(void) {
 	return CFG_DeviceGroups_GetTie(g_dgr_current_index) || !DGR_HasLight();
+}
+
+static bool DGR_BeginSend(const char *groupName, bool automatic) {
+	int index;
+	if (g_inCmdProcessing || !DGR_BeginState()) return false;
+	index = DGR_SelectGroupByName(groupName);
+	if (index >= 0) {
+		if (!automatic || !g_dgr_initial_discovery_remaining) return true;
+		// Once synchronised, a local switch ends discovery and wins over late replies.
+		if (g_dgr_current->discovery_synced && DGR_IsRelayGroup()) {
+			g_dgr_initial_discovery_remaining = 0;
+			return true;
+		}
+	} else if (!automatic && index == -1 && DGR_SelectGroup(0)) {
+		return true;
+	}
+	DGR_FinishState();
+	return false;
 }
 
 static void DGR_FinishSend(byte *message, int len, const char *groupName, bool automatic) {
@@ -950,7 +955,6 @@ static void DGR_RunDiscovery(uint32_t now) {
 			return;
 		}
 		DGR_SendFullStatus(groupName, 0);
-		if (g_dgr_current->status_pending) g_dgr_initial_discovery_remaining = 1;
 		return;
 	}
 	flags = DGR_FLAG_STATUS_REQUEST;
@@ -1025,6 +1029,10 @@ static void DGR_RunReliability(uint32_t now) {
 }
 
 #if WINDOWS
+void DGR_SendLocalPowerForTest(const char *groupName, int power) {
+	DRV_DGR_Send_Power(groupName, power, 1, true);
+}
+
 void DGR_SetDiscoveringForTest(bool discovering) {
 	if (discovering) DGR_StartDiscovery();
 	else {
