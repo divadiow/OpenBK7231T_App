@@ -3621,21 +3621,21 @@ int http_fn_cfg_dgr(http_request_t* request) {
 		}
 
 		for (int groupIndex = 0; groupIndex < CFG_DEVICE_GROUP_MAX; groupIndex++) {
-			char argumentName[12];
+			char argumentName[12], tieValue[12];
+			const char *name = NULL;
+			int tie = -1;
 			if (groupIndex) snprintf(argumentName, sizeof(argumentName), "name%i", groupIndex + 1);
 			else strcpy(argumentName, "name");
 			// An empty form field removes the group. A partial URL may omit it.
-			if (http_getArg(request->url, argumentName, tmpA, sizeof(tmpA)) || bForceSet) {
-#if ENABLE_TASMOTADEVICEGROUPS && !defined(OBK_DISABLE_ALL_DRIVERS)
-				if (!DRV_DGR_SetGroupName(groupIndex, tmpA)) poststr(request, "DGR busy, please retry.<br>");
-#else
-				CFG_DeviceGroups_SetNameByIndex(groupIndex, tmpA);
-#endif
-			}
+			if (http_getArg(request->url, argumentName, tmpA, sizeof(tmpA)) || bForceSet) name = tmpA;
 			snprintf(argumentName, sizeof(argumentName), "tie%i", groupIndex + 1);
-			if (http_getArg(request->url, argumentName, tmpA, sizeof(tmpA))) {
-				CFG_DeviceGroups_SetTie(groupIndex, atoi(tmpA));
-			}
+			if (http_getArg(request->url, argumentName, tieValue, sizeof(tieValue))) tie = atoi(tieValue);
+#if ENABLE_TASMOTADEVICEGROUPS && !defined(OBK_DISABLE_ALL_DRIVERS)
+			if (!DRV_DGR_ConfigureGroup(groupIndex, name, tie)) poststr(request, "Check DGR settings and retry.<br>");
+#else
+			if (name) CFG_DeviceGroups_SetNameByIndex(groupIndex, name);
+			if (tie >= 0 && tie <= 24) CFG_DeviceGroups_SetTie(groupIndex, tie);
+#endif
 		}
 		CFG_DeviceGroups_SetSendFlags(newSendFlags);
 		CFG_DeviceGroups_SetRecvFlags(newRecvFlags);
