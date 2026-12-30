@@ -583,6 +583,20 @@ static void Test_DeviceGroups_RelayOffset(void) {
 	SELFTEST_ASSERT_CHANNEL(0, 0);
 	SELFTEST_ASSERT_CHANNEL(1, 1);
 	CMD_ExecuteCommand("stopDriver DGR", 0);
+
+	// A button-only remote can still map its first button to channel zero.
+	SIM_ClearOBK(0);
+	PIN_SetPinRoleForPinIndex(8, IOR_Button);
+	PIN_SetPinChannelForPinIndex(8, 0);
+	CFG_DeviceGroups_SetName("remote");
+	CFG_DeviceGroups_SetRecvFlags(DGR_SHARE_POWER);
+	CMD_ExecuteCommand("startDriver DGR", 0);
+	SIM_SendFakeDGRPowerPacketToSelf("remote", 1, 1, 1);
+	SELFTEST_ASSERT_CHANNEL(0, 1);
+	CMD_ExecuteCommand("DevGroupTie 1", 0);
+	SIM_SendFakeDGRPowerPacketToSelf("remote", 2, 0, 1);
+	SELFTEST_ASSERT_CHANNEL(0, 0);
+	CMD_ExecuteCommand("stopDriver DGR", 0);
 }
 
 static void Test_DeviceGroups_Storage(void) {

@@ -601,17 +601,26 @@ void DRV_DGR_processRGBCW(byte *rgbcw) {
 	LED_SetFinalRGBCW(rgbcw);
 }
 #endif
-static bool DGR_IsPowerChannel(int ch) {
+static bool DGR_HasOutput(int ch) {
 	return CHANNEL_HasChannelPinWithRoleOrRole(ch, IOR_Relay, IOR_Relay_n)
-		|| CHANNEL_HasChannelPinWithRoleOrRole(ch, IOR_LED, IOR_LED_n)
+		|| CHANNEL_HasChannelPinWithRoleOrRole(ch, IOR_LED, IOR_LED_n);
+}
+
+static bool DGR_IsPowerChannel(int ch) {
+	return DGR_HasOutput(ch)
 		|| CHANNEL_HasChannelPinWithRoleOrRole(ch, IOR_Button, IOR_Button_n)
 		|| CHANNEL_HasChannelPinWithRoleOrRole(ch, IOR_Button_pd, IOR_Button_pd_n);
 }
 
 static int DGR_FirstRelayChannel(void) {
-	// A button on channel zero must not shift the first relay to bit one.
-	return CHANNEL_HasChannelPinWithRoleOrRole(0, IOR_Relay, IOR_Relay_n)
-		|| CHANNEL_HasChannelPinWithRoleOrRole(0, IOR_LED, IOR_LED_n) ? 0 : 1;
+	int ch;
+	if (DGR_HasOutput(0)) return 0;
+	if (!DGR_IsPowerChannel(0)) return 1;
+	// A button on zero starts a button-only remote, but cannot shift a relay.
+	for (ch = 1; ch < CHANNEL_MAX; ch++) {
+		if (DGR_HasOutput(ch)) return 1;
+	}
+	return 0;
 }
 
 static int DGR_GetRelayState(int *count) {
