@@ -1285,8 +1285,8 @@ static void mqtt_connection_cb(mqtt_client_t* client, void* arg, mqtt_connection
 static ip_addr_t mqtt_ip_resolved;
 static volatile int dns_in_progress_time;
 static volatile bool dns_resolved;
-#if PLATFORM_RDA5981_ALT
-static void dnsFound(const char *name, const ip_addr_t *ipaddr, void *arg)
+#if PLATFORM_RDA5981 || PLATFORM_RDA5981_ALT
+void dnsFound(const char *name, const ip_addr_t *ipaddr, void *arg)
 #else
 void dnsFound(const char *name, ip_addr_t *ipaddr, void *arg)
 #endif
