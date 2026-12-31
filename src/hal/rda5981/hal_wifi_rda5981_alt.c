@@ -124,10 +124,12 @@ void HAL_PrintNetworkInfo()
 		vPortGetHeapStats(&heap);
 		unsigned mainFree = uxTaskGetStackHighWaterMark(NULL) * sizeof(StackType_t);
 		unsigned timerFree = uxTaskGetStackHighWaterMark(xTimerGetTimerDaemonTaskHandle()) * sizeof(StackType_t);
+		TaskHandle_t quick = xTaskGetHandle("quick");
+		unsigned quickFree = quick ? uxTaskGetStackHighWaterMark(quick) * sizeof(StackType_t) : 0;
 		ADDLOG_DEBUG(LOG_FEATURE_GENERAL,
-			"RDA heap min %u, largest block %u, min spare stack (bytes) main %u timer %u",
+			"RDA heap min %u, largest block %u, min spare stack (bytes) main %u timer %u quick %u",
 			(unsigned)heap.xMinimumEverFreeBytesRemaining,
-			(unsigned)heap.xSizeOfLargestFreeBlockInBytes, mainFree, timerFree);
+			(unsigned)heap.xSizeOfLargestFreeBlockInBytes, mainFree, timerFree, quickFree);
 	}
 }
 

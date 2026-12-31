@@ -1222,6 +1222,9 @@ void QuickTick(void* param)
 
 #if ENABLE_DRIVER_XIAOMI_COMPACT4
 #define QT_STACK_SIZE 4096
+#elif PLATFORM_RDA5981_ALT
+// FreeRTOS takes StackType_t words. Keep 4 KiB for drivers and scripted commands.
+#define QT_STACK_SIZE (4096 / sizeof(StackType_t))
 #else
 #define QT_STACK_SIZE 2048
 #endif
