@@ -729,9 +729,9 @@ static void Test_DeviceGroups_DiscoveryCollision(void) {
 	DGR_ProcessIncomingPacket((char *)packet, len);
 	SELFTEST_ASSERT(DGR_GetPendingPacketCountForTest() == 1); // ACK only
 	DGR_FlushSendQueue();
-	DGR_RunRepliesForTest(DGR_DISCOVERY_INTERVAL - 1);
+	DGR_RunRepliesForTest(DGR_RELAY_REPLY_DELAY - 1);
 	SELFTEST_ASSERT(DGR_GetPendingPacketCountForTest() == 0);
-	DGR_RunRepliesForTest(DGR_DISCOVERY_INTERVAL);
+	DGR_RunRepliesForTest(DGR_RELAY_REPLY_DELAY);
 	SELFTEST_ASSERT(DGR_FirstPacketTargetsForTest(peer));
 	SELFTEST_ASSERT(DGR_GetPendingPacketByteForTest(0, strlen(TASMOTA_DEVICEGROUPS_HEADER "join") + 3)
 		== (DGR_FLAG_FULL_STATUS | DGR_FLAG_DIRECT));
@@ -742,13 +742,26 @@ static void Test_DeviceGroups_DiscoveryCollision(void) {
 
 	// Native Tasmota replies to another member's probe with a multicast FULL.
 	// A local switch wins during that exchange, not indefinitely.
+	DGR_ProcessIncomingPacket((char *)packet, len);
+	DGR_FlushSendQueue();
 	CHANNEL_Set(1, 0, 0);
 	DGR_SpoofNextDGRPacketSource("192.168.0.116");
 	len = DGR_Quick_FormatFullStatus(packet, sizeof(packet), name, 19, false,
 		1, 1, DGR_SHARE_POWER, 0, 0, 0, NULL);
 	DGR_ProcessIncomingPacket((char *)packet, len);
 	SELFTEST_ASSERT_CHANNEL(1, 0);
-	DGR_RunRepliesForTest(2 * DGR_DISCOVERY_INTERVAL);
+	DGR_FlushSendQueue();
+	// Lose the multicast and first retry. A newer direct ACK would
+	// retire the second retry without delivering the live OFF.
+	DGR_RunRetryForTest(1, 2);
+	SELFTEST_ASSERT(DGR_FirstPacketTargetsForTest(peer));
+	DGR_FlushSendQueue();
+	DGR_RunRepliesForTest(DGR_RELAY_REPLY_DELAY);
+	SELFTEST_ASSERT(DGR_GetPendingPacketCountForTest() == 0);
+	DGR_RunRetryForTest(2, 3);
+	SELFTEST_ASSERT(DGR_FirstPacketTargetsForTest(peer));
+	SELFTEST_ASSERT(DGR_GetPendingPacketByteForTest(0, strlen(TASMOTA_DEVICEGROUPS_HEADER "join") + 3) == 0);
+	DGR_FlushSendQueue();
 	len = DGR_Quick_FormatFullStatus(packet, sizeof(packet), name, 20, false,
 		1, 1, DGR_SHARE_POWER, 0, 0, 0, NULL);
 	DGR_ProcessIncomingPacket((char *)packet, len);

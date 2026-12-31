@@ -968,12 +968,12 @@ static void DRV_DGR_SendFullStatus_Callback(void) {
 		DGR_SendFullStatus(CFG_DeviceGroups_GetNameByIndex(g_dgr_current_index), member->ip);
 		return;
 	}
-	// Sample after one probe interval so a switch travelling alongside
+	// Allow a probe interval and one live retry so a switch alongside
 	// the request can arrive first. Repeated probes must not defer it again.
 	member->reply_pending = true;
 	if (!g_dgr_current->replies_pending) {
 		g_dgr_current->replies_pending = true;
-		g_dgr_current->reply_time = now + DGR_DISCOVERY_INTERVAL;
+		g_dgr_current->reply_time = now + DGR_RELAY_REPLY_DELAY;
 	}
 }
 
@@ -1036,7 +1036,7 @@ static void DGR_RunDiscovery(uint32_t now) {
 		// If only the last probe reached a relay, allow its deferred reply
 		// and a receive tick before publishing our own state.
 		if (g_dgr_initial_discovery_remaining == 1 && !g_dgr_current->discovery_synced && DGR_IsRelayGroup())
-			g_dgr_next_discovery_time += DGR_DISCOVERY_INTERVAL;
+			g_dgr_next_discovery_time += DGR_RELAY_REPLY_DELAY;
 	}
 }
 
