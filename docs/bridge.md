@@ -55,36 +55,19 @@ cannot shorten a pulse already in progress.
 - The driver no longer writes its sampled Boolean back to the channel.
   Nonbinary inputs can therefore retain their numeric value. Use 0 and 1
   for relays.
-- Quick ticks start pulses. A separate FreeRTOS task ends them using
-  elapsed scheduler ticks. It sleeps on a binary semaphore until the next
-  deadline or a change and never takes the driver mutex. Each pair stays
-  low for at least one full scheduler tick before reversing. Serial mode
-  also observes this gap between pairs.
+- Quick ticks start pulses. Cutoff runs independently of quick ticks and
+  the driver mutex. Both pins go low before a reversal. Serial mode also
+  leaves a gap between pairs.
 - A frame uses the platform's nominal quick timer interval, including
   rounding down to whole ticks (24 ms on the tested Beken builds).
   BL602 uses the same 25 scheduler ticks as its quick thread. Late or
   back-to-back callbacks no longer change the length of a pulse.
-- The first valid start allocates one task with a 256-word stack and a
-  binary semaphore. They stay asleep across stops. If allocation fails
-  the driver cannot start. The worker still needs scheduler time and a
-  running clock. This is not a hardware cutoff.
+- Beken uses one hardware timer for all pairs when available. The timer
+  stays reserved until Bridge stops. Start other timer users first if they
+  need priority. With no timer available, Bridge uses a FreeRTOS task as
+  it does on BL602 and RTL87X0C. Once allocated, the task stays in RAM
+  until reboot. If neither method is available, outputs stay off.
+- Interrupt masking can delay cutoff. The task also depends on scheduler
+  availability. Allow for these delays when selecting a pulse length.
 - Enabling Bridge on RTL87X0C means existing Bridge pin roles on that
   platform can now autostart. Check assigned pins and restored ON values.
-
-## Regression checks
-
-Run Test_Bridge in the simulator unit suite. For a firmware check, trace
-both pins from boot through idle, ON, OFF, a rapid reversal and stop during
-a pulse. Repeat with restored channel values and with autostart disabled.
-For two pairs use P8/P6 and P9/P7 on a simulated board with matching
-channels 1 and 2. Start with channel 1 OFF and channel 2 ON. With five
-ticks and both options enabled expect P6 high, both low, then P9 high,
-then all low. With sync disabled expect only P9. With sync enabled and
-serial disabled expect P6 and P9 together. Never drive both sides of a pair.
-
-The development runs used BekenEmulator fix/bk7238-saradc at 4f3f88f
-with GPIO tracing, BK7231N and T (legacy and ALT), BK7231U and BK7238.
-A test-only three-second delay after the third driver quick tick, marked
-with P7 on a single-pair fixture, showed P8 going low during the delay on
-all six builds. No delay or marker is present in production code.
-Emulation cannot verify contact movement, coil current or real pulse widths.
