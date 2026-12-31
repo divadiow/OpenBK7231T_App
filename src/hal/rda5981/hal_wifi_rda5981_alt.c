@@ -14,6 +14,7 @@
 bool g_bOpenAccessPointMode = 0;
 static void (*g_wifiStatusCallback)(int code);
 extern uint8_t macaddr[6];
+extern struct netif lwip_sta_netif;
 static char g_ipStr[16] = "unknown";
 static char g_gwStr[16] = "unknown";
 static char g_maskStr[16] = "unknown";
@@ -99,16 +100,20 @@ void HAL_PrintNetworkInfo()
 
 int HAL_GetWifiStrength()
 {
-	rda59xx_bss_info bss_info;
-	unsigned int state = rda59xx_get_module_state();
-	if(state & STATE_STA)
-	{
-		rda59xx_sta_get_bss_info(&bss_info);
-		if(bss_info.rssi > 0)
-			bss_info.rssi -= 128;
-		return bss_info.rssi;
+	if (!(rda59xx_get_module_state() & STATE_STA))
+		return 0;
+
+	// Use the current AP reading, falling back to the association scan.
+	rda59xx_scan_result ap = {0};
+	int rssi = 0;
+	if (rda59xx_get_joined_AP(&ap) == 0)
+		rssi = ap.RSSI;
+	if (!rssi) {
+		rda59xx_bss_info info = {0};
+		rda59xx_sta_get_bss_info(&info);
+		rssi = info.rssi;
 	}
-	return 0;
+	return rssi > 0 ? rssi - 128 : rssi;
 }
 
 void obk_wifi_cb(WIFI_EVENT evt, void* info)
@@ -151,11 +156,12 @@ static ip_addr_t stationDNS;
 
 static void connectTask(void *arg)
 {
-	if (!station.dhcp) {
-		LOCK_TCPIP_CORE();
+	// Set the persistent OBK device name before the daemon starts DHCP.
+	LOCK_TCPIP_CORE();
+	netif_set_hostname(&lwip_sta_netif, CFG_GetDeviceName());
+	if (!station.dhcp)
 		dns_setserver(0, &stationDNS);
-		UNLOCK_TCPIP_CORE();
-	}
+	UNLOCK_TCPIP_CORE();
 	int result = rda59xx_sta_connect(&station);
 	taskENTER_CRITICAL();
 	connecting = false;
