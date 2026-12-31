@@ -142,7 +142,7 @@
 #define EF_START_ADDR             0xEF000
 #define ENV_AREA_SIZE             0x6000
 
-#elif PLATFORM_RDA5981
+#elif PLATFORM_RDA5981 || PLATFORM_RDA5981_ALT
 
 #define EF_START_ADDR             0xF4000
 #define ENV_AREA_SIZE             0xA000

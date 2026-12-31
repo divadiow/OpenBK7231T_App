@@ -227,7 +227,7 @@ typedef long BaseType_t;
 #define PLATFORM_MCU_NAME "TXW81X"
 #define MANUFACTURER "Taixin"
 #define DEF_MQTT_GROUP "txw81x"
-#elif PLATFORM_RDA5981
+#elif PLATFORM_RDA5981 || PLATFORM_RDA5981_ALT
 #define DEVICENAME_PREFIX_FULL "OpenRDA5981"
 #define DEVICENAME_PREFIX_SHORT "rda5981"
 #define PLATFORM_MCU_NAME "RDA5981"
@@ -344,7 +344,7 @@ This platform is not supported, error!
 #define USER_SW_VER "RTL8720E_Test"
 #elif PLATFORM_TXW81X
 #define USER_SW_VER "TXW81X_Test"
-#elif PLATFORM_RDA5981
+#elif PLATFORM_RDA5981 || PLATFORM_RDA5981_ALT
 #define USER_SW_VER "RDA5981_Test"
 #elif PLATFORM_BL616
 #define USER_SW_VER "BL616_Test"
@@ -1257,6 +1257,46 @@ OSStatus rtos_suspend_thread(beken_thread_t* thread);
 #define GLOBAL_INT_DECLARATION()	;
 #define GLOBAL_INT_DISABLE()		;
 #define GLOBAL_INT_RESTORE()		;
+
+#define OBK_OTA_EXTENSION ".img"
+
+#elif PLATFORM_RDA5981_ALT
+#include "stdint.h"
+#include "arch/cc.h"
+#include "FreeRTOS.h"
+#include "task.h"
+#include "semphr.h"
+#include "queue.h"
+#include "event_groups.h"
+#undef LWIP_TIMEVAL_PRIVATE
+#define LWIP_TIMEVAL_PRIVATE 0
+
+
+typedef unsigned int UINT32;
+
+#define bk_printf __wrap_printf
+#define os_malloc malloc
+#define os_free free
+#define os_realloc realloc
+#define rtos_delay_milliseconds(x) vTaskDelay(x / portTICK_PERIOD_MS)
+#define delay_ms(x) vTaskDelay(x / portTICK_PERIOD_MS)
+
+#define lwip_close_force(x) lwip_close(x)
+#define kNoErr                      0       //! No error occurred.
+typedef void* beken_thread_arg_t;
+typedef xTaskHandle beken_thread_t;
+typedef void (*beken_thread_function_t)(beken_thread_arg_t arg);
+typedef int OSStatus;
+
+#define BEKEN_DEFAULT_WORKER_PRIORITY      (6)
+#define BEKEN_APPLICATION_PRIORITY         (7)
+
+OSStatus rtos_delete_thread(beken_thread_t* thread);
+OSStatus rtos_create_thread(beken_thread_t* thread,
+	uint8_t priority, const char* name,
+	beken_thread_function_t function,
+	uint32_t stack_size, beken_thread_arg_t arg);
+OSStatus rtos_suspend_thread(beken_thread_t* thread);
 
 #define OBK_OTA_EXTENSION ".img"
 

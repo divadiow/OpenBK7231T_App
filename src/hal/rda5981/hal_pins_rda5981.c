@@ -1,4 +1,4 @@
-#ifdef PLATFORM_RDA5981
+#if defined(PLATFORM_RDA5981) || defined(PLATFORM_RDA5981_ALT)
 
 #include "../../new_common.h"
 #include "../../logging/logging.h"
@@ -209,10 +209,10 @@ unsigned int HAL_GetGPIOPin(int index)
 	return index;
 }
 
+#ifdef PLATFORM_RDA5981
+
 OBKInterruptHandler g_handlers[PLATFORM_GPIO_MAX];
 OBKInterruptType g_modes[PLATFORM_GPIO_MAX];
-
-#include "gpio_irq_api.h"
 
 void RDA_Interrupt(uint32_t obkPinNum, gpio_irq_event event)
 {
@@ -250,5 +250,6 @@ void HAL_DetachInterrupt(int pinIndex) {
 	rda_irq->irq = NULL;
 	g_handlers[pinIndex] = 0;
 }
+#endif
 
 #endif // PLATFORM_RDA5981

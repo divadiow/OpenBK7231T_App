@@ -1,4 +1,4 @@
-#ifdef PLATFORM_RDA5981
+#if defined(PLATFORM_RDA5981)// || defined(PLATFORM_RDA5981_ALT)
 
 #include "../../new_common.h"
 #include "../hal_flashVars.h"

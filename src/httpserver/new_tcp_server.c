@@ -10,14 +10,14 @@
 #include "../logging/logging.h"
 #include "../hal/hal_ota.h"
 #include "new_http.h"
-#if PLATFORM_ESP8266
+#if PLATFORM_ESP8266 || PLATFORM_RDA5981_ALT
 #define MAX_SOCKETS_TCP 2
 #endif
-#if PLATFORM_ESP8266
+#if PLATFORM_ESP8266 || PLATFORM_RDA5981_ALT
 #define REPLY_BUFFER_SIZE			1024
 #define INCOMING_BUFFER_SIZE		1024
 #define HTTP_CLIENT_STACK_SIZE		4096
-#define HTTP_CLIENT_STACK_SIZE		6144
+//#define HTTP_CLIENT_STACK_SIZE		6144
 #endif
 #ifndef MAX_SOCKETS_TCP
 #define MAX_SOCKETS_TCP MEMP_NUM_TCP_PCB
