@@ -44,6 +44,10 @@ int HAL_UART_Init(int baud, int parity, bool hwflowc, int txOverride, int rxOver
 		tx = UART1_TX;
 		rx = UART1_RX;
 	}
+#if PLATFORM_RDA5981_ALT
+	extern void rda_console_enable(int enabled);
+	rda_console_enable(tx != UART0_TX);
+#endif
 	serial_init(&sobj, tx, rx);
 	serial_baud(&sobj, baud);
 	serial_format(&sobj, 8, parity, 1);

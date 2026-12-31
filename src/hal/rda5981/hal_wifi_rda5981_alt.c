@@ -9,6 +9,8 @@
 #include "maclib_task.h"
 #include "rda59xx_lwip.h"
 #include "rda5981_sys_data.h"
+#include "lwip/dns.h"
+#include "lwip/tcpip.h"
 bool g_bOpenAccessPointMode = 0;
 static void (*g_wifiStatusCallback)(int code);
 extern uint8_t macaddr[6];
@@ -19,35 +21,36 @@ static char g_dnsStr[16] = "unknown";
 
 const char* HAL_GetMyIPString()
 {
-	rda59xx_bss_info bss_info;
-	unsigned int state = 0;
-	state = rda59xx_get_module_state();
-	rda59xx_sta_get_bss_info(&bss_info);
-	strcpy(g_ipStr, ip4addr_ntoa(&bss_info.ipaddr));
-	strcpy(g_maskStr, ip4addr_ntoa(&bss_info.mask));
-	strcpy(g_gwStr, ip4addr_ntoa(&bss_info.gateway));
-	strcpy(g_dnsStr, ip4addr_ntoa(&bss_info.dns1));
+	if (g_bOpenAccessPointMode)
+		return "192.168.4.1";
+	rda59xx_bss_info info = {0};
+	rda59xx_sta_get_bss_info(&info);
+	ip4_addr_t ip = {info.ipaddr}, mask = {info.mask}, gateway = {info.gateway}, dns = {info.dns1};
+	ip4addr_ntoa_r(&ip, g_ipStr, sizeof(g_ipStr));
+	ip4addr_ntoa_r(&mask, g_maskStr, sizeof(g_maskStr));
+	ip4addr_ntoa_r(&gateway, g_gwStr, sizeof(g_gwStr));
+	ip4addr_ntoa_r(&dns, g_dnsStr, sizeof(g_dnsStr));
 	return g_ipStr;
 }
 
 const char* HAL_GetMyGatewayString()
 {
-	return g_gwStr;
+	return g_bOpenAccessPointMode ? "192.168.4.1" : g_gwStr;
 }
 
 const char* HAL_GetMyDNSString()
 {
-	return g_dnsStr;
+	return g_bOpenAccessPointMode ? "0.0.0.0" : g_dnsStr;
 }
 
 const char* HAL_GetMyMaskString()
 {
-	return g_maskStr;
+	return g_bOpenAccessPointMode ? "255.255.255.0" : g_maskStr;
 }
 
 void WiFI_GetMacAddress(char* mac)
 {
-	memcpy(mac, macaddr, sizeof(mac));
+	memcpy(mac, macaddr, 6);
 }
 
 int WiFI_SetMacAddress(char* mac)
@@ -55,15 +58,26 @@ int WiFI_SetMacAddress(char* mac)
 	return rda5981_flash_write_mac_addr((uint8_t*)mac) == 0;
 }
 
-//uint8_t HAL_GetWiFiChannel(uint8_t *chan)
-//{
-//	*chan = wifi.get_channel();
-//	return *chan;
-//};
+uint8_t HAL_GetWiFiChannel(uint8_t *chan)
+{
+	rda59xx_bss_info info = {0};
+	rda59xx_sta_get_bss_info(&info);
+	uint8_t value = g_bOpenAccessPointMode ? 1 : info.channel;
+	if (chan) *chan = value;
+	return value;
+}
+
+char *HAL_GetWiFiBSSID(char *bssid)
+{
+	rda59xx_bss_info info = {0};
+	rda59xx_sta_get_bss_info(&info);
+	sprintf(bssid, MACSTR, MAC2STR(info.bssid));
+	return bssid;
+}
 
 const char* HAL_GetMACStr(char* macstr)
 {
-	unsigned char mac[32];
+	unsigned char mac[6];
 	WiFI_GetMacAddress((char*)mac);
 	sprintf(macstr, MACSTR, MAC2STR(mac));
 	return macstr;
@@ -114,6 +128,8 @@ void obk_wifi_cb(WIFI_EVENT evt, void* info)
 			}
 			break;
 		case EVENT_STA_GOT_IP:
+			g_bOpenAccessPointMode = false;
+			HAL_GetMyIPString();
 			if(g_wifiStatusCallback != NULL)
 			{
 				g_wifiStatusCallback(WIFI_STA_CONNECTED);
@@ -128,18 +144,58 @@ void HAL_WiFi_SetupStatusCallback(void (*cb)(int code))
 	rda59xx_wifi_set_event_cb(obk_wifi_cb);
 }
 
-void HAL_ConnectToWiFi(const char* oob_ssid, const char* connect_key, obkStaticIP_t* ip)
+// Scan, association and DHCP can outlast the main task's watchdog.
+static bool connecting;
+static rda59xx_sta_info station;
+static ip_addr_t stationDNS;
+
+static void connectTask(void *arg)
 {
-	if(g_wifiStatusCallback != NULL)
-	{
-		g_wifiStatusCallback(WIFI_STA_CONNECTING);
+	if (!station.dhcp) {
+		LOCK_TCPIP_CORE();
+		dns_setserver(0, &stationDNS);
+		UNLOCK_TCPIP_CORE();
 	}
-	static rda59xx_sta_info sta_info = { 0 };
-	memset(&sta_info, 0, sizeof(rda59xx_sta_info));
-	memcpy(sta_info.ssid, oob_ssid, 32 + 1);
-	memcpy(sta_info.pw, connect_key, 64 + 1);
-	sta_info.dhcp = 1;
-	rda59xx_sta_connect(&sta_info);
+	int result = rda59xx_sta_connect(&station);
+	taskENTER_CRITICAL();
+	connecting = false;
+	taskEXIT_CRITICAL();
+	if (result && g_wifiStatusCallback)
+		g_wifiStatusCallback(WIFI_STA_DISCONNECTED);
+	vTaskDelete(NULL);
+}
+
+void HAL_ConnectToWiFi(const char *ssid, const char *key, obkStaticIP_t *ip)
+{
+	taskENTER_CRITICAL();
+	bool busy = connecting;
+	connecting = true;
+	taskEXIT_CRITICAL();
+	if (busy) return;
+	if (g_wifiStatusCallback)
+		g_wifiStatusCallback(WIFI_STA_CONNECTING);
+	memset(&station, 0, sizeof(station));
+	strncpy((char *)station.ssid, ssid, sizeof(station.ssid) - 1);
+	if (key) strncpy((char *)station.pw, key, sizeof(station.pw) - 1);
+	station.dhcp = !ip || !ip->localIPAddr[0];
+	if (!station.dhcp) {
+		memcpy(&station.ip, ip->localIPAddr, 4);
+		memcpy(&station.netmask, ip->netMask, 4);
+		memcpy(&station.gateway, ip->gatewayIPAddr, 4);
+		memcpy(&stationDNS.addr, ip->dnsServerIpAddr, 4);
+	}
+	if (xTaskCreate(connectTask, "STA", 768, NULL, 14, NULL) != pdPASS) {
+		taskENTER_CRITICAL();
+		connecting = false;
+		taskEXIT_CRITICAL();
+		if (g_wifiStatusCallback)
+			g_wifiStatusCallback(WIFI_STA_DISCONNECTED);
+	}
+}
+
+void HAL_FastConnectToWiFi(const char *ssid, const char *key, obkStaticIP_t *ip)
+{
+	HAL_ConnectToWiFi(ssid, key, ip);
 }
 
 void HAL_DisconnectFromWifi()
@@ -149,23 +205,24 @@ void HAL_DisconnectFromWifi()
 
 int HAL_SetupWiFiOpenAccessPoint(const char* ssid)
 {
-	g_bOpenAccessPointMode = 1;
 	rda59xx_ap_info ap_info;
 	memset((void*)&ap_info, 0, sizeof(ap_info));
 
-	strncpy(ap_info.ssid, ssid, sizeof(ap_info.ssid));
+	strncpy((char *)ap_info.ssid, ssid, sizeof(ap_info.ssid) - 1);
 
 	ap_info.channel = 1;
 	ap_info.hidden = false;
 	ap_info.beacon = 0;
 
 	ap_info.dhcps = inet_addr("192.168.4.100");
-	ap_info.dhcpe = inet_addr("192.168.4.255");
+	ap_info.dhcpe = inet_addr("192.168.4.254");
 	ap_info.ip = inet_addr("192.168.4.1");
 	ap_info.gateway = inet_addr("192.168.4.1");
 	ap_info.netmask = inet_addr("255.255.255.0");
 
-	return rda59xx_ap_enable(&ap_info);
+	int result = rda59xx_ap_enable(&ap_info);
+	g_bOpenAccessPointMode = result == 0;
+	return result;
 }
 
 #endif
