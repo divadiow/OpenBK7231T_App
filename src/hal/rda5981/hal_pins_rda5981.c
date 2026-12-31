@@ -88,11 +88,11 @@ const char* HAL_PIN_GetPinNameAlias(int index)
 
 void RDA_GPIO_Init(rdaPinMapping_t* pin)
 {
-#ifdef PLATFORM_RDA5981
-	if(pin->irq != NULL)
-		return;
-#endif
+#if PLATFORM_RDA5981_ALT
 	if(pin->gpio != NULL)
+#else
+	if(pin->gpio != NULL || pin->irq != NULL)
+#endif
 	{
 		return;
 	}
