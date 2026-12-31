@@ -352,7 +352,7 @@ void LED_I2CDriver_WriteRGBCW(float *finalRGBCW);
 bool DRV_Mutex_Take(int del);
 void DRV_Mutex_Free(void);
 void Bridge_RegisterCommands(void);
-bool Bridge_Ready(void);
+bool Bridge_Activate(bool *loaded);
 void Bridge_driver_Init();
 void Bridge_driver_DeInit();
 void Bridge_driver_QuickFrame();

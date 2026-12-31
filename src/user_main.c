@@ -1295,9 +1295,6 @@ int Main_IsConnectedToWiFi()
 inline __attribute__((always_inline))
 #endif
 void isidle() {
-#if ENABLE_DRIVER_BRIDGE && !defined(OBK_DISABLE_ALL_DRIVERS)
-	Bridge_CheckDeadline();
-#endif
 	idleCount++;
 #ifdef WFI_FUNC
 	if(g_use_wfi) WFI_FUNC();

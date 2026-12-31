@@ -10,10 +10,9 @@
 #include "../quicktick.h"
 
 typedef struct {
-    int forward, reverse, channel;
-    int remaining;
     uint32_t deadline;
-    bool current, sync;
+    unsigned char forward, reverse, channel;
+    bool current, sync, active, cooling;
 } BRIDGE_CONTROL;
 
 static BRIDGE_CONTROL *br_ctrl;
@@ -21,9 +20,26 @@ static int ch_count;
 static volatile int bridge_pulse_len = 50;
 static bool serial;
 static int next_pair;
-static bool startup_sync, startup_serial;
-// Idle can be preempted by the driver task. Only the hints and command
-// values are shared outside the driver lock. No pointer escapes the lock.
+static bool restart_delay;
+static uint32_t restart_at;
+static volatile bool startup_sync, startup_serial;
+
+#ifdef WINDOWS
+#define BR_LOCK() ((void)0)
+#define BR_UNLOCK() ((void)0)
+#define FRAME_TICKS QUICK_TMR_DURATION
+#else
+// All current embedded Bridge targets are single-core FreeRTOS ports.
+#define BR_LOCK() taskENTER_CRITICAL()
+#define BR_UNLOCK() taskEXIT_CRITICAL()
+#if defined(PLATFORM_BL602)
+// quick_timer_thread uses vTaskDelay(25) on BL602.
+#define FRAME_TICKS QUICK_TMR_DURATION
+#else
+#define FRAME_TICKS (QUICK_TMR_DURATION / portTICK_PERIOD_MS)
+#endif
+#endif
+
 #ifdef __GNUC__
 #define BR_READ(x) __atomic_load_n(&(x), __ATOMIC_RELAXED)
 #define BR_WRITE(x, v) __atomic_store_n(&(x), (v), __ATOMIC_RELAXED)
@@ -31,8 +47,7 @@ static bool startup_sync, startup_serial;
 #define BR_READ(x) (x)
 #define BR_WRITE(x, v) ((x) = (v))
 #endif
-static volatile bool armed;
-static volatile uint32_t earliest;
+
 
 // Channel callbacks run outside the driver mutex. Keep their targets independent
 // of br_ctrl, which can be freed during stop. PWM-only writes send no callback.
@@ -99,8 +114,8 @@ static commandResult_t Bridge_Startup(const void *context, const char *cmd, cons
         return CMD_RES_ERROR;
     }
     BR_WRITE(bridge_pulse_len, frames);
-    startup_sync = sync;
-    startup_serial = sequential;
+    BR_WRITE(startup_sync, sync);
+    BR_WRITE(startup_serial, sequential);
     DRV_Mutex_Free();
     return CMD_RES_OK;
 }
@@ -114,9 +129,20 @@ void Bridge_RegisterCommands(void)
     CMD_RegisterCommand("BridgeStartup", Bridge_Startup, NULL);
 }
 
-bool Bridge_Ready(void)
+// Publish the callback and the initial snapshot as one operation. The
+// quick tick still holds the driver mutex throughout activation.
+bool Bridge_Activate(bool *loaded)
 {
-    return br_ctrl != NULL;
+    int i;
+    if (!br_ctrl) return false;
+    BR_LOCK();
+    for (i = 0; i < ch_count; i++) {
+        int channel = br_ctrl[i].channel;
+        Bridge_driver_OnChannelChanged(channel, CHANNEL_Get(channel));
+    }
+    *loaded = true;
+    BR_UNLOCK();
+    return true;
 }
 
 bool Bridge_PreparePinChange(int oldRole, int newRole)
@@ -129,27 +155,108 @@ bool Bridge_PreparePinChange(int oldRole, int newRole)
 
 bool Bridge_StopForConfig(void)
 {
+    BR_WRITE(startup_sync, false);
+    BR_WRITE(startup_serial, false);
     if (!DRV_IsRunning("Bridge")) return true;
     DRV_StopDriver("Bridge");
     return !DRV_IsRunning("Bridge");
 }
 
-static void Bridge_Release(BRIDGE_CONTROL *b)
+static uint32_t Bridge_Now(void)
 {
-    HAL_PIN_SetOutputValue(b->forward, 0);
-    HAL_PIN_SetOutputValue(b->reverse, 0);
-    b->remaining = 0;
+#ifdef WINDOWS
+    return (uint32_t)rtos_get_time();
+#else
+    return xTaskGetTickCount();
+#endif
 }
+
+// Only GPIO writes and bounded state updates run in the critical section.
+// The worker never keeps a pointer after unlocking. Stop detaches the map
+// before freeing it, so a delayed wake cannot write a reassigned pin.
+static uint32_t Bridge_Service(void)
+{
+    uint32_t wait = UINT32_MAX;
+    int i;
+    BR_LOCK();
+    for (i = 0; i < ch_count; ++i) {
+        BRIDGE_CONTROL *b = &br_ctrl[i];
+        int32_t left;
+        if (!b->active && !b->cooling) continue;
+        left = (int32_t)(b->deadline - Bridge_Now());
+        if (left <= 0) {
+            if (b->cooling) {
+                b->cooling = false;
+                continue;
+            }
+            HAL_PIN_SetOutputValue(b->current ? b->forward : b->reverse, 0);
+            b->active = false;
+            b->cooling = true;
+            // Require one full scheduler tick low even at a tick boundary.
+            left = 2;
+            b->deadline = Bridge_Now() + left;
+        }
+        if ((uint32_t)left < wait) wait = left;
+    }
+    BR_UNLOCK();
+    return wait;
+}
+
+#ifdef WINDOWS
+void Bridge_CheckDeadline(void) { Bridge_Service(); }
+#define Bridge_Wake() ((void)0)
+#else
+static SemaphoreHandle_t wake;
+static void Bridge_Wake(void)
+{
+    if (wake) xSemaphoreGive(wake);
+}
+
+static void Bridge_Worker(void *unused)
+{
+    (void)unused;
+    for (;;) {
+        uint32_t wait = Bridge_Service();
+        xSemaphoreTake(wake, wait == UINT32_MAX ? portMAX_DELAY : wait);
+    }
+}
+
+// Allocate once on the first valid start. Keep the sleeping worker across
+// restarts so a stop never races with task or semaphore destruction.
+static bool Bridge_CreateWorker(void)
+{
+    if (wake) return true;
+    wake = xSemaphoreCreateBinary();
+    if (!wake) return false;
+    if (xTaskCreate(Bridge_Worker, "bridge", 256, NULL, configMAX_PRIORITIES - 2, NULL) == pdPASS)
+        return true;
+    vSemaphoreDelete(wake);
+    wake = NULL;
+    return false;
+}
+#endif
 
 void Bridge_driver_DeInit(void)
 {
     int i;
-    BR_WRITE(armed, false);
-    for (i = 0; i < ch_count; i++)
-        Bridge_Release(&br_ctrl[i]);
-    if (br_ctrl) os_free(br_ctrl);
+    BRIDGE_CONTROL *old;
+    BR_LOCK();
+    old = br_ctrl;
+    for (i = 0; i < ch_count; ++i) {
+        HAL_PIN_SetOutputValue(old[i].forward, 0);
+        HAL_PIN_SetOutputValue(old[i].reverse, 0);
+        if (old[i].active || old[i].cooling) {
+            restart_delay = true;
+            restart_at = Bridge_Now() + 2;
+        }
+    }
     br_ctrl = NULL;
     ch_count = 0;
+    BR_UNLOCK();
+    if (old) {
+        Bridge_Wake();
+        os_free(old);
+    }
 }
 
 void Bridge_driver_Init(void)
@@ -157,11 +264,12 @@ void Bridge_driver_Init(void)
     int i, n = 0, reverse = 0;
     int count = PIN_CountPinsWithRole(IOR_BridgeForward);
     int reverseCount = PIN_CountPinsWithRole(IOR_BridgeReverse);
-    bool sync = startup_sync;
+    bool sync = BR_READ(startup_sync);
     BRIDGE_CONTROL *pairs;
     Bridge_driver_DeInit();
-    serial = startup_serial;
-    startup_sync = startup_serial = false;
+    serial = BR_READ(startup_serial);
+    BR_WRITE(startup_sync, false);
+    BR_WRITE(startup_serial, false);
     next_pair = 0;
     if (count != reverseCount)
         addLogAdv(LOG_WARN, LOG_FEATURE_DRV, "Bridge pin counts differ");
@@ -196,13 +304,21 @@ void Bridge_driver_Init(void)
         pairs[n].channel = channel;
         pairs[n].current = false;
         pairs[n].sync = sync;
-        pairs[n].remaining = 0;
-        Bridge_driver_OnChannelChanged(channel, CHANNEL_Get(channel));
+        pairs[n].active = pairs[n].cooling = false;
         n++;
     }
     if (n != count) goto discard;
+#ifndef WINDOWS
+    if (!Bridge_CreateWorker()) {
+        os_free(pairs);
+        addLogAdv(LOG_ERROR, LOG_FEATURE_DRV, "Bridge cutoff unavailable");
+        return;
+    }
+#endif
+    BR_LOCK();
     br_ctrl = pairs;
     ch_count = count;
+    BR_UNLOCK();
     //cmddetail:{"name":"BridgePulseLength","args":"[Frames]",
     //cmddetail:"descr":"Set the length of subsequent pulses in quick frames (5..10000).",
     //cmddetail:"fn":"Bridge_Pulse_length","file":"driver/drv_bridge_driver.c","requires":"ENABLE_DRIVER_BRIDGE",
@@ -215,73 +331,50 @@ invalid:
     addLogAdv(LOG_ERROR, LOG_FEATURE_DRV, "Bridge invalid pin map");
 }
 
-static uint32_t Bridge_Now(void)
-{
-#if defined(WINDOWS) || defined(PLATFORM_BEKEN)
-    return rtos_get_time();
-#else
-    return xTaskGetTickCount() * portTICK_PERIOD_MS;
-#endif
-}
-
-static void Bridge_Arm(uint32_t deadline)
-{
-    if (!BR_READ(armed) || (int32_t)(deadline - BR_READ(earliest)) < 0)
-        BR_WRITE(earliest, deadline);
-    BR_WRITE(armed, true);
-}
-
-// Called from idle. The hint avoids taking the driver mutex on every pass.
-// Recheck under the lock since a stop/restart can invalidate the whole map.
-void Bridge_CheckDeadline(void)
-{
-    int i;
-    uint32_t now;
-    if (!BR_READ(armed) || (int32_t)(Bridge_Now() - BR_READ(earliest)) < 0)
-        return;
-    if (!DRV_Mutex_Take(0))
-        return;
-    now = Bridge_Now();
-    BR_WRITE(armed, false);
-    for (i = 0; i < ch_count; i++) {
-        BRIDGE_CONTROL *b = &br_ctrl[i];
-        if (!b->remaining) continue;
-        if ((int32_t)(now - b->deadline) >= 0)
-            Bridge_Release(b);
-        else
-            Bridge_Arm(b->deadline);
-    }
-    DRV_Mutex_Free();
-}
-
-void Bridge_driver_QuickFrame(void)
+// Quick ticks can start pulses, never shorten them by counting callbacks.
+static bool Bridge_StartPending(void)
 {
     int i, index = next_pair;
-    bool busy = BR_READ(armed);
-    BR_WRITE(armed, false);
-    for (i = 0; i < ch_count; i++) {
+    bool started = false;
+    if (restart_delay) {
+        if ((int32_t)(Bridge_Now() - restart_at) < 0) return false;
+        restart_delay = false;
+    }
+    if (serial) {
+        for (i = 0; i < ch_count; ++i) {
+            if (br_ctrl[i].active || br_ctrl[i].cooling) {
+                return false;
+            }
+        }
+    }
+    for (i = 0; i < ch_count; ++i) {
         BRIDGE_CONTROL *b = &br_ctrl[index];
         bool target = BR_READ(bridge_target[b->channel]);
         if (++index == ch_count) index = 0;
-        if (b->remaining) {
-            if (--b->remaining == 0 || (int32_t)(Bridge_Now() - b->deadline) >= 0)
-                Bridge_Release(b);
-            else
-                Bridge_Arm(b->deadline);
-            continue;
-        }
-        if ((serial && busy) || (!b->sync && target == b->current)) continue;
+        if (b->active || b->cooling || (!b->sync && target == b->current)) continue;
         b->sync = false;
         b->current = target;
-        b->remaining = BR_READ(bridge_pulse_len);
-        // Preserve normal frame counting. Allow one frame of clock jitter.
-        b->deadline = Bridge_Now() + (b->remaining + 1) * QUICK_TMR_DURATION;
+        b->active = true;
         HAL_PIN_SetOutputValue(target ? b->forward : b->reverse, 1);
-        Bridge_Arm(b->deadline);
+        b->deadline = Bridge_Now() + BR_READ(bridge_pulse_len) * FRAME_TICKS;
+        started = true;
         if (serial) {
             next_pair = index;
             break;
         }
     }
+    return started;
+}
+
+void Bridge_driver_QuickFrame(void)
+{
+    bool started;
+#ifdef WINDOWS
+    Bridge_Service();
+#endif
+    BR_LOCK();
+    started = Bridge_StartPending();
+    BR_UNLOCK();
+    if (started) Bridge_Wake();
 }
 #endif

@@ -40,6 +40,7 @@ also drives initially OFF pairs in reverse. Synchronisation requires equal
 pin counts and matching labels. A later script can still change the target
 and trigger a second pulse. Set the intended channel startup values first.
 
+Editing the Bridge pin map cancels pending sync and serial options.
 Sync and serial are consumed by the next start attempt, including a failed
 one. Repeat the command before a manual restart if required. Pulse length
 persists in RAM until changed or rebooted. The default is 50 ticks.
@@ -54,11 +55,19 @@ cannot shorten a pulse already in progress.
 - The driver no longer writes its sampled Boolean back to the channel.
   Nonbinary inputs can therefore retain their numeric value. Use 0 and 1
   for relays.
-- The normal timer counts quick ticks. A second check uses elapsed time
-  with a deadline of (frames + 1) times 25 ms. The idle hook can release
-  expired outputs if quick ticks stall. Both paths require CPU time and
-  the driver mutex. A blocked mutex, suspended scheduling or CPU hang
-  can still extend a pulse. This is not a hardware cutoff.
+- Quick ticks start pulses. A separate FreeRTOS task ends them using
+  elapsed scheduler ticks. It sleeps on a binary semaphore until the next
+  deadline or a change and never takes the driver mutex. Each pair stays
+  low for at least one full scheduler tick before reversing. Serial mode
+  also observes this gap between pairs.
+- A frame uses the platform's nominal quick timer interval, including
+  rounding down to whole ticks (24 ms on the tested Beken builds).
+  BL602 uses the same 25 scheduler ticks as its quick thread. Late or
+  back-to-back callbacks no longer change the length of a pulse.
+- The first valid start allocates one task with a 256-word stack and a
+  binary semaphore. They stay asleep across stops. If allocation fails
+  the driver cannot start. The worker still needs scheduler time and a
+  running clock. This is not a hardware cutoff.
 - Enabling Bridge on RTL87X0C means existing Bridge pin roles on that
   platform can now autostart. Check assigned pins and restored ON values.
 

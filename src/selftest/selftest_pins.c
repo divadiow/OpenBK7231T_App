@@ -56,6 +56,12 @@ const char *HAL_PIN_GetPinNameAlias(int index) {
 //	printf("################################################################## End Selftest PIN_FindIndexFromString() ##################################################################\r\n");
 }
 
+extern int g_simulatedTimeNow;
+static void BridgeTestFrame(void) {
+    g_simulatedTimeNow += 25;
+    Bridge_driver_QuickFrame();
+}
+
 void Test_Bridge() {
     int i;
 
@@ -67,7 +73,7 @@ void Test_Bridge() {
     DRV_StartDriver("Bridge");
     // An existing OFF setup must stay idle while waiting for its startup script.
     for (i = 0; i < 51; i++) {
-        Bridge_driver_QuickFrame();
+        BridgeTestFrame();
         SELFTEST_ASSERT_PIN_BOOLEAN(10, 0);
         SELFTEST_ASSERT_PIN_BOOLEAN(11, 0);
     }
@@ -76,23 +82,23 @@ void Test_Bridge() {
     // PWM writes change the shared value without sending a relay command.
     CHANNEL_Set_FloatPWM(0, 1.0f, 0);
     SELFTEST_ASSERT_CHANNEL(0, 1);
-    Bridge_driver_QuickFrame();
+    BridgeTestFrame();
     SELFTEST_ASSERT_PIN_BOOLEAN(10, 0);
     SELFTEST_ASSERT_PIN_BOOLEAN(11, 0);
     CHANNEL_Set_FloatPWM(0, 0.0f, 0);
-    Bridge_driver_QuickFrame();
+    BridgeTestFrame();
     SELFTEST_ASSERT_PIN_BOOLEAN(10, 0);
     SELFTEST_ASSERT_PIN_BOOLEAN(11, 0);
 
     CHANNEL_Set(0, 1, 0);
-    Bridge_driver_QuickFrame();
+    BridgeTestFrame();
     SELFTEST_ASSERT_PIN_BOOLEAN(10, 1);
     SELFTEST_ASSERT_PIN_BOOLEAN(11, 0);
     CHANNEL_Set(0, 0, 0);
-    for (i = 0; i < 5; i++) Bridge_driver_QuickFrame();
+    for (i = 0; i < 5; i++) BridgeTestFrame();
     SELFTEST_ASSERT_PIN_BOOLEAN(10, 0);
     SELFTEST_ASSERT_PIN_BOOLEAN(11, 0);
-    Bridge_driver_QuickFrame();
+    BridgeTestFrame();
     SELFTEST_ASSERT_PIN_BOOLEAN(11, 1);
     DRV_StopDriver("Bridge");
     SELFTEST_ASSERT_PIN_BOOLEAN(10, 0);
@@ -100,7 +106,7 @@ void Test_Bridge() {
 
     CHANNEL_Set(0, 1, 0);
     DRV_StartDriver("Bridge");
-    Bridge_driver_QuickFrame();
+    BridgeTestFrame();
     SELFTEST_ASSERT_PIN_BOOLEAN(10, 1);
     DRV_StopDriver("Bridge");
     SELFTEST_ASSERT_PIN_BOOLEAN(10, 0);
@@ -109,7 +115,7 @@ void Test_Bridge() {
     CFG_ApplyChannelStartValues();
     SELFTEST_ASSERT_CHANNEL(0, 0);
     DRV_StartDriver("Bridge");
-    Bridge_driver_QuickFrame();
+    BridgeTestFrame();
     SELFTEST_ASSERT_PIN_BOOLEAN(10, 0);
     SELFTEST_ASSERT_PIN_BOOLEAN(11, 0);
     DRV_StopDriver("Bridge");
@@ -118,7 +124,7 @@ void Test_Bridge() {
     CFG_ApplyChannelStartValues();
     SELFTEST_ASSERT_CHANNEL(0, 1);
     DRV_StartDriver("Bridge");
-    Bridge_driver_QuickFrame();
+    BridgeTestFrame();
     SELFTEST_ASSERT_PIN_BOOLEAN(10, 1);
     SELFTEST_ASSERT_PIN_BOOLEAN(11, 0);
     DRV_StopDriver("Bridge");
@@ -134,15 +140,15 @@ void Test_Bridge() {
     CHANNEL_Set(10, 1, 0);
     DRV_StartDriver("Bridge");
     CMD_ExecuteCommand("BridgePulseLength 100", 0);
-    Bridge_driver_QuickFrame();
+    BridgeTestFrame();
     SELFTEST_ASSERT_PIN_BOOLEAN(20, 0);
     SELFTEST_ASSERT_PIN_BOOLEAN(21, 1);
-    for (i = 0; i < 99; i++) Bridge_driver_QuickFrame();
+    for (i = 0; i < 99; i++) BridgeTestFrame();
     SELFTEST_ASSERT_PIN_BOOLEAN(21, 1);
-    Bridge_driver_QuickFrame();
+    BridgeTestFrame();
     SELFTEST_ASSERT_PIN_BOOLEAN(21, 0);
     CHANNEL_Set(10, 0, 0);
-    Bridge_driver_QuickFrame();
+    BridgeTestFrame();
     SELFTEST_ASSERT_PIN_BOOLEAN(20, 1);
     SELFTEST_ASSERT_PIN_BOOLEAN(21, 0);
     SELFTEST_ASSERT_PIN_BOOLEAN(22, 0);
@@ -161,15 +167,15 @@ void Test_Bridge() {
     CHANNEL_Set(0, 1, 0);
     DRV_StartDriver("Bridge");
     CMD_ExecuteCommand("BridgePulseLength 5", 0);
-    Bridge_driver_QuickFrame();
+    BridgeTestFrame();
     SELFTEST_ASSERT_PIN_BOOLEAN(5, 1);
     SELFTEST_ASSERT_PIN_BOOLEAN(22, 0);
     SELFTEST_ASSERT_PIN_BOOLEAN(20, 0);
     SELFTEST_ASSERT_PIN_BOOLEAN(3, 0);
-    for (i = 0; i < 5; i++) Bridge_driver_QuickFrame();
+    for (i = 0; i < 5; i++) BridgeTestFrame();
     SELFTEST_ASSERT_PIN_BOOLEAN(5, 0);
     CHANNEL_Set(0, 0, 0);
-    Bridge_driver_QuickFrame();
+    BridgeTestFrame();
     // The released driver selects REV pins by GPIO order.
     SELFTEST_ASSERT_PIN_BOOLEAN(3, 1);
     SELFTEST_ASSERT_PIN_BOOLEAN(22, 0);
@@ -179,7 +185,7 @@ void Test_Bridge() {
     PIN_SetPinRoleForPinIndex(22, IOR_AlwaysLow);
     CHANNEL_Set(0, 1, 0);
     DRV_StartDriver("Bridge");
-    Bridge_driver_QuickFrame();
+    BridgeTestFrame();
     SELFTEST_ASSERT_PIN_BOOLEAN(5, 0);
     SELFTEST_ASSERT_PIN_BOOLEAN(3, 0);
     DRV_StopDriver("Bridge");
@@ -195,7 +201,7 @@ void Test_Bridge() {
     PIN_SetPinRoleForPinIndex(8, IOR_BridgeReverse);
     CHANNEL_Set(0, 1, 0);
     DRV_StartDriver("Bridge");
-    Bridge_driver_QuickFrame();
+    BridgeTestFrame();
     SELFTEST_ASSERT_PIN_BOOLEAN(5, 1);
     SELFTEST_ASSERT_PIN_BOOLEAN(6, 1);
     SELFTEST_ASSERT_PIN_BOOLEAN(7, 0);
@@ -210,20 +216,20 @@ void Test_Bridge() {
     CHANNEL_Set(0, 1, 0);
     Bridge_driver_TestFailNextAllocation();
     DRV_StartDriver("Bridge");
-    Bridge_driver_QuickFrame();
+    BridgeTestFrame();
     SELFTEST_ASSERT_PIN_BOOLEAN(10, 0);
     SELFTEST_ASSERT_PIN_BOOLEAN(11, 0);
     DRV_StopDriver("Bridge");
     g_cfg.pins.channels[10] = CHANNEL_MAX;
     DRV_StartDriver("Bridge");
-    Bridge_driver_QuickFrame();
+    BridgeTestFrame();
     SELFTEST_ASSERT_PIN_BOOLEAN(10, 0);
     SELFTEST_ASSERT_PIN_BOOLEAN(11, 0);
     DRV_StopDriver("Bridge");
     g_cfg.pins.channels[10] = 0;
     for (i = 0; i < 3; i++) {
         DRV_StartDriver("Bridge");
-        Bridge_driver_QuickFrame();
+        BridgeTestFrame();
         SELFTEST_ASSERT_PIN_BOOLEAN(10, 1);
         DRV_StopDriver("Bridge");
         SELFTEST_ASSERT_PIN_BOOLEAN(10, 0);
@@ -242,24 +248,24 @@ void Test_Bridge() {
     PIN_SetPinRoleForPinIndex(8, IOR_BridgeReverse);
     CMD_ExecuteCommand("BridgeStartup 5 1 1", 0);
     DRV_StartDriver("Bridge");
-    Bridge_driver_QuickFrame();
+    BridgeTestFrame();
     SELFTEST_ASSERT_PIN_BOOLEAN(7, 1);
     SELFTEST_ASSERT_PIN_BOOLEAN(8, 0);
     CHANNEL_Set(1, 1, 0);
     CHANNEL_Set(2, 1, 0);
     CMD_ExecuteCommand("BridgePulseLength 10", 0);
-    for (i = 0; i < 5; i++) Bridge_driver_QuickFrame();
+    for (i = 0; i < 5; i++) BridgeTestFrame();
     SELFTEST_ASSERT_PIN_BOOLEAN(7, 0);
     SELFTEST_ASSERT_PIN_BOOLEAN(6, 0);
-    Bridge_driver_QuickFrame();
+    BridgeTestFrame();
     SELFTEST_ASSERT_PIN_BOOLEAN(5, 0);
     SELFTEST_ASSERT_PIN_BOOLEAN(6, 1);
     SELFTEST_ASSERT_PIN_BOOLEAN(8, 0);
-    for (i = 0; i < 9; i++) Bridge_driver_QuickFrame();
+    for (i = 0; i < 9; i++) BridgeTestFrame();
     SELFTEST_ASSERT_PIN_BOOLEAN(6, 1);
-    Bridge_driver_QuickFrame();
+    BridgeTestFrame();
     SELFTEST_ASSERT_PIN_BOOLEAN(6, 0);
-    Bridge_driver_QuickFrame();
+    BridgeTestFrame();
     SELFTEST_ASSERT_PIN_BOOLEAN(5, 1);
     PIN_SetPinChannelForPinIndex(5, 3);
     SELFTEST_ASSERT(!DRV_IsRunning("Bridge"));
@@ -267,43 +273,46 @@ void Test_Bridge() {
     CMD_ExecuteCommand("BridgeStartup 5 1 1", 0);
     DRV_StartDriver("Bridge");
     SELFTEST_ASSERT(!DRV_IsRunning("Bridge"));
+    CMD_ExecuteCommand("BridgeStartup 5 1 1", 0);
     PIN_SetPinChannelForPinIndex(5, 1);
     CHANNEL_Set(1, 0, 0);
     CHANNEL_Set(2, 0, 0);
     CMD_ExecuteCommand("BridgeStartup 5 1x 1", 0);
     DRV_StartDriver("Bridge");
-    Bridge_driver_QuickFrame();
+    BridgeTestFrame();
     SELFTEST_ASSERT_PIN_BOOLEAN(7, 0);
     SELFTEST_ASSERT_PIN_BOOLEAN(8, 0);
     CHANNEL_Set(1, 1, 0);
     CHANNEL_Set(2, 1, 0);
-    Bridge_driver_QuickFrame();
+    BridgeTestFrame();
     SELFTEST_ASSERT_PIN_BOOLEAN(5, 1);
     SELFTEST_ASSERT_PIN_BOOLEAN(6, 1);
     {
-        extern int g_simulatedTimeNow;
-        int saved = g_simulatedTimeNow;
-        g_simulatedTimeNow += 149;
+        // Catch-up callbacks must never consume a pulse.
+        for (i = 0; i < 200; ++i) Bridge_driver_QuickFrame();
+        g_simulatedTimeNow += 124;
         Bridge_CheckDeadline();
         SELFTEST_ASSERT_PIN_BOOLEAN(5, 1);
         g_simulatedTimeNow++;
         Bridge_CheckDeadline();
         SELFTEST_ASSERT_PIN_BOOLEAN(5, 0);
         SELFTEST_ASSERT_PIN_BOOLEAN(6, 0);
-        g_simulatedTimeNow = saved;
+        CHANNEL_Set(1, 0, 0);
+        Bridge_driver_QuickFrame();
+        SELFTEST_ASSERT_PIN_BOOLEAN(7, 0);
     }
     CHANNEL_Set(1, 0, 0);
-    Bridge_driver_QuickFrame();
+    BridgeTestFrame();
     SELFTEST_ASSERT_PIN_BOOLEAN(7, 1);
     PIN_SetPinRoleForPinIndex(5, IOR_AlwaysHigh);
     SELFTEST_ASSERT(!DRV_IsRunning("Bridge"));
     SELFTEST_ASSERT_PIN_BOOLEAN(7, 0);
-    Bridge_driver_QuickFrame();
+    BridgeTestFrame();
     SELFTEST_ASSERT_PIN_BOOLEAN(5, 1);
 
     PIN_SetPinRoleForPinIndex(5, IOR_BridgeForward);
     DRV_StartDriver("Bridge");
-    Bridge_driver_QuickFrame();
+    BridgeTestFrame();
     SELFTEST_ASSERT_PIN_BOOLEAN(6, 1);
     CFG_ClearIO();
     SELFTEST_ASSERT(!DRV_IsRunning("Bridge"));

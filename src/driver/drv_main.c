@@ -1877,12 +1877,16 @@ void DRV_StartDriver(const char* name) {
 					g_drivers[i].initFunc();
 				}
 #if ENABLE_DRIVER_BRIDGE && !defined(OBK_DISABLE_ALL_DRIVERS)
-				if (g_drivers[i].initFunc == Bridge_driver_Init && !Bridge_Ready()) {
-					DRV_Mutex_Free();
-					return;
-				}
+				if (g_drivers[i].initFunc == Bridge_driver_Init) {
+					if (!Bridge_Activate(&g_drivers[i].bLoaded)) {
+						DRV_Mutex_Free();
+						return;
+					}
+				} else
 #endif
-				g_drivers[i].bLoaded = true;
+				{
+					g_drivers[i].bLoaded = true;
+				}
 				addLogAdv(LOG_INFO, LOG_FEATURE_MAIN, "Started %s.", name);
 				bStarted = 1;
 				break;
