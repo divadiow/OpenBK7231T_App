@@ -678,6 +678,12 @@ static void Test_DeviceGroups_Reconfigure(void) {
 }
 
 void DGR_RunRetryForTest(uint32_t deadline, uint32_t now);
+static int DGR_TestPacketSequence(int packet, const char *name) {
+	int offset = strlen(TASMOTA_DEVICEGROUPS_HEADER) + strlen(name) + 1;
+	return DGR_GetPendingPacketByteForTest(packet, offset)
+		+ 256 * DGR_GetPendingPacketByteForTest(packet, offset + 1);
+}
+
 static void DGR_TestRetryState(void) {
 	byte ack[64];
 	int len;
@@ -693,7 +699,7 @@ static void DGR_TestRetryState(void) {
 	DGR_RunRetryForTest(0, 0);
 	SELFTEST_ASSERT(DGR_GetPendingPacketCountForTest() == 1);
 	CMD_ExecuteCommand("DGR_SendPower retry 0 1", 0);
-	len = DGR_Quick_FormatACK(ack, sizeof(ack), "retry", 3);
+	len = DGR_Quick_FormatACK(ack, sizeof(ack), "retry", DGR_TestPacketSequence(1, "retry"));
 	DGR_ProcessIncomingPacket((char *)ack, len);
 	DGR_RunRetryForTest(1, 45001);
 	SELFTEST_ASSERT(DGR_GetMemberCountForTest() == 1);
@@ -703,6 +709,49 @@ static void DGR_TestRetryState(void) {
 void DGR_SetDiscoveringForTest(bool discovering);
 void DGR_RunRepliesForTest(uint32_t elapsed);
 bool DGR_FirstPacketTargetsForTest(const char *ip);
+
+static void Test_DeviceGroups_RelayRetry(void) {
+	byte packet[MAX_DGR_PACKET];
+	int len, pass, sequence, previous = 0;
+	const char *name = "restart";
+	const char *peer = "192.168.0.115";
+	SIM_ClearOBK(0);
+	CFG_DeviceGroups_SetName(name);
+	CFG_DeviceGroups_SetRecvFlags(DGR_SHARE_POWER);
+	CFG_DeviceGroups_SetSendFlags(DGR_SHARE_POWER);
+	for (pass = 0; pass < 2; pass++) {
+		CMD_ExecuteCommand("startDriver DGR", 0);
+		CMD_ExecuteCommand("DevGroupTie 1", 0);
+		DGR_SetDiscoveringForTest(false);
+		DGR_FlushSendQueue();
+		DGR_SpoofNextDGRPacketSource(peer);
+		len = DGR_Quick_FormatACK(packet, sizeof(packet), name, 0);
+		DGR_ProcessIncomingPacket((char *)packet, len);
+		CHANNEL_Set(1, 1, 0);
+		SELFTEST_ASSERT(DGR_GetPendingPacketCountForTest() == 1);
+		sequence = DGR_TestPacketSequence(0, name);
+		SELFTEST_ASSERT(sequence > 0 && (!pass || DGR_IsSequenceNewerForTest(sequence, previous)));
+		previous = sequence;
+		DGR_FlushSendQueue();
+
+		// The missing peer still needs ON until a different sender changes it.
+		DGR_SpoofNextDGRPacketSource("192.168.0.116");
+		len = DGR_Quick_FormatPowerState(packet, sizeof(packet), name, 10, 0, 1, 1);
+		DGR_ProcessIncomingPacket((char *)packet, len);
+		DGR_FlushSendQueue();
+		DGR_RunRetryForTest(3000, 3000);
+		SELFTEST_ASSERT(DGR_FirstPacketTargetsForTest(peer));
+		SELFTEST_ASSERT(DGR_TestPacketSequence(0, name) == sequence);
+		DGR_FlushSendQueue();
+		len = DGR_Quick_FormatPowerState(packet, sizeof(packet), name, 11, 0, 0, 1);
+		DGR_ProcessIncomingPacket((char *)packet, len);
+		SELFTEST_ASSERT_CHANNEL(1, 0);
+		DGR_FlushSendQueue();
+		DGR_RunRetryForTest(6200, 6200);
+		SELFTEST_ASSERT(DGR_GetPendingPacketCountForTest() == 0);
+		CMD_ExecuteCommand("stopDriver DGR", 0);
+	}
+}
 
 static void Test_DeviceGroups_DiscoveryCollision(void) {
 	byte packet[MAX_DGR_PACKET];
@@ -875,6 +924,7 @@ static void Test_DeviceGroups_DiscoveryCollision(void) {
 void Test_DeviceGroups() {
 	Test_DeviceGroups_DiscoveryCollision();
 	DGR_TestRetryState();
+	Test_DeviceGroups_RelayRetry();
 	Test_DeviceGroups_Reconfigure();
 	Test_DeviceGroups_StringBounds();
 	Test_DeviceGroups_TruncatedItems();

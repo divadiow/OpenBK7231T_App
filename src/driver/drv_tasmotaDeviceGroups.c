@@ -35,7 +35,7 @@ typedef struct dgrMember_s {
 } dgrMember_t;
 
 typedef struct dgrRuntime_s {
-	uint16_t send_seq;
+	int reliable_power;
 	bool status_pending;
 	bool discovery_synced;
 	uint32_t discovery_power_source;
@@ -66,7 +66,9 @@ static dgrRuntime_t *g_dgr_groups[CFG_DEVICE_GROUP_MAX];
 static dgrRuntime_t *g_dgr_current;
 static int g_dgr_current_index = 0;
 
-#define g_dgr_send_seq (g_dgr_current->send_seq)
+// Peers can retain their last received sequence across a local driver restart.
+static uint16_t g_dgr_sequences[CFG_DEVICE_GROUP_MAX];
+#define g_dgr_send_seq (g_dgr_sequences[g_dgr_current_index])
 #define g_dgr_next_announcement_time (g_dgr_current->next_announcement_time)
 #define g_dgr_initial_discovery_remaining (g_dgr_current->initial_discovery_remaining)
 #define g_dgr_next_discovery_time (g_dgr_current->next_discovery_time)
@@ -150,7 +152,7 @@ static bool DGR_SelectGroup(int index) {
 		if (!runtime) return false;
 #endif
 		memset(runtime, 0, sizeof(*runtime));
-		runtime->send_seq = 1;
+		if (!g_dgr_sequences[index]) g_dgr_sequences[index] = 1;
 		runtime->last_full_status_sequence = 0xFFFF;
 		runtime->ack_check_interval = DGR_ACK_INITIAL_INTERVAL;
 		g_dgr_groups[index] = runtime;
@@ -299,7 +301,7 @@ void DGR_AddToUnicastSendQueue(byte *data, int len, uint32_t target_ip) {
 	DGR_AddToSendQueueInternal(data, len, target_ip);
 }
 
-static void DGR_RecordReliableMessage(byte *data, int len, uint16_t sequence) {
+static void DGR_RecordReliableMessage(byte *data, int len, uint16_t sequence, int relayPower) {
 	uint32_t now;
 	if (len <= 0 || len > MAX_DGR_PACKET) {
 		return;
@@ -307,6 +309,7 @@ static void DGR_RecordReliableMessage(byte *data, int len, uint16_t sequence) {
 	memcpy(g_dgr_reliable_message, data, len);
 	g_dgr_reliable_message_length = len;
 	g_dgr_reliable_sequence = sequence;
+	g_dgr_current->reliable_power = relayPower;
 	g_dgr_ack_check_interval = DGR_ACK_INITIAL_INTERVAL;
 	now = DGR_TicksToMilliseconds(xTaskGetTickCount());
 	g_dgr_next_ack_check_time = now + g_dgr_ack_check_interval;
@@ -470,14 +473,14 @@ static bool DGR_BeginSend(const char *groupName, bool automatic) {
 	return false;
 }
 
-static void DGR_FinishSend(byte *message, int len, const char *groupName, bool automatic) {
+static void DGR_FinishSend(byte *message, int len, const char *groupName, bool automatic, int relayPower) {
 	// Only automatic updates describe local state. Explicit DGR_Send* values
 	// can differ from it and must never be replaced by a local status packet.
 	// For relay-only groups a power update already contains the whole state.
 	if (automatic && g_dgr_reliable_message_length && !DGR_IsRelayGroup()) {
 		DGR_SendFullStatus(groupName, 0);
 	} else if (DGR_AddToSendQueueInternal(message, len, 0)) {
-		if (automatic) DGR_RecordReliableMessage(message, len, g_dgr_send_seq);
+		if (automatic) DGR_RecordReliableMessage(message, len, g_dgr_send_seq, relayPower);
 		if (++g_dgr_send_seq == 0) g_dgr_send_seq = 1;
 	} else if (automatic) {
 		g_dgr_current->status_pending = true;
@@ -511,7 +514,7 @@ static void DRV_DGR_Send_Power(const char *groupName, int channelValues, int num
 	if (!DGR_BeginSend(groupName, automatic)) return;
 	if (automatic && DGR_IsRelayGroup()) DGR_RecordPowerSource(DGR_LOCAL_POWER);
 	len = DGR_Quick_FormatPowerState(message,sizeof(message),groupName,g_dgr_send_seq, 0,channelValues, numChannels);
-	DGR_FinishSend(message, len, groupName, automatic);
+	DGR_FinishSend(message, len, groupName, automatic, DGR_IsRelayGroup() ? channelValues : -1);
 }
 
 static void DRV_DGR_Send_Brightness(const char *groupName, byte brightness, bool automatic) {
@@ -519,7 +522,7 @@ static void DRV_DGR_Send_Brightness(const char *groupName, byte brightness, bool
 	byte message[64];
 	if (!DGR_BeginSend(groupName, automatic)) return;
 	len = DGR_Quick_FormatBrightness(message,sizeof(message),groupName,g_dgr_send_seq, 0, brightness);
-	DGR_FinishSend(message, len, groupName, automatic);
+	DGR_FinishSend(message, len, groupName, automatic, -1);
 }
 
 static void DRV_DGR_Send_RGBCW(const char *groupName, byte *rgbcw, bool automatic) {
@@ -527,7 +530,7 @@ static void DRV_DGR_Send_RGBCW(const char *groupName, byte *rgbcw, bool automati
 	byte message[64];
 	if (!DGR_BeginSend(groupName, automatic)) return;
 	len = DGR_Quick_FormatRGBCW(message,sizeof(message),groupName,g_dgr_send_seq, 0, rgbcw[0],rgbcw[1],rgbcw[2],rgbcw[3],rgbcw[4]);
-	DGR_FinishSend(message, len, groupName, automatic);
+	DGR_FinishSend(message, len, groupName, automatic, -1);
 }
 
 static void DRV_DGR_Send_FixedColor(const char *groupName, int colorIndex) {
@@ -535,7 +538,7 @@ static void DRV_DGR_Send_FixedColor(const char *groupName, int colorIndex) {
 	byte message[64];
 	if (!DGR_BeginSend(groupName, false)) return;
 	len = DGR_Quick_FormatFixedColor(message, sizeof(message), groupName, g_dgr_send_seq, 0, colorIndex);
-	DGR_FinishSend(message, len, groupName, false);
+	DGR_FinishSend(message, len, groupName, false, -1);
 }
 
 // Send announcement message (heartbeat)
@@ -956,7 +959,8 @@ static void DGR_SendFullStatus(const char *groupName, uint32_t target) {
 	}
 	if (!target) {
 		g_dgr_current->status_pending = false;
-		DGR_RecordReliableMessage(message, len, g_dgr_send_seq);
+		DGR_RecordReliableMessage(message, len, g_dgr_send_seq,
+			DGR_IsRelayGroup() && (shareFlags & ~g_dgr_no_status_share & DGR_SHARE_POWER) ? relayStates : -1);
 	}
 	g_dgr_last_full_status_sequence = g_dgr_send_seq;
 	if (++g_dgr_send_seq == 0) g_dgr_send_seq = 1;
@@ -1056,6 +1060,17 @@ static void DGR_RunReliability(uint32_t now) {
 
 	if (!g_dgr_reliable_message_length || !DGR_TimeReached(now, g_dgr_next_ack_check_time)) {
 		return;
+	}
+	// Another peer may have switched the relay while this update awaited ACKs.
+	// Explicit commands and light updates (-1) need not match the relay state.
+	if (g_dgr_current->reliable_power >= 0) {
+		int tie = CFG_DeviceGroups_GetTie(g_dgr_current_index);
+		int count;
+		int power = tie ? !!CHANNEL_Get(DGR_FirstRelayChannel() + tie - 1) : DGR_GetRelayState(&count);
+		if (power != g_dgr_current->reliable_power) {
+			g_dgr_reliable_message_length = 0;
+			return;
+		}
 	}
 	if (DGR_TimeReached(now, g_dgr_member_timeout_time)) {
 		for (i = 0; i < g_curDGRMembers; i++) {
@@ -1247,6 +1262,37 @@ static void DRV_DGR_RunQuickTickLocked() {
 	if(g_dgr_socket_receive < 0 || g_dgr_socket_send < 0) {
 		return ;
 	}
+	// Flush local changes, then consume queued switches before sampling replies or retries.
+	DGR_FlushSendQueue();
+	// NOTE: 'addr' is global, and used in callbacks to determine the member.
+	for (i = 0; i < 10; i++) {
+		addrlen = sizeof(addr);
+		nbytes = recvfrom(
+			g_dgr_socket_receive,
+			msgbuf,
+			sizeof(msgbuf),
+			0,
+			(struct sockaddr *) &addr,
+			&addrlen
+		);
+		if (nbytes <= 0) {
+			break;
+		}
+
+		if (g_mySockAddr.sin_addr.s_addr == addr.sin_addr.s_addr) {
+			continue;
+		}
+
+		g_dgr_stat_received++;
+
+		// IMPORTANT: do not call inet_ntoa if log level is not extradebug...
+		if (g_loglevel >= LOG_EXTRADEBUG) {
+			addLogAdv(LOG_EXTRADEBUG, LOG_FEATURE_DGR, "Received %i bytes from %s", nbytes, inet_ntoa(((struct sockaddr_in *)&addr)->sin_addr));
+		}
+
+		DGR_ProcessIncomingPacketLocked(msgbuf, nbytes);
+	}
+	if (i) DGR_FlushSendQueue();
 	{
 		uint32_t now = DGR_TicksToMilliseconds(xTaskGetTickCount());
 		int groupIndex;
@@ -1263,37 +1309,7 @@ static void DRV_DGR_RunQuickTickLocked() {
 			DGR_RunReplies(now);
 		}
 	}
-    // send pending
 	DGR_FlushSendQueue();
-	
-	// NOTE: 'addr' is global, and used in callbacks to determine the member.
-	for (i = 0; i < 10; i++) {
-		addrlen = sizeof(addr);
-		nbytes = recvfrom(
-			g_dgr_socket_receive,
-			msgbuf,
-			sizeof(msgbuf),
-			0,
-			(struct sockaddr *) &addr,
-			&addrlen
-		);
-		if (nbytes <= 0) {
-			return;
-		}
-
-		if (g_mySockAddr.sin_addr.s_addr == addr.sin_addr.s_addr) {
-			continue;
-		}
-
-		g_dgr_stat_received++;
-
-		// IMPORTANT: do not call inet_ntoa if log level is not extradebug...
-		if (g_loglevel >= LOG_EXTRADEBUG) {
-			addLogAdv(LOG_EXTRADEBUG, LOG_FEATURE_DGR, "Received %i bytes from %s", nbytes, inet_ntoa(((struct sockaddr_in *)&addr)->sin_addr));
-		}
-
-		DGR_ProcessIncomingPacketLocked(msgbuf, nbytes);
-	}
 }
 
 void DRV_DGR_RunQuickTick() {
@@ -1572,7 +1588,7 @@ static commandResult_t CMD_DGR_DevGroupSendLocked(const void *context, const cha
 	len = DGR_Quick_FormatCommand(message, sizeof(message), groupName, g_dgr_send_seq, groupIndex, args);
 	if (len <= 0) return CMD_RES_BAD_ARGUMENT;
 	if (!DGR_AddToSendQueueInternal(message, len, 0)) return CMD_RES_ERROR;
-	DGR_RecordReliableMessage(message, len, g_dgr_send_seq);
+	DGR_RecordReliableMessage(message, len, g_dgr_send_seq, -1);
 	g_dgr_send_seq++;
 	if (!g_dgr_send_seq) g_dgr_send_seq = 1;
 
