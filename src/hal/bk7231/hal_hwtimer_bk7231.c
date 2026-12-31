@@ -4,80 +4,74 @@
 
 #include "../../new_common.h"
 #include "bk_timer_pub.h"
-#include "../../logging/logging.h"
 
-#define FIRST_TIMER BKTIMER0
-#define MAX_TIMER (BKTIMER_COUNT - 1)
-
-#if PLATFORM_BEKEN_NEW
-// timer 4 for task watchdog, timer 1 is in beken378/func/rf_use/arbitrate.h bluetooth?
-static const uint16_t g_excluded_timers = /*(1 << BKTIMER1) | */ (1 << BKTIMER2) | (1 << BKTIMER3) | (1 << BKTIMER4);
-#else
-static const uint16_t g_excluded_timers = (1 << BKTIMER2) | (1 << BKTIMER3);
-#endif
+// CMD_TIMER_INIT_PARAM_US only supports the 26 MHz bank (0..2).
+// Timer 2 is reserved for SPI DMA. Never borrow the RTOS/watchdog bank.
+#define MAX_TIMER BKTIMER1
 
 static HWTimerCB timerHandlers[MAX_TIMER + 1];
 static void* timerArguments[MAX_TIMER + 1];
-static uint16_t g_used_timers = 0b0;
+
 static void BK_ISR_CB(UINT8 t)
 {
-	if(t >= FIRST_TIMER && t <= MAX_TIMER && timerHandlers[t]) timerHandlers[t](timerArguments[t]);
+	if(t <= MAX_TIMER && timerHandlers[t]) timerHandlers[t](timerArguments[t]);
+}
+
+int HAL_BKTimerStartChecked(int8_t timer)
+{
+	UINT32 ch = timer;
+	if(timer < 0 || timer > MAX_TIMER || !timerHandlers[timer]) return 0;
+	return sddev_control((char*)TIMER_DEV_NAME, CMD_TIMER_UNIT_ENABLE, &ch) == BK_TIMER_SUCCESS;
 }
 
 int8_t HAL_RequestHWTimer(float requestPeriodUs, float* realPeriodUs, HWTimerCB callback, void* arg)
 {
-	if(realPeriodUs) *realPeriodUs = requestPeriodUs;
-	if(callback == NULL) return -1;
-	uint8_t freetimer;
-	for(freetimer = FIRST_TIMER; freetimer <= MAX_TIMER; freetimer++)
-		if(((g_used_timers >> freetimer) & 1U) == 0 && ((g_excluded_timers >> freetimer) & 1U) == 0) break;
-	if(freetimer > MAX_TIMER)
-		return -1;
-
-	timerHandlers[freetimer] = callback;
-	timerArguments[freetimer] = arg;
-
-	timer_param_t params = {
-		(unsigned char)freetimer,
-		(unsigned char)1, // div
-		(UINT32)requestPeriodUs, // us
-		BK_ISR_CB
-	};
-	if(arg == NULL)
+	int8_t t;
+	timer_param_t params = { 0, 1, (UINT32)requestPeriodUs, BK_ISR_CB };
+	if(!callback) return -1;
+	taskENTER_CRITICAL();
+	for(t = 0; t <= MAX_TIMER; t++)
+		if(!timerHandlers[t]) break;
+	if(t > MAX_TIMER)
+		t = -1;
+	else
 	{
-		params.t_Int_Handler = (TFUNC)callback;
+		timerArguments[t] = arg;
+		timerHandlers[t] = callback;
+		params.channel = t;
+		// Initialisation itself enables the unit. Publish the callback before it.
+		if(sddev_control((char*)TIMER_DEV_NAME, CMD_TIMER_INIT_PARAM_US, &params) != BK_TIMER_SUCCESS ||
+			!HAL_BKTimerStartChecked(t))
+		{
+			HAL_HWTimerDeinit(t);
+			t = -1;
+		}
 	}
-	UINT32 res = sddev_control((char*)TIMER_DEV_NAME, -1, NULL);
-	if(res != 1)
-	{
-		return -1;
-	}
-	g_used_timers |= 1 << freetimer;
-	sddev_control((char*)TIMER_DEV_NAME, CMD_TIMER_INIT_PARAM_US, &params);
-	UINT32 ch = freetimer;
-	sddev_control((char*)TIMER_DEV_NAME, CMD_TIMER_UNIT_ENABLE, &ch);
-
-	return freetimer;
+	taskEXIT_CRITICAL();
+	if(t >= 0 && realPeriodUs) *realPeriodUs = requestPeriodUs;
+	return t;
 }
 
 void HAL_HWTimerStart(int8_t timer)
 {
-	if(timer < FIRST_TIMER || timer > MAX_TIMER || (g_excluded_timers >> timer) & 1U) return;
-	UINT32 ch = timer;
-	sddev_control((char*)TIMER_DEV_NAME, CMD_TIMER_UNIT_ENABLE, &ch);
+	HAL_BKTimerStartChecked(timer);
 }
 
 void HAL_HWTimerStop(int8_t timer)
 {
-	if(timer < FIRST_TIMER || timer > MAX_TIMER || (g_excluded_timers >> timer) & 1U) return;
 	UINT32 ch = timer;
+	if(timer < 0 || timer > MAX_TIMER || !timerHandlers[timer]) return;
 	sddev_control((char*)TIMER_DEV_NAME, CMD_TIMER_UNIT_DISABLE, &ch);
 }
 
 void HAL_HWTimerDeinit(int8_t timer)
 {
-	if(timer < FIRST_TIMER || timer > MAX_TIMER || (g_excluded_timers >> timer) & 1U) return;
-	g_used_timers &= ~(1 << timer);
+	if(timer < 0 || timer > MAX_TIMER) return;
+	taskENTER_CRITICAL();
+	HAL_HWTimerStop(timer);
+	timerHandlers[timer] = NULL;
+	timerArguments[timer] = NULL;
+	taskEXIT_CRITICAL();
 }
 
 #endif
