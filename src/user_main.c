@@ -257,7 +257,7 @@ void extended_app_waiting_for_launch2(void) {
 #endif
 
 
-#if PLATFORM_ESPIDF || PLATFORM_REALTEK_NEW || PLATFORM_BL_NEW  || PLATFORM_RDA5981_ALT
+#if PLATFORM_ESPIDF || PLATFORM_REALTEK_NEW || PLATFORM_BL_NEW
 
 int LWIP_GetMaxSockets() {
 	return 0;

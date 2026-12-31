@@ -11,6 +11,7 @@
 #include "rda5981_sys_data.h"
 #include "lwip/dns.h"
 #include "lwip/tcpip.h"
+#include "lwip/priv/sockets_priv.h"
 bool g_bOpenAccessPointMode = 0;
 static void (*g_wifiStatusCallback)(int code);
 extern uint8_t macaddr[6];
@@ -19,6 +20,25 @@ static char g_ipStr[16] = "unknown";
 static char g_gwStr[16] = "unknown";
 static char g_maskStr[16] = "unknown";
 static char g_dnsStr[16] = "unknown";
+
+int LWIP_GetMaxSockets(void)
+{
+	return NUM_SOCKETS;
+}
+
+int LWIP_GetActiveSockets(void)
+{
+	int count = 0;
+	SYS_ARCH_DECL_PROTECT(level);
+	// Use the same protection as lwIP's socket allocation and close paths.
+	SYS_ARCH_PROTECT(level);
+	for (int i = 0; i < NUM_SOCKETS; ++i) {
+		if (lwip_socket_dbg_get_socket(LWIP_SOCKET_OFFSET + i)->conn)
+			++count;
+	}
+	SYS_ARCH_UNPROTECT(level);
+	return count;
+}
 
 const char* HAL_GetMyIPString()
 {
