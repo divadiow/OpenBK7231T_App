@@ -908,6 +908,11 @@ OpenTXW81X: prebuild_OpenTXW81X
 	cp sdk/OpenTXW81X/project/APP_compress.bin output/$(APP_VERSION)/OpenTXW81X_$(APP_VERSION)_ota.img
 	
 # Both RDA targets use the same serial bootloader and LZMA OTA layout.
+# Ali bootloader limits the compressed payload, excluding the 36-byte header.
+define check_rda_ota
+	@test "$$(wc -c < $(1))" -le $$((0x5D000 + 36)) || { echo "$(1) exceeds RDA5981 bootloader OTA limit"; exit 1; }
+endef
+
 .PHONY: OpenRDA5981_ALT
 OpenRDA5981_ALT: prebuild_OpenRDA5981_ALT
 	$(MAKE) -C $(RDA_ALT_SDK) APP_VERSION=$(APP_VERSION) OBK_VARIANT=$(OBK_VARIANT) -j $(shell nproc)
@@ -917,7 +922,7 @@ OpenRDA5981_ALT: prebuild_OpenRDA5981_ALT
 	cat $(RDA_ALT_SDK)/ota_lzma/bootloader.bin $(RDA_ALT_SDK)/bin/app_fwpacked.bin > output/$(APP_VERSION)/OpenRDA5981_ALT_$(APP_VERSION).bin
 	$(RDA_ALT_SDK)/ota_lzma/xz --format=lzma -A -z -k -v -c $(RDA_ALT_SDK)/bin/app.bin > $(RDA_ALT_SDK)/bin/app.bin.lzma
 	python3 $(RDA_ALT_SDK)/ota_lzma/ota_pack_image_lzma.py $(RDA_ALT_SDK)/bin/app.bin $(RDA_ALT_SDK)/bin/app.bin.lzma output/$(APP_VERSION)/OpenRDA5981_ALT_$(APP_VERSION)_ota.img $(APP_VERSION)
-	@test "$$(wc -c < output/$(APP_VERSION)/OpenRDA5981_ALT_$(APP_VERSION)_ota.img)" -le $$((0xF4000 - 0x95000))
+	$(call check_rda_ota,output/$(APP_VERSION)/OpenRDA5981_ALT_$(APP_VERSION)_ota.img)
 
 .PHONY: OpenRDA5981
 OpenRDA5981: prebuild_OpenRDA5981
@@ -930,6 +935,7 @@ OpenRDA5981: prebuild_OpenRDA5981
 	#./sdk/OpenRDA5981/ota_lzma/imgpkt e sdk/OpenRDA5981/.build/OpenBeken.bin sdk/OpenRDA5981/.build/OpenBeken.bin.lzma
 	./sdk/OpenRDA5981/ota_lzma/xz --format=lzma -A -z -k -v -c sdk/OpenRDA5981/.build/OpenBeken.bin > sdk/OpenRDA5981/.build/OpenBeken.bin.lzma
 	python3 sdk/OpenRDA5981/ota_lzma/ota_pack_image_lzma.py sdk/OpenRDA5981/.build/OpenBeken.bin sdk/OpenRDA5981/.build/OpenBeken.bin.lzma output/$(APP_VERSION)/OpenRDA5981_$(APP_VERSION)_ota.img $(APP_VERSION)
+	$(call check_rda_ota,output/$(APP_VERSION)/OpenRDA5981_$(APP_VERSION)_ota.img)
 
 .PHONY: OpenBL616
 OpenBL616: prebuild_OpenBL616

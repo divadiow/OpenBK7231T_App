@@ -16,6 +16,8 @@
 
 #define OTA_START (RDA_OTA_ADDRESS - 0x18000000U)
 #define OTA_HEADER_SIZE 36U
+// Ali bootloader compares the compressed length at offset 32 against this limit.
+#define OTA_MAX_PAYLOAD 0x5D000U
 #define PAGE_SIZE 256U
 
 // Read exactly one page, including any bytes received with the HTTP header.
@@ -46,7 +48,8 @@ static int stageImage(http_request_t *request)
 {
 	uint32_t first[PAGE_SIZE / 4], page[PAGE_SIZE / 4];
 	unsigned int size = request->contentLength;
-	if (size < PAGE_SIZE || size > EF_START_ADDR - OTA_START ||
+	if (size < PAGE_SIZE || size > OTA_HEADER_SIZE + OTA_MAX_PAYLOAD ||
+		size > EF_START_ADDR - OTA_START ||
 		(unsigned int)request->bodylen > size)
 		return 400;
 	if (readPage(request, 0, (char *)first, PAGE_SIZE)) return 400;
