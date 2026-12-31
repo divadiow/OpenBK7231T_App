@@ -8,6 +8,9 @@
 #if ENABLE_DRIVER_BRIDGE && !defined(OBK_DISABLE_ALL_DRIVERS)
 
 #include "../quicktick.h"
+#if PLATFORM_BEKEN
+#include "../hal/hal_hwtimer.h"
+#endif
 
 typedef struct {
     uint32_t deadline;
@@ -174,17 +177,16 @@ static uint32_t Bridge_Now(void)
 // Only GPIO writes and bounded state updates run in the critical section.
 // The worker never keeps a pointer after unlocking. Stop detaches the map
 // before freeing it, so a delayed wake cannot write a reassigned pin.
-static uint32_t Bridge_Service(void)
+static uint32_t Bridge_Service(uint32_t now, uint32_t stalled)
 {
     uint32_t wait = UINT32_MAX;
     int i;
-    BR_LOCK();
     for (i = 0; i < ch_count; ++i) {
         BRIDGE_CONTROL *b = &br_ctrl[i];
         int32_t left;
         if (!b->active && !b->cooling) continue;
-        left = (int32_t)(b->deadline - Bridge_Now());
-        if (left <= 0) {
+        left = (int32_t)(b->deadline - now);
+        if (left <= 0 || (b->active && stalled >= (uint32_t)left)) {
             if (b->cooling) {
                 b->cooling = false;
                 continue;
@@ -194,16 +196,15 @@ static uint32_t Bridge_Service(void)
             b->cooling = true;
             // Require one full scheduler tick low even at a tick boundary.
             left = 2;
-            b->deadline = Bridge_Now() + left;
+            b->deadline = now + left;
         }
         if ((uint32_t)left < wait) wait = left;
     }
-    BR_UNLOCK();
     return wait;
 }
 
 #ifdef WINDOWS
-void Bridge_CheckDeadline(void) { Bridge_Service(); }
+void Bridge_CheckDeadline(void) { Bridge_Service(Bridge_Now(), 0); }
 #define Bridge_Wake() ((void)0)
 #else
 static SemaphoreHandle_t wake;
@@ -216,7 +217,10 @@ static void Bridge_Worker(void *unused)
 {
     (void)unused;
     for (;;) {
-        uint32_t wait = Bridge_Service();
+        uint32_t wait;
+        BR_LOCK();
+        wait = Bridge_Service(Bridge_Now(), 0);
+        BR_UNLOCK();
         xSemaphoreTake(wake, wait == UINT32_MAX ? portMAX_DELAY : wait);
     }
 }
@@ -234,6 +238,43 @@ static bool Bridge_CreateWorker(void)
     wake = NULL;
     return false;
 }
+
+#if PLATFORM_BEKEN
+static int8_t timer_id = -1;
+static volatile bool timer_running;
+static volatile uint32_t last_tick, frozen_ticks;
+
+static void Bridge_Timer(void *arg)
+{
+    uint32_t now;
+    (void)arg;
+    if (!timer_running) return;
+    now = xTaskGetTickCountFromISR();
+    // Normally use the same deadline as the worker. During scheduler
+    // suspension the tick count freezes but timer interrupts continue.
+    // Allow two samples for phase jitter. Only expire active pulses,
+    // never the low interval before a reversal.
+    if (now != last_tick) {
+        last_tick = now;
+        frozen_ticks = 0;
+    } else {
+        ++frozen_ticks;
+    }
+    Bridge_Service(now, frozen_ticks > 2 ? frozen_ticks - 2 : 0);
+}
+
+static bool Bridge_CreateCutoff(void)
+{
+    // Once allocated the sleeping fallback persists across restarts.
+    if (wake) return true;
+    timer_id = HAL_RequestHWTimer(portTICK_PERIOD_MS * 1000, NULL, Bridge_Timer, NULL);
+    if (timer_id < 0) return Bridge_CreateWorker();
+    HAL_HWTimerStop(timer_id);
+    return true;
+}
+#else
+#define Bridge_CreateCutoff Bridge_CreateWorker
+#endif
 #endif
 
 void Bridge_driver_DeInit(void)
@@ -241,6 +282,13 @@ void Bridge_driver_DeInit(void)
     int i;
     BRIDGE_CONTROL *old;
     BR_LOCK();
+#if PLATFORM_BEKEN
+    timer_running = false;
+    if (timer_id >= 0) {
+        HAL_HWTimerDeinit(timer_id);
+        timer_id = -1;
+    }
+#endif
     old = br_ctrl;
     for (i = 0; i < ch_count; ++i) {
         HAL_PIN_SetOutputValue(old[i].forward, 0);
@@ -309,7 +357,7 @@ void Bridge_driver_Init(void)
     }
     if (n != count) goto discard;
 #ifndef WINDOWS
-    if (!Bridge_CreateWorker()) {
+    if (!Bridge_CreateCutoff()) {
         os_free(pairs);
         addLogAdv(LOG_ERROR, LOG_FEATURE_DRV, "Bridge cutoff unavailable");
         return;
@@ -352,6 +400,20 @@ static bool Bridge_StartPending(void)
         bool target = BR_READ(bridge_target[b->channel]);
         if (++index == ch_count) index = 0;
         if (b->active || b->cooling || (!b->sync && target == b->current)) continue;
+#if PLATFORM_BEKEN
+        // Arm before the first rising edge. A failed re-enable leaves the
+        // request pending for the fallback on the next quick tick.
+        if (!timer_running && timer_id >= 0) {
+            last_tick = Bridge_Now();
+            frozen_ticks = 0;
+            if (!HAL_BKTimerStartChecked(timer_id)) {
+                HAL_HWTimerDeinit(timer_id);
+                timer_id = -1;
+                return false;
+            }
+            timer_running = true;
+        }
+#endif
         b->sync = false;
         b->current = target;
         b->active = true;
@@ -369,12 +431,34 @@ static bool Bridge_StartPending(void)
 void Bridge_driver_QuickFrame(void)
 {
     bool started;
+#if PLATFORM_BEKEN
+    // A failed timer restart followed by allocation failure is latched
+    // until stop/start. Never retry task allocation every quick tick.
+    if (timer_id < 0 && !wake) return;
+#endif
 #ifdef WINDOWS
-    Bridge_Service();
+    Bridge_CheckDeadline();
 #endif
     BR_LOCK();
     started = Bridge_StartPending();
+#if PLATFORM_BEKEN
+    if (timer_running && !started) {
+        int i;
+        for (i = 0; i < ch_count; ++i)
+            if (br_ctrl[i].active || br_ctrl[i].cooling) break;
+        if (i == ch_count) {
+            timer_running = false;
+            HAL_HWTimerStop(timer_id);
+        }
+    }
+#endif
     BR_UNLOCK();
+#if PLATFORM_BEKEN
+    if (timer_id < 0 && !wake && !Bridge_CreateWorker()) {
+        addLogAdv(LOG_ERROR, LOG_FEATURE_DRV, "Bridge cutoff failed, restart Bridge");
+        return;
+    }
+#endif
     if (started) Bridge_Wake();
 }
 #endif
