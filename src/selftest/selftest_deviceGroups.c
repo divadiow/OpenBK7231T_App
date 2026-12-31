@@ -863,6 +863,12 @@ static void Test_DeviceGroups_DiscoveryCollision(void) {
 	SELFTEST_ASSERT_CHANNEL(1, 0);
 	SELFTEST_ASSERT(DGR_GetPendingPacketCountForTest() == 1);
 	SELFTEST_ASSERT(DGR_GetPendingPacketByteForTest(0, strlen(TASMOTA_DEVICEGROUPS_HEADER "join") + 3) == 0);
+	// A native peer can still multicast a FULL reply to our own RESET.
+	DGR_SpoofNextDGRPacketSource("192.168.0.116");
+	len = DGR_Quick_FormatFullStatus(packet, sizeof(packet), name, 21, false,
+		1, 1, DGR_SHARE_POWER, 0, 0, 0, NULL);
+	DGR_ProcessIncomingPacket((char *)packet, len);
+	SELFTEST_ASSERT_CHANNEL(1, 0);
 	CMD_ExecuteCommand("stopDriver DGR", 0);
 }
 

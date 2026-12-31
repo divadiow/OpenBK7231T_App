@@ -56,7 +56,7 @@ typedef struct dgrRuntime_s {
 	uint32_t member_timeout_time;
 	uint16_t ack_check_interval;
 	bool replies_pending;
-	bool peer_discovering;
+	bool awaiting_status;
 	int retry_member_cursor;
 	dgrMember_t members[MAX_DGR_MEMBERS];
 	int member_count;
@@ -443,6 +443,11 @@ static bool DGR_IsRelayGroup(void) {
 	return CFG_DeviceGroups_GetTie(g_dgr_current_index) || !DGR_HasLight();
 }
 
+static void DGR_ExpectStatus(uint32_t now) {
+	g_dgr_current->request_time = now;
+	g_dgr_current->awaiting_status = true;
+}
+
 static bool DGR_BeginSend(const char *groupName, bool automatic) {
 	int index;
 	if (g_inCmdProcessing || !DGR_BeginState()) return false;
@@ -454,6 +459,8 @@ static bool DGR_BeginSend(const char *groupName, bool automatic) {
 		if ((g_dgr_current->discovery_synced || g_dgr_initial_discovery_remaining < 10)
 			&& DGR_IsRelayGroup()) {
 			g_dgr_initial_discovery_remaining = 0;
+			// Native replies to our probes may still be in flight.
+			DGR_ExpectStatus(DGR_TicksToMilliseconds(xTaskGetTickCount()));
 			return true;
 		}
 	} else if (!automatic && index == -1 && DGR_SelectGroup(0)) {
@@ -813,7 +820,7 @@ static void DGR_StartDiscovery(void) {
 	uint32_t now = DGR_TicksToMilliseconds(xTaskGetTickCount());
 	g_dgr_current->discovery_synced = false;
 	g_dgr_current->discovery_power_source = 0;
-	g_dgr_current->peer_discovering = false;
+	g_dgr_current->awaiting_status = false;
 	g_dgr_initial_discovery_remaining = 10;
 	g_dgr_discovery_sequence = g_dgr_send_seq++;
 	if (g_dgr_send_seq == 0) {
@@ -960,8 +967,7 @@ static void DRV_DGR_SendFullStatus_Callback(void) {
 	uint32_t now;
 	if (!member || !member->ip || g_dgr_initial_discovery_remaining) return;
 	now = DGR_TicksToMilliseconds(xTaskGetTickCount());
-	g_dgr_current->request_time = now;
-	g_dgr_current->peer_discovering = true;
+	DGR_ExpectStatus(now);
 	if (!(g_dgr_incoming_flags & DGR_FLAG_RESET)
 		&& member->acked_sequence == g_dgr_last_full_status_sequence) return;
 	if (!DGR_IsRelayGroup()) {
@@ -969,9 +975,10 @@ static void DRV_DGR_SendFullStatus_Callback(void) {
 		return;
 	}
 	// Allow a probe interval and one live retry so a switch alongside
-	// the request can arrive first. Repeated probes must not defer it again.
-	member->reply_pending = true;
-	if (!g_dgr_current->replies_pending) {
+	// the request can arrive first. A staggered join extends the batch,
+	// but another probe from a waiting member must not postpone it.
+	if (!member->reply_pending) {
+		member->reply_pending = true;
 		g_dgr_current->replies_pending = true;
 		g_dgr_current->reply_time = now + DGR_RELAY_REPLY_DELAY;
 	}
@@ -986,7 +993,7 @@ static bool DGR_MemberCaughtUp(const dgrMember_t *member) {
 static void DGR_RunReplies(uint32_t now) {
 	int i;
 	if (now - g_dgr_current->request_time >= 2 * DGR_DISCOVERY_INTERVAL)
-		g_dgr_current->peer_discovering = false;
+		g_dgr_current->awaiting_status = false;
 	if (!g_dgr_current->replies_pending || !DGR_TimeReached(now, g_dgr_current->reply_time)) return;
 	g_dgr_current->replies_pending = false;
 	for (i = 0; i < g_curDGRMembers; i++) {
@@ -1130,10 +1137,10 @@ static void DGR_SetOutputCallbacks(dgrDevice_t *dev) {
 	}
 #endif
 	cbs->processPower = DRV_DGR_processPower;
-	// Tasmota multicasts ordinary FULL replies during another peer's
-	// discovery. Protect a concurrent switch for the probe and its retry.
+	// Tasmota multicasts ordinary FULL replies during discovery.
+	// Protect a concurrent switch for the probe and its retry.
 	if (DGR_IsRelayGroup() && (g_dgr_initial_discovery_remaining ||
-		(g_dgr_current->peer_discovering && DGR_TicksToMilliseconds(xTaskGetTickCount())
+		(g_dgr_current->awaiting_status && DGR_TicksToMilliseconds(xTaskGetTickCount())
 			- g_dgr_current->power_time < 2 * DGR_DISCOVERY_INTERVAL))) {
 		dev->gr.discoveryPowerSource = &g_dgr_current->discovery_power_source;
 	}
