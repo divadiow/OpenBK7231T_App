@@ -5,6 +5,7 @@
 #include "../../new_common.h"
 #include "../../logging/logging.h"
 #include "../../new_cfg.h"
+#include "../../cmnds/cmd_public.h"
 #include "rda59xx_daemon.h"
 #include "maclib_task.h"
 #include "rda59xx_lwip.h"
@@ -155,13 +156,19 @@ void obk_wifi_cb(WIFI_EVENT evt, void* info)
 {
 	switch(evt)
 	{
+		case EVENT_STA_POWER_SAVE:
+			g_powersave = *(r_u8 *)info != 0;
+			ADDLOG_INFO(LOG_FEATURE_GENERAL, "RDA STA power save %s", g_powersave ? "on" : "off");
+			break;
 		case EVENT_STA_DISCONNECTTED:
+			g_powersave = false;
 			if(g_wifiStatusCallback != NULL)
 			{
 				g_wifiStatusCallback(WIFI_STA_DISCONNECTED);
 			}
 			break;
 		case EVENT_STA_CONNECT_FAIL:
+			g_powersave = false;
 			if(g_wifiStatusCallback != NULL)
 			{
 				g_wifiStatusCallback(WIFI_STA_AUTH_FAILED);
