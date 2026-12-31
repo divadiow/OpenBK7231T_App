@@ -101,3 +101,6 @@
 	path = sdk/OpenMT7687
 	url = https://github.com/NonPIayerCharacter/OpenMT7687
 	branch = master
+[submodule "sdk/OpenRDA5981_FreeRTOS"]
+	path = sdk/OpenRDA5981_FreeRTOS
+	url = https://github.com/divadiow/OpenRDA5981_FreeRTOS.git
