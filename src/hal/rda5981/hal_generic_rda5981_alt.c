@@ -62,7 +62,10 @@ int HAL_FlashWrite(const void *src, unsigned int len, unsigned int addr)
 		unsigned int n = sizeof(page) - offset;
 		if (n > len) n = len;
 		if (rda5981_read_flash(base, (char *)page, sizeof(page))) return -1;
-		memcpy((char *)page + offset, data, n);
+		// EasyFlash advances status bits with masks such as 0x7f then
+		// 0xbf. NOR programming leaves previously cleared bits at zero.
+		for (unsigned int i = 0; i < n; ++i)
+			((unsigned char *)page)[offset + i] &= data[i];
 		if (rda5981_write_flash(base, (char *)page, sizeof(page)) ||
 			rda5981_read_flash(base, (char *)check, sizeof(check)) ||
 			memcmp(page, check, sizeof(page))) return -1;
