@@ -1,6 +1,10 @@
 #ifndef __OTA_H__
 #define __OTA_H__
 
+#if PLATFORM_RDA5981_ALT
+int HAL_RDA5981_TryLockOTA(void);
+#endif
+
 #if PLATFORM_BEKEN
 // Select the bootloader-compatible OTA slot. BK7231N uses its established
 // address, while BK7238 follows the SDK's 2 MB or 4 MB partition table.

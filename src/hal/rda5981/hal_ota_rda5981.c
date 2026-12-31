@@ -20,6 +20,25 @@
 #define OTA_MAX_PAYLOAD 0x5D000U
 #define PAGE_SIZE 256U
 
+// The scheduled power-down path must exclude flash staging, including
+// uploads started after the sleep command was accepted.
+static bool otaBusy;
+int HAL_RDA5981_TryLockOTA(void)
+{
+	taskENTER_CRITICAL();
+	bool acquired = !otaBusy;
+	otaBusy = true;
+	taskEXIT_CRITICAL();
+	return acquired;
+}
+
+static void releaseOTA(void)
+{
+	taskENTER_CRITICAL();
+	otaBusy = false;
+	taskEXIT_CRITICAL();
+}
+
 // Read exactly one page, including any bytes received with the HTTP header.
 static int readPage(http_request_t *request, unsigned int offset, char *page, int len)
 {
@@ -90,17 +109,12 @@ uint32_t OTA_Offset = RDA_OTA_ADDRESS;
 int http_rest_post_flash(http_request_t* request, int startaddr, int maxaddr)
 {
 #if PLATFORM_RDA5981_ALT
-	static bool busy;
-	taskENTER_CRITICAL();
-	bool inProgress = busy;
-	busy = true;
-	taskEXIT_CRITICAL();
-	if (inProgress) return http_rest_error(request, 409, "OTA already in progress");
+	if (!HAL_RDA5981_TryLockOTA()) return http_rest_error(request, 409, "OTA already in progress");
 	int result = stageImage(request);
-	taskENTER_CRITICAL();
-	busy = false;
-	taskEXIT_CRITICAL();
-	if (result) return http_rest_error(request, result, "RDA5981 OTA upload failed");
+	if (result) {
+		releaseOTA();
+		return http_rest_error(request, result, "RDA5981 OTA upload failed");
+	}
 	int total = request->contentLength;
 #else
 	int total = 0;
@@ -175,6 +189,9 @@ update_ota_exit:
 	hprintf255(request, "{\"size\":%d}", total);
 	poststr(request, NULL);
 	CFG_IncrementOTACount();
+#if PLATFORM_RDA5981_ALT
+	releaseOTA();
+#endif
 	return 0;
 }
 

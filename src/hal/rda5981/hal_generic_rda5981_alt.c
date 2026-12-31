@@ -34,6 +34,55 @@ void HAL_Delay_us(int us)
 	}
 }
 
+// RDA SLEEP_POWERDOWN reboots through the ROM and Ali loader on wake.
+// The always-on timer counts 10 ms units. No FreeRTOS context is retained.
+void HAL_RDA5981_DeepSleep(unsigned int seconds)
+{
+	const uint32_t writeEnable = 1U << 8;
+	const uint32_t timerEnable = (1U << 17) | (1U << 18);
+	const uint32_t timerClear = (1U << 27) | (1U << 28);
+	const uint32_t powerDown = 1U << 25;
+
+	if (!seconds || seconds > UINT32_MAX / 100U)
+		return;
+
+	__disable_irq();
+	HAL_Run_WDT();
+	RDA_SCU->CLKGATE1 |= 1U << 3; // APB timer clock
+	rda_ccfg_aontmr();
+	if (rda_ccfg_hwver() <= 4)
+		rda_ccfg_aontmr_cksrc(0); // LPO runs with the crystal off
+	HAL_Delay_us(300);
+
+	RDA_SCU->PWRCTRL |= writeEnable;
+	RDA_SCU->BOOTJUMPADDRCFG = 0x18001004U; // loader reset vector slot
+	RDA_SCU->PWRCTRL &= ~(timerEnable | (1U << 3) | (1U << 4)); // no GPIO/UART wake
+	RDA_TIM1->TCTRL &= ~(1U << 4);
+	RDA_SCU->FTMRINITVAL = seconds * 100U;
+	RDA_SCU->FTMRPREVAL = 327;
+	RDA_SCU->PWRCTRL |= timerClear | timerEnable;
+	RDA_TIM1->TCTRL |= 1U << 4;
+	RDA_SCU->CLKGATE2 |= 1U << 8;
+	RDA_SCU->PWRCTRL &= ~writeEnable;
+	__DSB();
+
+	// Refuse to power down with a stationary timer. Return to the normal
+	// reboot path if either the clock or the power-down request fails.
+	HAL_Delay_us(1000);
+	uint32_t stamp = RDA_SCU->FTMRTS;
+	HAL_Delay_us(25000);
+	if (stamp == RDA_SCU->FTMRTS)
+		return;
+
+	rda_ccfg_ckrst();
+	RDA_WDT->WDTCFG &= ~(1U << 9); // allow sleep beyond the watchdog timeout
+	__DSB();
+	RDA_SCU->PWRCTRL |= powerDown;
+	__DSB();
+	for (unsigned int i = 0; i < 1000000; ++i)
+		__NOP();
+}
+
 void HAL_Configure_WDT(void)
 {
 	rda_ccfg_wdt_en();

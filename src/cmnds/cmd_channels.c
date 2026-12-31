@@ -523,9 +523,14 @@ static commandResult_t CMD_PinDeepSleep(const void *context, const char *cmd, co
 
 	Tokenizer_TokenizeString(args, 0); 
 	
+#if PLATFORM_RDA5981_ALT
+	ADDLOG_ERROR(LOG_FEATURE_CMD, "RDA pin wake is unsupported. Use DeepSleep with a timer.");
+	return CMD_RES_ERROR;
+#else
 	g_pinDeepSleepWakeUp = Tokenizer_GetArgIntegerDefault(0, 0);
 	g_bWantPinDeepSleep = 1;
 	return CMD_RES_OK;
+#endif
 }
 void CMD_InitChannelCommands(){
 	//cmddetail:{"name":"SetChannel","args":"[ChannelIndex][ChannelValue]",

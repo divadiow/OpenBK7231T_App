@@ -391,7 +391,6 @@ static commandResult_t CMD_PowerSave(const void* context, const char* cmd, const
 	return CMD_RES_OK;
 }
 static commandResult_t CMD_DeepSleep(const void* context, const char* cmd, const char* args, int cmdFlags) {
-	int timeMS;
 
 	Tokenizer_TokenizeString(args, 0);
 
@@ -402,7 +401,21 @@ static commandResult_t CMD_DeepSleep(const void* context, const char* cmd, const
 		return CMD_RES_NOT_ENOUGH_ARGUMENTS;
 	}
 
-	timeMS = Tokenizer_GetArgInteger(0);
+#if PLATFORM_RDA5981_ALT
+	char *end;
+	long seconds = strtol(Tokenizer_GetArg(0), &end, 10);
+	if (Tokenizer_GetArgsCount() != 1 || *end || seconds <= 0 || seconds > UINT32_MAX / 100U) {
+		ADDLOG_ERROR(LOG_FEATURE_CMD, "DeepSleep requires 1..42949672 seconds");
+		return CMD_RES_BAD_ARGUMENT;
+	}
+	if (!RDA_ScheduleDeepSleep((unsigned int)seconds)) {
+		ADDLOG_ERROR(LOG_FEATURE_CMD, "DeepSleep unavailable during OTA, reboot or pending sleep");
+		return CMD_RES_ERROR;
+	}
+	ADDLOG_INFO(LOG_FEATURE_CMD, "RDA timed power-down scheduled for %ld seconds", seconds);
+	return CMD_RES_OK;
+#else
+	int timeMS = Tokenizer_GetArgInteger(0);
 
 #if !PLATFORM_ECR6600
 	HAL_DisconnectFromWifi();
@@ -511,6 +524,7 @@ static commandResult_t CMD_DeepSleep(const void* context, const char* cmd, const
 #endif
 
 	return CMD_RES_OK;
+#endif
 }
 #if ENABLE_HA_DISCOVERY
 static commandResult_t CMD_ScheduleHADiscovery(const void* context, const char* cmd, const char* args, int cmdFlags) {

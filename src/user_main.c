@@ -410,8 +410,30 @@ OSStatus rtos_delete_thread(beken_thread_t thread)
 void MAIN_ScheduleUnsafeInit(int delSeconds) {
 	g_doUnsafeInitIn = delSeconds;
 }
+#if PLATFORM_RDA5981_ALT
+static unsigned int rdaSleepSeconds;
+
+int RDA_ScheduleDeepSleep(unsigned int seconds) {
+	taskENTER_CRITICAL();
+	int ready = !g_reset && !rdaSleepSeconds && OTA_GetProgress() < 0;
+	if (ready) {
+		rdaSleepSeconds = seconds;
+		g_reset = 2; // let the command response drain before saving state
+	}
+	taskEXIT_CRITICAL();
+	return ready;
+}
+#endif
+
 void RESET_ScheduleModuleReset(int delSeconds) {
+#if PLATFORM_RDA5981_ALT
+	taskENTER_CRITICAL();
+	rdaSleepSeconds = 0; // explicit reboot takes precedence
 	g_reset = delSeconds;
+	taskEXIT_CRITICAL();
+#else
+	g_reset = delSeconds;
+#endif
 }
 
 
@@ -1073,9 +1095,32 @@ void Main_OnEverySecond()
 			Main_ForceUnsafeInit();
 		}
 	}
+#if PLATFORM_RDA5981_ALT
+	// Latch the action before saving. Leave the final second pending so
+	// another command cannot turn a reboot into a sleep during a flash save.
+	taskENTER_CRITICAL();
+	int countdown = g_reset;
+	unsigned int sleepSeconds = rdaSleepSeconds;
+	if (countdown > 1)
+		g_reset--;
+	taskEXIT_CRITICAL();
+	if (countdown) {
+		if (countdown == 1) {
+			if (sleepSeconds && !HAL_RDA5981_TryLockOTA()) {
+				taskENTER_CRITICAL();
+				if (rdaSleepSeconds) {
+					rdaSleepSeconds = 0;
+					g_reset = 0;
+				}
+				taskEXIT_CRITICAL();
+				ADDLOGF_INFO("DeepSleep cancelled during OTA");
+				return;
+			}
+#else
 	if (g_reset) {
 		g_reset--;
 		if (!g_reset) {
+#endif
 			// ensure any config changes are saved before reboot.
 			CFG_Save_IfThereArePendingChanges();
 #if ENABLE_BL_SHARED
@@ -1085,6 +1130,12 @@ void Main_OnEverySecond()
 			}
 #endif       
 			DRV_SavePowerMeterDriverStatistics();
+#if PLATFORM_RDA5981_ALT
+			if (sleepSeconds) {
+				HAL_RDA5981_DeepSleep(sleepSeconds);
+				HAL_RebootModule(); // timer failed to start or power-down was rejected
+			}
+#endif
 			ADDLOGF_INFO("Rebooting...");
 #if !PLATFORM_RDA5981_ALT
 			// RDA ALT has no fast connect and its disconnect waits for the Wi-Fi daemon.
@@ -1094,6 +1145,11 @@ void Main_OnEverySecond()
 		}
 		else {
 
+#if PLATFORM_RDA5981_ALT
+			if (sleepSeconds)
+				ADDLOGF_INFO("DeepSleep for %u seconds in %i...", sleepSeconds, countdown - 1);
+			else
+#endif
 			ADDLOGF_INFO("Module reboot in %i...", g_reset);
 		}
 	}
