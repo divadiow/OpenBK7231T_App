@@ -1,4 +1,4 @@
-#if defined(PLATFORM_RDA5981)// || defined(PLATFORM_RDA5981_ALT)
+#if PLATFORM_RDA5981
 
 #include "../hal_flashConfig.h"
 #include <easyflash.h>

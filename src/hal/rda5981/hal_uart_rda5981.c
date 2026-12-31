@@ -1,4 +1,4 @@
-#ifdef PLATFORM_RDA5981
+#if PLATFORM_RDA5981 || PLATFORM_RDA5981_ALT
 
 #include "../../new_pins.h"
 #include "../../new_cfg.h"

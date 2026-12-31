@@ -1,34 +1,33 @@
-#if defined(PLATFORM_RDA5981) || defined(PLATFORM_RDA5981_ALT)
+#if PLATFORM_RDA5981
 
-#include "../../new_common.h"
 #include "../hal_generic.h"
-//#include "wland_flash.h"
-//#include "rda_wdt_api.h"
-//#include "wait_api.h"
+#include "wland_flash.h"
+#include "rda_wdt_api.h"
+#include "wait_api.h"
 
-//static wdt_t obj;
-//
-//void HAL_RebootModule()
-//{
-//	//rda_wdt_softreset();
-//	rda_sys_softreset();
-//}
-//
-//void HAL_Delay_us(int delay)
-//{
-//	wait_us(delay);
-//}
-//
-//void HAL_Configure_WDT()
-//{
-//	rda_wdt_init(&obj, 10);
-//	rda_wdt_start(&obj);
-//}
-//
-//void HAL_Run_WDT()
-//{
-//	rda_wdt_feed(&obj);
-//}
+static wdt_t obj;
+
+void HAL_RebootModule()
+{
+	//rda_wdt_softreset();
+	rda_sys_softreset();
+}
+
+void HAL_Delay_us(int delay)
+{
+	wait_us(delay);
+}
+
+void HAL_Configure_WDT()
+{
+	rda_wdt_init(&obj, 10);
+	rda_wdt_start(&obj);
+}
+
+void HAL_Run_WDT()
+{
+	rda_wdt_feed(&obj);
+}
 
 int HAL_FlashRead(char* buffer, int readlen, int startaddr)
 {

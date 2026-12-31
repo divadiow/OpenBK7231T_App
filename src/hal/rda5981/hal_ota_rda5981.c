@@ -1,4 +1,4 @@
-#if defined(PLATFORM_RDA5981) || defined(PLATFORM_RDA5981_ALT)
+#if PLATFORM_RDA5981
 
 #include "../../obk_config.h"
 #include "../../new_common.h"
@@ -7,7 +7,7 @@
 #include "../../httpserver/new_http.h"
 #include "../hal_ota.h"
 
-//#include "rda5981_ota.h"
+#include "rda5981_ota.h"
 
 uint32_t OTA_Offset = 0x18095000;
 
