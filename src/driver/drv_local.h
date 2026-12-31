@@ -349,10 +349,17 @@ commandResult_t CMD_LEDDriver_WriteRGBCW(const void *context, const char *cmd, c
 void LED_I2CDriver_WriteRGBCW(float *finalRGBCW);
 
 /* Bridge driver *********************************************/
+bool DRV_Mutex_Take(int del);
+void DRV_Mutex_Free(void);
+void Bridge_RegisterCommands(void);
+bool Bridge_Ready(void);
 void Bridge_driver_Init();
 void Bridge_driver_DeInit();
 void Bridge_driver_QuickFrame();
 void Bridge_driver_OnChannelChanged(int ch, int value);
+#ifdef WINDOWS
+void Bridge_driver_TestFailNextAllocation(void);
+#endif
 /*************************************************************/
 
 /* Roomba driver *********************************************/

@@ -49,6 +49,11 @@ typedef struct energySensorNames_s {
 
 extern int g_dhtsCount;
 
+#if ENABLE_DRIVER_BRIDGE && !defined(OBK_DISABLE_ALL_DRIVERS)
+bool Bridge_StopForConfig(void);
+bool Bridge_PreparePinChange(int oldRole, int newRole);
+void Bridge_CheckDeadline(void);
+#endif
 void DRV_Generic_Init();
 void DRV_OnHassDiscovery(const char *topic);
 void DRV_AppendInformationToHTTPIndexPage(http_request_t* request, int bPreState);

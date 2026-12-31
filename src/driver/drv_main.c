@@ -1876,6 +1876,12 @@ void DRV_StartDriver(const char* name) {
 				if (g_drivers[i].initFunc) {
 					g_drivers[i].initFunc();
 				}
+#if ENABLE_DRIVER_BRIDGE && !defined(OBK_DISABLE_ALL_DRIVERS)
+				if (g_drivers[i].initFunc == Bridge_driver_Init && !Bridge_Ready()) {
+					DRV_Mutex_Free();
+					return;
+				}
+#endif
 				g_drivers[i].bLoaded = true;
 				addLogAdv(LOG_INFO, LOG_FEATURE_MAIN, "Started %s.", name);
 				bStarted = 1;
@@ -1930,6 +1936,9 @@ static commandResult_t DRV_Stop(const void* context, const char* cmd, const char
 }
 
 void DRV_Generic_Init() {
+#if ENABLE_DRIVER_BRIDGE && !defined(OBK_DISABLE_ALL_DRIVERS)
+	Bridge_RegisterCommands();
+#endif
 	//cmddetail:{"name":"startDriver","args":"[DriverName]",
 	//cmddetail:"descr":"Starts driver",
 	//cmddetail:"fn":"DRV_Start","file":"driver/drv_main.c","requires":"",

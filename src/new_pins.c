@@ -987,6 +987,10 @@ void PIN_SetPinRoleForPinIndex(int index, int role) {
 		addLogAdv(LOG_ERROR, LOG_FEATURE_CFG, "PIN_SetPinRoleForPinIndex: Pin index %i out of range <0,%i).", index, PLATFORM_GPIO_MAX);
 		return;
 	}
+#if ENABLE_DRIVER_BRIDGE && !defined(OBK_DISABLE_ALL_DRIVERS)
+	if (g_cfg.pins.roles[index] != role && !Bridge_PreparePinChange(g_cfg.pins.roles[index], role))
+		return;
+#endif
 #if 0
 	if (index == PIN_UART1_RXD) {
 		// default role to None in order to fix broken config
@@ -1244,12 +1248,6 @@ void PIN_SetPinRoleForPinIndex(int index, int role) {
 		case IOR_BridgeForward:
 		case IOR_BridgeReverse:
 		{
-			int channelIndex;
-			int channelValue;
-
-			channelIndex = PIN_GetPinChannelForPinIndex(index);
-			channelValue = g_channelValues[channelIndex];
-
 			HAL_PIN_Setup_Output(index);
 			HAL_PIN_SetOutputValue(index, 0);
 		}

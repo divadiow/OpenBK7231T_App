@@ -3,6 +3,9 @@
 #include "logging/logging.h"
 #include "httpserver/new_http.h"
 #include "new_pins.h"
+#if ENABLE_DRIVER_BRIDGE && !defined(OBK_DISABLE_ALL_DRIVERS)
+#include "driver/drv_public.h"
+#endif
 #include "new_cfg.h"
 #include "mqtt/new_mqtt.h"
 #include "hal/hal_wifi.h"
@@ -91,6 +94,9 @@ void CFG_MarkAsDirty() {
 	g_cfg_pendingChanges++;
 }
 void CFG_ClearIO() {
+#if ENABLE_DRIVER_BRIDGE && !defined(OBK_DISABLE_ALL_DRIVERS)
+	if (!Bridge_StopForConfig()) return;
+#endif
 	memset(&g_cfg.pins, 0, sizeof(g_cfg.pins));
 	g_cfg_pendingChanges++;
 }
@@ -107,6 +113,9 @@ void CFG_SetDefaultConfig() {
 
 	g_configInitialized = 1;
 
+#if ENABLE_DRIVER_BRIDGE && !defined(OBK_DISABLE_ALL_DRIVERS)
+	if (!Bridge_StopForConfig()) return;
+#endif
 	memset(&g_cfg,0,sizeof(mainConfig_t));
 	g_cfg.version = MAIN_CFG_VERSION;
 	g_cfg.mqtt_port = 1883;
@@ -500,8 +509,7 @@ void CFG_SetMQTTPass(const char *s) {
 	}
 }
 void CFG_ClearPins() {
-	memset(&g_cfg.pins,0,sizeof(g_cfg.pins));
-	g_cfg_pendingChanges++;
+	CFG_ClearIO();
 }
 void CFG_IncrementOTACount() {
 	g_cfg.otaCounter++;
@@ -651,6 +659,10 @@ void PIN_SetPinChannelForPinIndex(int index, int ch) {
 		return;
 	}
 	if(g_cfg.pins.channels[index] != ch) {
+#if ENABLE_DRIVER_BRIDGE && !defined(OBK_DISABLE_ALL_DRIVERS)
+		if (!Bridge_PreparePinChange(g_cfg.pins.roles[index], g_cfg.pins.roles[index]))
+			return;
+#endif
 		g_cfg_pendingChanges++;
 		g_cfg.pins.channels[index] = ch;
 	}
