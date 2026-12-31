@@ -76,6 +76,12 @@ typedef k_mutex_handle_t QueueHandle_t;
 #define xSemaphoreGive(a) csi_kernel_mutex_unlock(a)
 extern struct spi_nor_flash* obk_flash;
 
+#elif PLATFORM_RDA5981_ALT
+
+int HAL_FlashRead(char *buf, int len, int addr);
+int HAL_FlashWrite(const void *buf, unsigned int len, unsigned int addr);
+int HAL_FlashEraseSector(unsigned int addr);
+
 #elif PLATFORM_RDA5981
 
 #include "stdbool.h"
@@ -284,7 +290,9 @@ EfErrCode ef_port_read(uint32_t addr, uint32_t* buf, size_t size)
 #elif WINDOWS || LINUX
 	memcpy(buf, env_area + addr, size);
 	return EF_NO_ERR;
-#elif PLATFORM_TXW81X || PLATFORM_RDA5981 || PLATFORM_RDA5981_ALT || PLATFORM_MT7687
+#elif PLATFORM_RDA5981_ALT
+	return HAL_FlashRead((char *)buf, size, addr) ? EF_READ_ERR : EF_NO_ERR;
+#elif PLATFORM_TXW81X || PLATFORM_RDA5981 || PLATFORM_MT7687
 	HAL_FlashRead(buf, size, addr);
 	return EF_NO_ERR;
 #elif PLATFORM_BEKEN
@@ -334,7 +342,16 @@ EfErrCode ef_port_erase(uint32_t addr, size_t size)
 	return res;
 #elif WINDOWS || LINUX
 	memset(env_area + addr, 0xFF, size);
-#elif PLATFORM_TXW81X || PLATFORM_RDA5981 || PLATFORM_RDA5981_ALT || PLATFORM_MT7687
+#elif PLATFORM_RDA5981_ALT
+	if (size % EF_ERASE_MIN_SIZE || size > ENV_AREA_SIZE || addr < EF_START_ADDR ||
+		addr - EF_START_ADDR > ENV_AREA_SIZE - size) return EF_ERASE_ERR;
+	while (size) {
+		if (HAL_FlashEraseSector(addr)) return EF_ERASE_ERR;
+		addr += EF_ERASE_MIN_SIZE;
+		size -= EF_ERASE_MIN_SIZE;
+	}
+	return EF_NO_ERR;
+#elif PLATFORM_TXW81X || PLATFORM_RDA5981 || PLATFORM_MT7687
 	HAL_FlashEraseSector(addr);
 	return EF_NO_ERR;
 #elif PLATFORM_BEKEN
@@ -421,7 +438,9 @@ EfErrCode ef_port_write(uint32_t addr, const uint32_t* buf, size_t size)
 #elif WINDOWS || LINUX
 	memcpy(env_area + addr, buf, size);
 	return EF_NO_ERR;
-#elif PLATFORM_TXW81X || PLATFORM_RDA5981 || PLATFORM_RDA5981_ALT || PLATFORM_MT7687
+#elif PLATFORM_RDA5981_ALT
+	return HAL_FlashWrite(buf, size, addr) ? EF_WRITE_ERR : EF_NO_ERR;
+#elif PLATFORM_TXW81X || PLATFORM_RDA5981 || PLATFORM_MT7687
 	HAL_FlashWrite(buf, size, addr);
 	return EF_NO_ERR;
 #elif PLATFORM_BEKEN
