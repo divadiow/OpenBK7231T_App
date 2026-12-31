@@ -436,6 +436,11 @@ prebuild_OpenGD32VW553: berry
 	else echo "prebuild for OpenGD32VW553 not found ... "; \
 	fi
 
+RDA_ALT_SDK := sdk/OpenRDA5981_FreeRTOS
+.PHONY: prebuild_OpenRDA5981_ALT
+prebuild_OpenRDA5981_ALT: berry
+	@test -f $(RDA_ALT_SDK)/Makefile || git submodule update --init --recursive $(RDA_ALT_SDK)
+
 prebuild_OpenRDA5981: berry
 ifdef GITHUB_ACTIONS
 	# just so that there would be no cache error
@@ -902,6 +907,15 @@ OpenTXW81X: prebuild_OpenTXW81X
 	cp sdk/OpenTXW81X/project/APP.bin output/$(APP_VERSION)/OpenTXW81X_$(APP_VERSION).bin
 	cp sdk/OpenTXW81X/project/APP_compress.bin output/$(APP_VERSION)/OpenTXW81X_$(APP_VERSION)_ota.img
 	
+# Experimental UART image only. The Mbed OTA layout is unverified on FreeRTOS.
+.PHONY: OpenRDA5981_ALT
+OpenRDA5981_ALT: prebuild_OpenRDA5981_ALT
+	$(MAKE) -C $(RDA_ALT_SDK) APP_VERSION=$(APP_VERSION) OBK_VARIANT=$(OBK_VARIANT) -j $(shell nproc)
+	@mkdir -p output/$(APP_VERSION)
+	python3 $(RDA_ALT_SDK)/ota_lzma/image_pack_firmware.py $(RDA_ALT_SDK)/bin/app.bin $(APP_VERSION) 0
+	@test "$$(wc -c < $(RDA_ALT_SDK)/ota_lzma/bootloader.bin)" -eq 8192
+	cat $(RDA_ALT_SDK)/ota_lzma/bootloader.bin $(RDA_ALT_SDK)/bin/app_fwpacked.bin > output/$(APP_VERSION)/OpenRDA5981_ALT_$(APP_VERSION).bin
+
 .PHONY: OpenRDA5981
 OpenRDA5981: prebuild_OpenRDA5981
 	$(MAKE) -C sdk/OpenRDA5981 APP_VERSION=$(APP_VERSION) OBK_VARIANT=$(OBK_VARIANT) -j $(shell nproc)
@@ -1017,6 +1031,7 @@ clean:
 	-test -d ./sdk/ameba-rtos && cd sdk/ameba-rtos/amebalite_gcc_project && ./build.py -a ../../../platforms/RTL8720E -c
 	-test -d ./sdk/beken_freertos_sdk && $(MAKE) -C sdk/beken_freertos_sdk clean
 	-test -d ./sdk/OpenTXW81X && $(MAKE) -C sdk/OpenTXW81X/project clean
+	@if test -f $(RDA_ALT_SDK)/Makefile; then $(MAKE) -C $(RDA_ALT_SDK) clean; fi
 	-test -d ./sdk/OpenRDA5981 && $(MAKE) -C sdk/OpenRDA5981 clean
 	-test -n "$(OPENRTL8196C_SDK)" && $(RM) -r $(OPENRTL8196C_SDK)/build/obk
 	-test -d ./sdk/OpenLN882H/build && cmake --build ./sdk/OpenLN882H/build --target clean
