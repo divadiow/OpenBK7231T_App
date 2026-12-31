@@ -12,6 +12,9 @@
 #include "lwip/dns.h"
 #include "lwip/tcpip.h"
 #include "lwip/priv/sockets_priv.h"
+#include "FreeRTOS.h"
+#include "task.h"
+#include "timers.h"
 bool g_bOpenAccessPointMode = 0;
 static void (*g_wifiStatusCallback)(int code);
 extern uint8_t macaddr[6];
@@ -116,6 +119,16 @@ void HAL_PrintNetworkInfo()
 	ADDLOG_DEBUG(LOG_FEATURE_GENERAL, "|netif gateway = %-16s            |\r\n", HAL_GetMyGatewayString());
 	ADDLOG_DEBUG(LOG_FEATURE_GENERAL, "|netif mac     : ["MACSTR"] %-6s  |\r\n", MAC2STR(mac), "");
 	ADDLOG_DEBUG(LOG_FEATURE_GENERAL, "+--------------------------------------------+\r\n");
+	if (g_loglevel >= LOG_DEBUG) {
+		HeapStats_t heap;
+		vPortGetHeapStats(&heap);
+		unsigned mainFree = uxTaskGetStackHighWaterMark(NULL) * sizeof(StackType_t);
+		unsigned timerFree = uxTaskGetStackHighWaterMark(xTimerGetTimerDaemonTaskHandle()) * sizeof(StackType_t);
+		ADDLOG_DEBUG(LOG_FEATURE_GENERAL,
+			"RDA heap min %u, largest block %u, min spare stack (bytes) main %u timer %u",
+			(unsigned)heap.xMinimumEverFreeBytesRemaining,
+			(unsigned)heap.xSizeOfLargestFreeBlockInBytes, mainFree, timerFree);
+	}
 }
 
 int HAL_GetWifiStrength()
