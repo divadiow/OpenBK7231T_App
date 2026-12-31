@@ -201,6 +201,10 @@ static int http_rest_post(http_request_t* request) {
 	if (!strcmp(request->url, "api/reboot")) {
 		return http_rest_post_reboot(request);
 	}
+#if PLATFORM_RDA5981_ALT
+	if (!strcmp(request->url, "api/ota") || !strncmp(request->url, "api/flash/", 10))
+		return http_rest_error(request, 501, "RDA5981 ALT requires a serial firmware update");
+#endif
 	if (!strcmp(request->url, "api/ota")) {
 		OTA_IncrementProgress(1);
 #if ENABLE_BT_PROXY
@@ -1408,6 +1412,10 @@ static int http_rest_post_flash_advanced(http_request_t* request) {
 }
 
 static int http_rest_get_flash(http_request_t* request, int startaddr, int len) {
+#if PLATFORM_RDA5981_ALT
+	if (startaddr < 0x1000 || len < 0 || startaddr > 0x100000 - len)
+		return http_rest_error(request, 400, "outside readable RDA5981 flash");
+#endif
 	char* buffer;
 	int res;
 

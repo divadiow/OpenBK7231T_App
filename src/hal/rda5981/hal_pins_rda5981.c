@@ -88,11 +88,18 @@ const char* HAL_PIN_GetPinNameAlias(int index)
 
 void RDA_GPIO_Init(rdaPinMapping_t* pin)
 {
-	if(pin->gpio != NULL || pin->irq != NULL)
+#ifdef PLATFORM_RDA5981
+	if(pin->irq != NULL)
+		return;
+#endif
+	if(pin->gpio != NULL)
 	{
 		return;
 	}
 	pin->gpio = os_malloc(sizeof(gpio_t));
+#if PLATFORM_RDA5981_ALT
+	if(!pin->gpio) return;
+#endif
 	memset(pin->gpio, 0, sizeof(gpio_t));
 	gpio_init(pin->gpio, pin->pin);
 }
@@ -190,6 +197,9 @@ void HAL_PIN_PWM_Start(int index, int freq)
 		pin->gpio = NULL;
 	}
 	pin->pwm = os_malloc(sizeof(pwmout_t));
+#if PLATFORM_RDA5981_ALT
+	if(!pin->pwm) return;
+#endif
 	memset(pin->pwm, 0, sizeof(pwmout_t));
 	pwmout_init(pin->pwm, pin->pin);
 	pwmout_period_us(pin->pwm, 1000000 / freq);
