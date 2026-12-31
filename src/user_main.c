@@ -412,12 +412,14 @@ void MAIN_ScheduleUnsafeInit(int delSeconds) {
 }
 #if PLATFORM_RDA5981_ALT
 static unsigned int rdaSleepSeconds;
+static int rdaWakePin = -1;
 
-int RDA_ScheduleDeepSleep(unsigned int seconds) {
+int RDA_ScheduleDeepSleep(unsigned int seconds, int pin) {
 	taskENTER_CRITICAL();
-	int ready = !g_reset && !rdaSleepSeconds && OTA_GetProgress() < 0;
+	int ready = !g_reset && OTA_GetProgress() < 0;
 	if (ready) {
 		rdaSleepSeconds = seconds;
+		rdaWakePin = pin;
 		g_reset = 2; // let the command response drain before saving state
 	}
 	taskEXIT_CRITICAL();
@@ -429,6 +431,7 @@ void RESET_ScheduleModuleReset(int delSeconds) {
 #if PLATFORM_RDA5981_ALT
 	taskENTER_CRITICAL();
 	rdaSleepSeconds = 0; // explicit reboot takes precedence
+	rdaWakePin = -1;
 	g_reset = delSeconds;
 	taskEXIT_CRITICAL();
 #else
@@ -1101,19 +1104,22 @@ void Main_OnEverySecond()
 	taskENTER_CRITICAL();
 	int countdown = g_reset;
 	unsigned int sleepSeconds = rdaSleepSeconds;
+	int wakePin = rdaWakePin;
 	if (countdown > 1)
 		g_reset--;
 	taskEXIT_CRITICAL();
 	if (countdown) {
 		if (countdown == 1) {
-			if (sleepSeconds && !HAL_RDA5981_TryLockOTA()) {
+			int pinChanged = wakePin >= 0 && HAL_RDA5981_FindWakePin(wakePin) != wakePin;
+			if (pinChanged || ((sleepSeconds || wakePin >= 0) && !HAL_RDA5981_TryLockOTA())) {
 				taskENTER_CRITICAL();
-				if (rdaSleepSeconds) {
+				if (rdaSleepSeconds || rdaWakePin >= 0) {
 					rdaSleepSeconds = 0;
+					rdaWakePin = -1;
 					g_reset = 0;
 				}
 				taskEXIT_CRITICAL();
-				ADDLOGF_INFO("DeepSleep cancelled during OTA");
+				ADDLOGF_INFO("DeepSleep cancelled, %s", pinChanged ? "wake input changed" : "OTA active");
 				return;
 			}
 #else
@@ -1131,8 +1137,8 @@ void Main_OnEverySecond()
 #endif       
 			DRV_SavePowerMeterDriverStatistics();
 #if PLATFORM_RDA5981_ALT
-			if (sleepSeconds) {
-				HAL_RDA5981_DeepSleep(sleepSeconds);
+			if (sleepSeconds || wakePin >= 0) {
+				HAL_RDA5981_DeepSleep(sleepSeconds, wakePin);
 				HAL_RebootModule(); // timer failed to start or power-down was rejected
 			}
 #endif
@@ -1146,7 +1152,9 @@ void Main_OnEverySecond()
 		else {
 
 #if PLATFORM_RDA5981_ALT
-			if (sleepSeconds)
+			if (wakePin >= 0)
+				ADDLOGF_INFO("PinDeepSleep IO%i, timer %u seconds in %i...", wakePin, sleepSeconds, countdown - 1);
+			else if (sleepSeconds)
 				ADDLOGF_INFO("DeepSleep for %u seconds in %i...", sleepSeconds, countdown - 1);
 			else
 #endif

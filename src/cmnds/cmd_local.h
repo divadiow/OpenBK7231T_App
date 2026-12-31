@@ -26,6 +26,9 @@ void CMD_ExpandConstantsWithinString(const char *in, char *out, int outLen);
 void CMD_Script_ProcessWaitersForEvent(byte eventCode, int argument);
 bool CheckEventCondition(eventWait_t *w, byte eventCode, int argument);
 void CMD_FreeLabels();
+#if PLATFORM_RDA5981_ALT
+int CMD_RDA_ParseWakeArgs(int *value, int *pin);
+#endif
 
 
 #endif // __CMD_LOCAL_H__

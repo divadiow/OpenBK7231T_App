@@ -390,6 +390,30 @@ static commandResult_t CMD_PowerSave(const void* context, const char* cmd, const
 	g_powersave = (bOn);
 	return CMD_RES_OK;
 }
+#if PLATFORM_RDA5981_ALT
+// PinDeepSleep [seconds] [IO] and DSEdge <edge> [IO]. A malformed timer
+// must never silently turn into an indefinite sleep or select IO0.
+int CMD_RDA_ParseWakeArgs(int *value, int *pin) {
+	int count = Tokenizer_GetArgsCount();
+	*value = 0;
+	*pin = -1;
+	if (count > 2)
+		return 0;
+	for (int i = 0; i < count; ++i) {
+		const char *arg = Tokenizer_GetArg(i);
+		char *end;
+		long n = strtol(arg, &end, 10);
+		if (end == arg || *end || n < 0 || n > (i ? PLATFORM_GPIO_MAX - 1 : UINT32_MAX / 100U))
+			return 0;
+		if (i)
+			*pin = n;
+		else
+			*value = n;
+	}
+	return 1;
+}
+#endif
+
 static commandResult_t CMD_DeepSleep(const void* context, const char* cmd, const char* args, int cmdFlags) {
 
 	Tokenizer_TokenizeString(args, 0);
@@ -402,17 +426,16 @@ static commandResult_t CMD_DeepSleep(const void* context, const char* cmd, const
 	}
 
 #if PLATFORM_RDA5981_ALT
-	char *end;
-	long seconds = strtol(Tokenizer_GetArg(0), &end, 10);
-	if (Tokenizer_GetArgsCount() != 1 || *end || seconds <= 0 || seconds > UINT32_MAX / 100U) {
+	int seconds, pin;
+	if (!CMD_RDA_ParseWakeArgs(&seconds, &pin) || pin != -1 || !seconds) {
 		ADDLOG_ERROR(LOG_FEATURE_CMD, "DeepSleep requires 1..42949672 seconds");
 		return CMD_RES_BAD_ARGUMENT;
 	}
-	if (!RDA_ScheduleDeepSleep((unsigned int)seconds)) {
+	if (!RDA_ScheduleDeepSleep(seconds, -1)) {
 		ADDLOG_ERROR(LOG_FEATURE_CMD, "DeepSleep unavailable during OTA, reboot or pending sleep");
 		return CMD_RES_ERROR;
 	}
-	ADDLOG_INFO(LOG_FEATURE_CMD, "RDA timed power-down scheduled for %ld seconds", seconds);
+	ADDLOG_INFO(LOG_FEATURE_CMD, "RDA timed power-down scheduled for %i seconds", seconds);
 	return CMD_RES_OK;
 #else
 	int timeMS = Tokenizer_GetArgInteger(0);
@@ -1056,6 +1079,12 @@ commandResult_t CMD_DeepSleep_SetEdge(const void* context, const char* cmd, cons
 	{
 		return CMD_RES_NOT_ENOUGH_ARGUMENTS;
 	}
+#if PLATFORM_RDA5981_ALT
+	int edge, pin;
+	if (!CMD_RDA_ParseWakeArgs(&edge, &pin) || !HAL_RDA5981_SetWakeEdge(pin, edge))
+		return CMD_RES_BAD_ARGUMENT;
+	return CMD_RES_OK;
+#else
 	// strlen("DSEdge") == 6
 	if (Tokenizer_GetArgsCount() > 1) {
 		// DSEdge [Edge] [Pin]
@@ -1067,6 +1096,7 @@ commandResult_t CMD_DeepSleep_SetEdge(const void* context, const char* cmd, cons
 	}
 
 	return CMD_RES_OK;
+#endif
 }
 static commandResult_t CMD_PowerSave_WFI(const void* context, const char* cmd, const char* args, int cmdFlags)
 {

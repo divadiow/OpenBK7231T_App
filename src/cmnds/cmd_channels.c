@@ -7,6 +7,9 @@
 #include <ctype.h>
 #include "cmd_local.h"
 #include "../hal/hal_flashVars.h"
+#if PLATFORM_RDA5981_ALT
+#include "../hal/hal_generic.h"
+#endif
 
 // bit mask telling which channels are hidden from HTTP
 // If given bit is set, then given channel is hidden
@@ -524,8 +527,20 @@ static commandResult_t CMD_PinDeepSleep(const void *context, const char *cmd, co
 	Tokenizer_TokenizeString(args, 0); 
 	
 #if PLATFORM_RDA5981_ALT
-	ADDLOG_ERROR(LOG_FEATURE_CMD, "RDA pin wake is unsupported. Use DeepSleep with a timer.");
-	return CMD_RES_ERROR;
+	int seconds, pin;
+	if (!CMD_RDA_ParseWakeArgs(&seconds, &pin))
+		return CMD_RES_BAD_ARGUMENT;
+	pin = HAL_RDA5981_FindWakePin(pin);
+	if (pin < 0) {
+		ADDLOG_ERROR(LOG_FEATURE_CMD, "PinDeepSleep [seconds] [IO] requires one input on IO0-9, 12, 13, 22 or 23");
+		return CMD_RES_ERROR;
+	}
+	if (!RDA_ScheduleDeepSleep(seconds, pin)) {
+		ADDLOG_ERROR(LOG_FEATURE_CMD, "PinDeepSleep unavailable during OTA, reboot or pending sleep");
+		return CMD_RES_ERROR;
+	}
+	ADDLOG_INFO(LOG_FEATURE_CMD, "PinDeepSleep scheduled on IO%i, timer %i seconds", pin, seconds);
+	return CMD_RES_OK;
 #else
 	g_pinDeepSleepWakeUp = Tokenizer_GetArgIntegerDefault(0, 0);
 	g_bWantPinDeepSleep = 1;
@@ -594,7 +609,7 @@ void CMD_InitChannelCommands(){
 	//cmddetail:"examples":""}
 	CMD_RegisterCommand("FriendlyName", CMD_FriendlyName, NULL);
 	//cmddetail:{"name":"PinDeepSleep","args":"[OptionalTimerForWakeup]",
-	//cmddetail:"descr":"Starts a pin deep sleep (deep sleep that can be interrupted by external IO events like a button press). The argument is an optional extra time to wake up also by timer. See [tutorial](https://www.elektroda.com/rtvforum/topic4041971.html)",
+	//cmddetail:"descr":"Starts a pin deep sleep (deep sleep that can be interrupted by external IO events like a button press). The argument is an optional extra time to wake up also by timer. RDA5981 ALT accepts PinDeepSleep [seconds] [IO] to select one configured input on IO0-9, 12, 13, 22 or 23. Zero seconds disables the backup timer. See [tutorial](https://www.elektroda.com/rtvforum/topic4041971.html)",
 	//cmddetail:"fn":"CMD_PinDeepSleep","file":"cmnds/cmd_channels.c","requires":"",
 	//cmddetail:"examples":""}
 	CMD_RegisterCommand("PinDeepSleep", CMD_PinDeepSleep, NULL);
