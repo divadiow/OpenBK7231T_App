@@ -29,7 +29,8 @@ typedef struct dgrMember_s {
 	uint32_t ip;
 	uint16_t lastSeq;
 	uint16_t acked_sequence;
-	uint32_t unicast_count : 31;
+	uint32_t unicast_count : 30;
+	uint32_t reply_pending : 1;
 	uint32_t received : 1;
 } dgrMember_t;
 
@@ -38,6 +39,9 @@ typedef struct dgrRuntime_s {
 	bool status_pending;
 	bool discovery_synced;
 	uint32_t discovery_power_source;
+	uint32_t power_time;
+	uint32_t request_time;
+	uint32_t reply_time;
 	uint32_t next_announcement_time;
 	uint32_t initial_discovery_remaining;
 	uint32_t next_discovery_time;
@@ -51,6 +55,8 @@ typedef struct dgrRuntime_s {
 	uint32_t next_ack_check_time;
 	uint32_t member_timeout_time;
 	uint16_t ack_check_interval;
+	bool replies_pending;
+	bool peer_discovering;
 	int retry_member_cursor;
 	dgrMember_t members[MAX_DGR_MEMBERS];
 	int member_count;
@@ -110,6 +116,7 @@ static int g_dgr_socket_send = -1;
 static int g_dgr_stat_sent = 0;
 static int g_dgr_stat_received = 0;
 struct sockaddr_in g_mySockAddr;
+static struct sockaddr_in addr;
 
 const char *HAL_GetMyIPString();
 
@@ -442,8 +449,10 @@ static bool DGR_BeginSend(const char *groupName, bool automatic) {
 	index = DGR_SelectGroupByName(groupName);
 	if (index >= 0) {
 		if (!automatic || !g_dgr_initial_discovery_remaining) return true;
-		// Once synchronised, a local switch ends discovery and wins over late replies.
-		if (g_dgr_current->discovery_synced && DGR_IsRelayGroup()) {
+		// After the first RESET a local switch wins even if no reply has
+		// arrived yet. Keep startup changes quiet before the first probe.
+		if ((g_dgr_current->discovery_synced || g_dgr_initial_discovery_remaining < 10)
+			&& DGR_IsRelayGroup()) {
 			g_dgr_initial_discovery_remaining = 0;
 			return true;
 		}
@@ -480,10 +489,20 @@ void DRV_DGR_Dump(byte *message, int len){
 	addLogAdv(LOG_INFO, LOG_FEATURE_DGR,"DRV_DGR_Send_Generic: %s",tmp);
 }
 
+// A local change has no peer address. The broadcast address cannot
+// identify a sender of a status reply.
+#define DGR_LOCAL_POWER 0xFFFFFFFFu
+
+static void DGR_RecordPowerSource(uint32_t source) {
+	g_dgr_current->discovery_power_source = source;
+	g_dgr_current->power_time = DGR_TicksToMilliseconds(xTaskGetTickCount());
+}
+
 static void DRV_DGR_Send_Power(const char *groupName, int channelValues, int numChannels, bool automatic) {
 	int len;
 	byte message[64];
 	if (!DGR_BeginSend(groupName, automatic)) return;
+	if (automatic && DGR_IsRelayGroup()) DGR_RecordPowerSource(DGR_LOCAL_POWER);
 	len = DGR_Quick_FormatPowerState(message,sizeof(message),groupName,g_dgr_send_seq, 0,channelValues, numChannels);
 	DGR_FinishSend(message, len, groupName, automatic);
 }
@@ -659,6 +678,8 @@ void DRV_DGR_processPower(int relayStates, byte relaysCount) {
 
 	addLogAdv(LOG_DEBUG, LOG_FEATURE_DGR, "DRV_DGR_processPower: cnt %i, val %i", (int)relaysCount, relayStates);
 
+	if (g_dgr_current && relaysCount && !(g_dgr_incoming_flags & DGR_FLAG_FULL_STATUS)
+		&& DGR_IsRelayGroup()) DGR_RecordPowerSource(addr.sin_addr.s_addr);
 	if (g_dgr_current && g_dgr_initial_discovery_remaining && relaysCount) {
 		g_dgr_current->discovery_synced = true;
 	}
@@ -710,7 +731,7 @@ void DRV_DGR_processLightBrightness(byte brightness) {
 	LED_SetDimmer(Val255ToVal100(brightness));
 }
 #endif
-static struct sockaddr_in addr;
+
 
 #if WINDOWS
 int DGR_GetMemberCountForTest(void) {
@@ -737,6 +758,7 @@ dgrMember_t *findMember() {
 	g_dgrMembers[i].received = false;
 	g_dgrMembers[i].acked_sequence = 0;
 	g_dgrMembers[i].unicast_count = 0;
+	g_dgrMembers[i].reply_pending = false;
 	return &g_dgrMembers[i];
 }
 
@@ -755,6 +777,11 @@ int DGR_CheckSequence(uint16_t seq) {
 	}
 	addLogAdv(LOG_EXTRADEBUG, LOG_FEATURE_DGR, "DGR_CheckSequence: argument %i, last %i",(int)seq, (int)m->lastSeq);
 	
+	// A solicited snapshot can overtake the sender's live update. Learn
+	// once, without advancing the live receive sequence. Still ACK repeats.
+	if (g_dgr_incoming_flags == (DGR_FLAG_FULL_STATUS | DGR_FLAG_DIRECT) && DGR_IsRelayGroup()) {
+		return g_dgr_current->discovery_synced;
+	}
 	if (m->received && !DGR_IsSequenceNewer(seq, m->lastSeq)) {
 		addLogAdv(LOG_EXTRADEBUG, LOG_FEATURE_DGR, "Seq failed");
 		return 1;
@@ -786,6 +813,7 @@ static void DGR_StartDiscovery(void) {
 	uint32_t now = DGR_TicksToMilliseconds(xTaskGetTickCount());
 	g_dgr_current->discovery_synced = false;
 	g_dgr_current->discovery_power_source = 0;
+	g_dgr_current->peer_discovering = false;
 	g_dgr_initial_discovery_remaining = 10;
 	g_dgr_discovery_sequence = g_dgr_send_seq++;
 	if (g_dgr_send_seq == 0) {
@@ -929,8 +957,46 @@ static void DGR_SendFullStatus(const char *groupName, uint32_t target) {
 
 static void DRV_DGR_SendFullStatus_Callback(void) {
 	dgrMember_t *member = findMember();
-	if (member && member->ip && ((g_dgr_incoming_flags & DGR_FLAG_RESET)
-		|| member->acked_sequence != g_dgr_last_full_status_sequence)) {
+	uint32_t now;
+	if (!member || !member->ip || g_dgr_initial_discovery_remaining) return;
+	now = DGR_TicksToMilliseconds(xTaskGetTickCount());
+	g_dgr_current->request_time = now;
+	g_dgr_current->peer_discovering = true;
+	if (!(g_dgr_incoming_flags & DGR_FLAG_RESET)
+		&& member->acked_sequence == g_dgr_last_full_status_sequence) return;
+	if (!DGR_IsRelayGroup()) {
+		DGR_SendFullStatus(CFG_DeviceGroups_GetNameByIndex(g_dgr_current_index), member->ip);
+		return;
+	}
+	// Sample after one probe interval so a switch travelling alongside
+	// the request can arrive first. Repeated probes must not defer it again.
+	member->reply_pending = true;
+	if (!g_dgr_current->replies_pending) {
+		g_dgr_current->replies_pending = true;
+		g_dgr_current->reply_time = now + DGR_DISCOVERY_INTERVAL;
+	}
+}
+
+// A peer that ACKed a later explicit send will ignore the older retry.
+static bool DGR_MemberCaughtUp(const dgrMember_t *member) {
+	uint16_t ack = member->acked_sequence;
+	return ack && (ack == g_dgr_reliable_sequence || DGR_IsSequenceNewer(ack, g_dgr_reliable_sequence));
+}
+
+static void DGR_RunReplies(uint32_t now) {
+	int i;
+	if (now - g_dgr_current->request_time >= 2 * DGR_DISCOVERY_INTERVAL)
+		g_dgr_current->peer_discovering = false;
+	if (!g_dgr_current->replies_pending || !DGR_TimeReached(now, g_dgr_current->reply_time)) return;
+	g_dgr_current->replies_pending = false;
+	for (i = 0; i < g_curDGRMembers; i++) {
+		dgrMember_t *member = &g_dgrMembers[i];
+		if (!member->reply_pending) continue;
+		member->reply_pending = false;
+		// Let the live retry reach this member first. An ACK for a later
+		// snapshot would otherwise retire the retry even if the switch was lost.
+		if (g_dgr_reliable_message_length && !DGR_MemberCaughtUp(member)
+			&& g_dgr_current->discovery_power_source == DGR_LOCAL_POWER) continue;
 		DGR_SendFullStatus(CFG_DeviceGroups_GetNameByIndex(g_dgr_current_index), member->ip);
 	}
 }
@@ -945,7 +1011,7 @@ static void DGR_RunDiscovery(uint32_t now) {
 		return;
 	}
 	groupName = CFG_DeviceGroups_GetNameByIndex(g_dgr_current_index);
-	// Like Tasmota, leave one probe interval for replies before publishing.
+	// Space probes at the Tasmota discovery cadence.
 	g_dgr_next_discovery_time = now + DGR_DISCOVERY_INTERVAL;
 	if (g_dgr_initial_discovery_remaining == 1) {
 		g_dgr_initial_discovery_remaining = 0;
@@ -967,13 +1033,11 @@ static void DGR_RunDiscovery(uint32_t now) {
 		g_dgr_discovery_sequence, flags);
 	if (DGR_AddToSendQueueInternal(message, len, 0)) {
 		g_dgr_initial_discovery_remaining--;
+		// If only the last probe reached a relay, allow its deferred reply
+		// and a receive tick before publishing our own state.
+		if (g_dgr_initial_discovery_remaining == 1 && !g_dgr_current->discovery_synced && DGR_IsRelayGroup())
+			g_dgr_next_discovery_time += DGR_DISCOVERY_INTERVAL;
 	}
-}
-
-// A peer that ACKed a later explicit send will ignore the older retry.
-static bool DGR_MemberCaughtUp(const dgrMember_t *member) {
-	uint16_t ack = member->acked_sequence;
-	return ack && (ack == g_dgr_reliable_sequence || DGR_IsSequenceNewer(ack, g_dgr_reliable_sequence));
 }
 
 static void DGR_RunReliability(uint32_t now) {
@@ -1029,13 +1093,15 @@ static void DGR_RunReliability(uint32_t now) {
 }
 
 #if WINDOWS
-void DGR_SendLocalPowerForTest(const char *groupName, int power) {
-	DRV_DGR_Send_Power(groupName, power, 1, true);
+void DGR_RunRepliesForTest(uint32_t elapsed) {
+	DGR_RunReplies(g_dgr_current->request_time + elapsed);
 }
 
 void DGR_SetDiscoveringForTest(bool discovering) {
-	if (discovering) DGR_StartDiscovery();
-	else {
+	if (discovering) {
+		DGR_StartDiscovery();
+		DGR_RunDiscovery(g_dgr_next_discovery_time);
+	} else {
 		g_dgr_initial_discovery_remaining = 1;
 		DGR_RunDiscovery(g_dgr_next_discovery_time);
 	}
@@ -1064,8 +1130,11 @@ static void DGR_SetOutputCallbacks(dgrDevice_t *dev) {
 	}
 #endif
 	cbs->processPower = DRV_DGR_processPower;
-	// A lamp snapshot can restore brightness and power together.
-	if (g_dgr_initial_discovery_remaining && DGR_IsRelayGroup()) {
+	// Tasmota multicasts ordinary FULL replies during another peer's
+	// discovery. Protect a concurrent switch for the probe and its retry.
+	if (DGR_IsRelayGroup() && (g_dgr_initial_discovery_remaining ||
+		(g_dgr_current->peer_discovering && DGR_TicksToMilliseconds(xTaskGetTickCount())
+			- g_dgr_current->power_time < 2 * DGR_DISCOVERY_INTERVAL))) {
 		dev->gr.discoveryPowerSource = &g_dgr_current->discovery_power_source;
 	}
 }
@@ -1184,6 +1253,7 @@ static void DRV_DGR_RunQuickTickLocked() {
 			} else {
 				DGR_RunReliability(now);
 			}
+			DGR_RunReplies(now);
 		}
 	}
     // send pending

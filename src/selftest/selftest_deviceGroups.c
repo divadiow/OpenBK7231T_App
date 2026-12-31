@@ -700,8 +700,8 @@ static void DGR_TestRetryState(void) {
 	CMD_ExecuteCommand("stopDriver DGR", 0);
 }
 
-void DGR_SendLocalPowerForTest(const char *groupName, int power);
 void DGR_SetDiscoveringForTest(bool discovering);
+void DGR_RunRepliesForTest(uint32_t elapsed);
 bool DGR_FirstPacketTargetsForTest(const char *ip);
 
 static void Test_DeviceGroups_DiscoveryCollision(void) {
@@ -727,6 +727,11 @@ static void Test_DeviceGroups_DiscoveryCollision(void) {
 	len = DGR_Quick_FormatStatusRequestWithFlags(packet, sizeof(packet), name, 1,
 		DGR_FLAG_RESET | DGR_FLAG_STATUS_REQUEST);
 	DGR_ProcessIncomingPacket((char *)packet, len);
+	SELFTEST_ASSERT(DGR_GetPendingPacketCountForTest() == 1); // ACK only
+	DGR_FlushSendQueue();
+	DGR_RunRepliesForTest(DGR_DISCOVERY_INTERVAL - 1);
+	SELFTEST_ASSERT(DGR_GetPendingPacketCountForTest() == 0);
+	DGR_RunRepliesForTest(DGR_DISCOVERY_INTERVAL);
 	SELFTEST_ASSERT(DGR_FirstPacketTargetsForTest(peer));
 	SELFTEST_ASSERT(DGR_GetPendingPacketByteForTest(0, strlen(TASMOTA_DEVICEGROUPS_HEADER "join") + 3)
 		== (DGR_FLAG_FULL_STATUS | DGR_FLAG_DIRECT));
@@ -735,12 +740,47 @@ static void Test_DeviceGroups_DiscoveryCollision(void) {
 	SELFTEST_ASSERT(DGR_GetPendingPacketByteForTest(0, strlen(TASMOTA_DEVICEGROUPS_HEADER "join") + 3) == 0);
 	DGR_FlushSendQueue();
 
+	// Native Tasmota replies to another member's probe with a multicast FULL.
+	// A local switch wins during that exchange, not indefinitely.
+	CHANNEL_Set(1, 0, 0);
+	DGR_SpoofNextDGRPacketSource("192.168.0.116");
+	len = DGR_Quick_FormatFullStatus(packet, sizeof(packet), name, 19, false,
+		1, 1, DGR_SHARE_POWER, 0, 0, 0, NULL);
+	DGR_ProcessIncomingPacket((char *)packet, len);
+	SELFTEST_ASSERT_CHANNEL(1, 0);
+	DGR_RunRepliesForTest(2 * DGR_DISCOVERY_INTERVAL);
+	len = DGR_Quick_FormatFullStatus(packet, sizeof(packet), name, 20, false,
+		1, 1, DGR_SHARE_POWER, 0, 0, 0, NULL);
+	DGR_ProcessIncomingPacket((char *)packet, len);
+	SELFTEST_ASSERT_CHANNEL(1, 1);
+	DGR_FlushSendQueue();
+
+	// A direct reply can overtake the sender's live packet. Ignore the
+	// conflicting snapshot, but still accept the live change exactly once.
+	DGR_SetDiscoveringForTest(true);
+	DGR_SpoofNextDGRPacketSource("192.168.0.114");
+	len = DGR_Quick_FormatPowerState(packet, sizeof(packet), name, 338, 0, 1, 1);
+	DGR_ProcessIncomingPacket((char *)packet, len);
+	SELFTEST_ASSERT_CHANNEL(1, 1);
+	DGR_SpoofNextDGRPacketSource("192.168.0.115");
+	len = DGR_Quick_FormatFullStatus(packet, sizeof(packet), name, 366, true,
+		0, 1, DGR_SHARE_POWER, 0, 0, 0, NULL);
+	DGR_ProcessIncomingPacket((char *)packet, len);
+	SELFTEST_ASSERT_CHANNEL(1, 1);
+	len = DGR_Quick_FormatPowerState(packet, sizeof(packet), name, 365, 0, 0, 1);
+	DGR_ProcessIncomingPacket((char *)packet, len);
+	SELFTEST_ASSERT_CHANNEL(1, 0);
+	len = DGR_Quick_FormatPowerState(packet, sizeof(packet), name, 365, 0, 1, 1);
+	DGR_ProcessIncomingPacket((char *)packet, len);
+	SELFTEST_ASSERT_CHANNEL(1, 0);
+	DGR_FlushSendQueue();
+
 	// A joining member needs the initial snapshot, then a live change wins
 	// over another peer's older snapshot regardless of its sequence number.
 	for (power = 0; power <= 1; power++) {
 		int seq = 194 + power * 3;
-		DGR_SetDiscoveringForTest(true);
 		CHANNEL_Set(1, power, 0);
+		DGR_SetDiscoveringForTest(true);
 		DGR_SpoofNextDGRPacketSource("192.168.0.111");
 		len = DGR_Quick_FormatFullStatus(packet, sizeof(packet), name, seq, false,
 			!power, 1, DGR_SHARE_POWER, 0, 0, 0, NULL);
@@ -785,7 +825,30 @@ static void Test_DeviceGroups_DiscoveryCollision(void) {
 		0, 1, DGR_SHARE_POWER, 0, 0, 0, NULL);
 	DGR_ProcessIncomingPacket((char *)packet, len);
 	DGR_FlushSendQueue();
-	DGR_SendLocalPowerForTest(name, 1);
+	// A second peer must not undo the first reply before the local
+	// change reaches the send callback.
+	DGR_SpoofNextDGRPacketSource("192.168.0.117");
+	len = DGR_Quick_FormatFullStatus(packet, sizeof(packet), name, 308, true,
+		1, 1, DGR_SHARE_POWER, 0, 0, 0, NULL);
+	DGR_ProcessIncomingPacket((char *)packet, len);
+	SELFTEST_ASSERT_CHANNEL(1, 0);
+	DGR_FlushSendQueue();
+	CHANNEL_Set(1, 1, 0);
+	len = DGR_Quick_FormatFullStatus(packet, sizeof(packet), name, 309, true,
+		0, 1, DGR_SHARE_POWER, 0, 0, 0, NULL);
+	DGR_ProcessIncomingPacket((char *)packet, len);
+	SELFTEST_ASSERT_CHANNEL(1, 1);
+	DGR_FlushSendQueue();
+
+	// No peer has replied yet, but the first RESET is already on the wire.
+	DGR_SetDiscoveringForTest(true);
+	DGR_FlushSendQueue();
+	CHANNEL_Set(1, 0, 0);
+	len = DGR_Quick_FormatFullStatus(packet, sizeof(packet), name, 310, true,
+		1, 1, DGR_SHARE_POWER, 0, 0, 0, NULL);
+	DGR_ProcessIncomingPacket((char *)packet, len);
+	SELFTEST_ASSERT_CHANNEL(1, 0);
+	SELFTEST_ASSERT(DGR_GetPendingPacketCountForTest() == 1);
 	SELFTEST_ASSERT(DGR_GetPendingPacketByteForTest(0, strlen(TASMOTA_DEVICEGROUPS_HEADER "join") + 3) == 0);
 	CMD_ExecuteCommand("stopDriver DGR", 0);
 }
