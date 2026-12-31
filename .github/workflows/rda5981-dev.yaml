@@ -1,7 +1,7 @@
 name: RDA5981 development
 on:
   push:
-    branches: [rda5981-freertos]
+    branches: [rda5981-freertos, rda5981-freertos-11.3.4]
 
 permissions:
   contents: read

@@ -4,6 +4,7 @@ on:
     branches:
       - '**'
       - '!rda5981-freertos'
+      - '!rda5981-freertos-11.3.4'
   pull_request:
     branches: 
       - '**'
