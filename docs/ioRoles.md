@@ -104,4 +104,5 @@ Do not add anything here, as it will overwritten with next rebuild.
 | BL0939_SCLK | Software SPI clock pin for BL0939 SPI energy measuring devices. |
 | BL0939_MOSI | Software SPI MOSI/SDI pin for BL0939 SPI energy measuring devices. |
 | BL0939_MISO | Software SPI MISO/SDO pin for BL0939 SPI energy measuring devices. |
+| TglChanOnTgl_NoPullUp | Toggles the linked channel on each debounced input change. Use an externally biased or actively driven input. |
 | Total_Options | Current total number of available IOR roles |

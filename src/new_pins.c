@@ -1141,13 +1141,17 @@ void PIN_SetPinRoleForPinIndex(int index, int role) {
 
 		case IOR_ToggleChannelOnToggle:
 		case IOR_ToggleChannelOnToggle_pd:
+		case IOR_ToggleChannelOnToggle_NoPup:
 		{
 			// add to active inputs
 			falling = 1;
 			setGPIActive(index, 1, falling);
 
 			// digital input
-			if (role == IOR_ToggleChannelOnToggle_pd) {
+			if (role == IOR_ToggleChannelOnToggle_NoPup) {
+				HAL_PIN_Setup_Input(index);
+			}
+			else if (role == IOR_ToggleChannelOnToggle_pd) {
 				HAL_PIN_Setup_Input_Pulldown(index);
 			}
 			else {
@@ -2372,7 +2376,8 @@ void PIN_ticks(void* param)
 #endif
 			}
 			else if (g_cfg.pins.roles[i] == IOR_ToggleChannelOnToggle
-				|| g_cfg.pins.roles[i] == IOR_ToggleChannelOnToggle_pd) {
+				|| g_cfg.pins.roles[i] == IOR_ToggleChannelOnToggle_pd
+				|| g_cfg.pins.roles[i] == IOR_ToggleChannelOnToggle_NoPup) {
 				value = PIN_ReadDigitalInputValue_WithInversionIncluded(i);
 			
 				if (value) {

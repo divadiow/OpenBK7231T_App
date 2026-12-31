@@ -111,6 +111,18 @@ void Test_ButtonEvents() {
 	Sim_RunFrames(100, false);
 	SELFTEST_ASSERT_CHANNEL(5, 1); // toggled
 
+	// A high input at setup must not toggle a relay that starts off.
+	SELFTEST_ASSERT(PIN_ParsePinRoleName("TglChanOnTgl_NoPullUp") == IOR_ToggleChannelOnToggle_NoPup);
+	CHANNEL_Set(5, 0, 0);
+	PIN_SetPinRoleForPinIndex(10, IOR_ToggleChannelOnToggle_NoPup);
+	Sim_RunFrames(100, false);
+	SELFTEST_ASSERT_CHANNEL(5, 0);
+	SIM_SetSimulatedPinValue(10, false);
+	Sim_RunFrames(100, false);
+	SELFTEST_ASSERT_CHANNEL(5, 1);
+	SIM_SetSimulatedPinValue(10, true);
+	Sim_RunFrames(100, false);
+	SELFTEST_ASSERT_CHANNEL(5, 0);
 }
 
 

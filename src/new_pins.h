@@ -700,6 +700,13 @@ typedef enum ioRole_e {
 	//iodetail:"file":"new_pins.h",
 	//iodetail:"driver":"BL0939SPI"}
 	IOR_BL0939_MISO,
+	//iodetail:{"name":"TglChanOnTgl_NoPullUp",
+	//iodetail:"title":"Toggle channel on either edge without a pull-up",
+	//iodetail:"descr":"Toggles the linked channel on each debounced input change. Use an externally biased or actively driven input.",
+	//iodetail:"enum":"IOR_ToggleChannelOnToggle_NoPup",
+	//iodetail:"file":"new_pins.h",
+	//iodetail:"driver":""}
+	IOR_ToggleChannelOnToggle_NoPup,
 	//iodetail:{"name":"Total_Options",
 	//iodetail:"title":"TODO",
 	//iodetail:"descr":"Current total number of available IOR roles",
