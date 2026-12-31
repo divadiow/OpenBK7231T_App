@@ -3,6 +3,7 @@ on:
   push:
     branches:
       - '**'
+      - '!rda5981-freertos'
   pull_request:
     branches: 
       - '**'
