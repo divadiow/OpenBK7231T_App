@@ -1268,12 +1268,11 @@ OSStatus rtos_suspend_thread(beken_thread_t* thread);
 #include "semphr.h"
 #include "queue.h"
 #include "event_groups.h"
-#undef LWIP_TIMEVAL_PRIVATE
-#define LWIP_TIMEVAL_PRIVATE 0
 
 
 typedef unsigned int UINT32;
 
+int __wrap_printf(const char *format, ...);
 #define bk_printf __wrap_printf
 #define os_malloc malloc
 #define os_free free
