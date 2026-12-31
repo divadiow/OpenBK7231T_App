@@ -907,7 +907,7 @@ OpenTXW81X: prebuild_OpenTXW81X
 	cp sdk/OpenTXW81X/project/APP.bin output/$(APP_VERSION)/OpenTXW81X_$(APP_VERSION).bin
 	cp sdk/OpenTXW81X/project/APP_compress.bin output/$(APP_VERSION)/OpenTXW81X_$(APP_VERSION)_ota.img
 	
-# Experimental UART image only. The Mbed OTA layout is unverified on FreeRTOS.
+# Both RDA targets use the same serial bootloader and LZMA OTA layout.
 .PHONY: OpenRDA5981_ALT
 OpenRDA5981_ALT: prebuild_OpenRDA5981_ALT
 	$(MAKE) -C $(RDA_ALT_SDK) APP_VERSION=$(APP_VERSION) OBK_VARIANT=$(OBK_VARIANT) -j $(shell nproc)
@@ -915,6 +915,9 @@ OpenRDA5981_ALT: prebuild_OpenRDA5981_ALT
 	python3 $(RDA_ALT_SDK)/ota_lzma/image_pack_firmware.py $(RDA_ALT_SDK)/bin/app.bin $(APP_VERSION) 0
 	@test "$$(wc -c < $(RDA_ALT_SDK)/ota_lzma/bootloader.bin)" -eq 8192
 	cat $(RDA_ALT_SDK)/ota_lzma/bootloader.bin $(RDA_ALT_SDK)/bin/app_fwpacked.bin > output/$(APP_VERSION)/OpenRDA5981_ALT_$(APP_VERSION).bin
+	$(RDA_ALT_SDK)/ota_lzma/xz --format=lzma -A -z -k -v -c $(RDA_ALT_SDK)/bin/app.bin > $(RDA_ALT_SDK)/bin/app.bin.lzma
+	python3 $(RDA_ALT_SDK)/ota_lzma/ota_pack_image_lzma.py $(RDA_ALT_SDK)/bin/app.bin $(RDA_ALT_SDK)/bin/app.bin.lzma output/$(APP_VERSION)/OpenRDA5981_ALT_$(APP_VERSION)_ota.img $(APP_VERSION)
+	@test "$$(wc -c < output/$(APP_VERSION)/OpenRDA5981_ALT_$(APP_VERSION)_ota.img)" -le $$((0xF4000 - 0x95000))
 
 .PHONY: OpenRDA5981
 OpenRDA5981: prebuild_OpenRDA5981

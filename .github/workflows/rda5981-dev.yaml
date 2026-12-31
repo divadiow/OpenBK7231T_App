@@ -39,7 +39,7 @@ jobs:
         if: matrix.platform == 'OpenRDA5981_ALT'
         run: |
           python3 -m pip install unicorn==2.1.4
-          python3 sdk/OpenRDA5981_FreeRTOS/tests/smoke.py sdk/OpenRDA5981_FreeRTOS
+          python3 sdk/OpenRDA5981_FreeRTOS/tests/smoke.py sdk/OpenRDA5981_FreeRTOS output/*/OpenRDA5981_ALT_*_ota.img
       - uses: actions/upload-artifact@v6
         with:
           name: ${{ matrix.platform }}-${{ github.sha }}

@@ -4,6 +4,7 @@ CFLAGS += -DPLATFORM_RDA5981_ALT=1 $(OBK_CFLAGS) \
 	-I$(OBK_DIR)/include -I$(OBK_DIR)/libraries/berry/src -I$(OBK_DIR)/libraries/easyflash/inc
 
 APP_SRC := $(OBKM_SRC) \
+	$(OBK_SRCS)hal/rda5981/hal_ota_rda5981.c \
 	$(OBK_SRCS)hal/rda5981/hal_generic_rda5981_alt.c \
 	$(OBK_SRCS)hal/rda5981/hal_flashConfig_rda5981.c \
 	$(OBK_SRCS)hal/rda5981/hal_flashVars_rda5981.c \
