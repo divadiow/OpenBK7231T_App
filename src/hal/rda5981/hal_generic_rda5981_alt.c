@@ -4,11 +4,21 @@
 #include <string.h>
 #include <easyflash.h>
 #include "rda5981.h"
+#include "rda_ccfg_api.h"
 #include "rda_flash.h"
 
 void HAL_RebootModule(void)
 {
-	NVIC_SystemReset();
+	// Match RDA's hal_reboot and Mbed rda_sys_softreset. Restore the boot
+	// clocks and reset the MAC before returning control to the ROM.
+	__disable_irq();
+	rda_ccfg_ckrst();
+	rda_ccfg_perrst();
+	__DSB();
+	SCB->AIRCR = (0x5FAUL << SCB_AIRCR_VECTKEY_Pos) |
+		(SCB->AIRCR & SCB_AIRCR_PRIGROUP_Msk) | SCB_AIRCR_VECTRESET_Msk;
+	__DSB();
+	for (;;) __NOP();
 }
 
 void HAL_Delay_us(int us)

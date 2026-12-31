@@ -1086,8 +1086,10 @@ void Main_OnEverySecond()
 #endif       
 			DRV_SavePowerMeterDriverStatistics();
 			ADDLOGF_INFO("Rebooting...");
-			// call disconnect so that fast connect wouldn't fail
+#if !PLATFORM_RDA5981_ALT
+			// RDA ALT has no fast connect and its disconnect waits for the Wi-Fi daemon.
 			HAL_DisconnectFromWifi();
+#endif
 			HAL_RebootModule();
 		}
 		else {
