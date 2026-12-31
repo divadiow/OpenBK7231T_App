@@ -244,6 +244,17 @@ static int8_t timer_id = -1;
 static volatile bool timer_running;
 static volatile uint32_t last_tick, frozen_ticks;
 
+// A successful SDK start does not prove interrupts are arriving. Keep
+// the same absolute deadline as a backup even if the driver mutex is busy.
+// Stop detaches the map under this same critical section.
+void Bridge_CheckDeadline(void)
+{
+    if (!timer_running) return;
+    BR_LOCK();
+    if (timer_running) Bridge_Service(Bridge_Now(), 0);
+    BR_UNLOCK();
+}
+
 static void Bridge_Timer(void *arg)
 {
     uint32_t now;

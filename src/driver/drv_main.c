@@ -1778,6 +1778,9 @@ void DRV_OnEverySecond() {
 }
 void DRV_RunQuickTick() {
 	int i;
+#if PLATFORM_BEKEN && ENABLE_DRIVER_BRIDGE && !defined(OBK_DISABLE_ALL_DRIVERS)
+	Bridge_CheckDeadline();
+#endif
 
 	if (DRV_Mutex_Take(0) == false) {
 		return;

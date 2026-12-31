@@ -52,7 +52,7 @@ extern int g_dhtsCount;
 #if ENABLE_DRIVER_BRIDGE && !defined(OBK_DISABLE_ALL_DRIVERS)
 bool Bridge_StopForConfig(void);
 bool Bridge_PreparePinChange(int oldRole, int newRole);
-#ifdef WINDOWS
+#if defined(WINDOWS) || PLATFORM_BEKEN
 void Bridge_CheckDeadline(void);
 #endif
 #endif
