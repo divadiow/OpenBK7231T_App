@@ -168,7 +168,7 @@ int RDA_CanAssignRole(int index, int role, const byte *roles)
 
 // Check the final layout, then release outgoing PWM and IRQ resources.
 // Leave unsupported assignments imported from Mbed alone until edited.
-int RDA_PreparePinRoles(const byte *roles)
+int RDA_PreparePinRoles(const byte *roles, const byte *channels, int *changed)
 {
 	for (int i = 0; i < PLATFORM_GPIO_MAX; i++)
 		if (roles[i] != g_cfg.pins.roles[i] && !RDA_CanAssignRole(i, roles[i], roles))
@@ -178,10 +178,33 @@ int RDA_PreparePinRoles(const byte *roles)
 	for (int i = 0; i < g_numPins; i++) {
 		if (g_pins[i].pwm && !pwmRole(roles[i]))
 			HAL_PIN_PWM_Stop(i);
-		if (counterRole(g_cfg.pins.roles[i]) && !counterRole(roles[i]))
+		if (roles[i] == g_cfg.pins.roles[i])
+			continue;
+		if (counterRole(g_cfg.pins.roles[i])) {
 			HAL_DetachInterrupt(i);
+			RDA_DrainCounter(i, -1);
+		}
+		// The first edge may arrive as soon as the role setter arms the pad.
+		// Install its destination first, irrespective of form or JSON order.
+		if (counterRole(roles[i]) && channels[i] != g_cfg.pins.channels[i]) {
+			PIN_SetPinChannelForPinIndex(i, channels[i]);
+			(*changed)++;
+		}
 	}
 	return 1;
+}
+
+// A saved layout can contain more than two counters. When an edit frees
+// a route, restart any remaining valid counter after the whole swap.
+void RDA_ResumeCounters(void)
+{
+	if (!g_enable_pins) return;
+	for (int i = 0; i < g_numPins; i++) {
+		int role = g_cfg.pins.roles[i];
+		if (counterRole(role) && !RDA_InterruptAttached(i) &&
+			RDA_CanAssignRole(i, role, g_cfg.pins.roles))
+			PIN_SetPinRoleForPinIndex(i, role);
+	}
 }
 #endif
 

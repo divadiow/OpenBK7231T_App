@@ -1179,9 +1179,10 @@ static int rda_pin_value_end(jsmntok_t *t, int i, int count)
 
 // The web app can send numbers or decimal strings. Check the whole request
 // before touching pins, regardless of the order of roles and channels.
-static int rda_validate_pins(char *json, jsmntok_t *t, int count)
+static int rda_validate_pins(char *json, jsmntok_t *t, int count, int *changed)
 {
-	byte roles[PLATFORM_GPIO_MAX];
+	byte roles[PLATFORM_GPIO_MAX], channels[PLATFORM_GPIO_MAX];
+	memcpy(channels, g_cfg.pins.channels, sizeof(channels));
 	memcpy(roles, g_cfg.pins.roles, sizeof(roles));
 	bool seenRoles = false, seenChannels = false;
 	for (int i = 1; i < count; i++) {
@@ -1215,9 +1216,11 @@ static int rda_validate_pins(char *json, jsmntok_t *t, int count)
 				return 0;
 			if (isRole)
 				roles[j] = value;
+			else
+				channels[j] = value;
 		}
 	}
-	return !seenRoles || RDA_PreparePinRoles(roles);
+	return !seenRoles || RDA_PreparePinRoles(roles, channels, changed);
 }
 #endif
 
@@ -1260,7 +1263,7 @@ static int http_rest_post_pins(http_request_t* request) {
 	}
 
 #if PLATFORM_RDA5981_ALT
-	if (!rda_validate_pins(json_str, t, r)) {
+	if (!rda_validate_pins(json_str, t, r, &iChanged)) {
 		os_free(p);
 		os_free(t);
 		return http_rest_error(request, 400, "Invalid RDA pins, shared PWM conflict or more than two counters");
@@ -1345,6 +1348,9 @@ static int http_rest_post_pins(http_request_t* request) {
 		}
 	}
 	if (iChanged) {
+#if PLATFORM_RDA5981_ALT
+		RDA_ResumeCounters();
+#endif
 		CFG_Save_SetupTimer();
 		ADDLOG_DEBUG(LOG_FEATURE_API, "Changed %d - saved to flash", iChanged);
 	}

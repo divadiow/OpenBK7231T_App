@@ -3196,7 +3196,8 @@ int http_fn_cfg_pins(http_request_t* request) {
 	poststr(request, "<p>Use up to two counters. Counter_r counts rising edges and Counter_f counts falling edges.</p>");
 	poststr(request, "<p>RDA5981 inputs need external bias. This SDK cannot configure pull-up or pull-down resistors.</p>");
 	poststr(request, "<p>Use one PWM pin per pair: IO0/24, IO8/22 and IO25/27. IO3 uses PWM4 and clamps low frequencies to about 1.22 kHz.</p>");
-	byte roles[PLATFORM_GPIO_MAX];
+	byte roles[PLATFORM_GPIO_MAX], channels[PLATFORM_GPIO_MAX];
+	memcpy(channels, g_cfg.pins.channels, sizeof(channels));
 	bool validPins = true;
 	memcpy(roles, g_cfg.pins.roles, sizeof(roles));
 	for (i = 0; i < PLATFORM_GPIO_MAX; i++) {
@@ -3213,10 +3214,12 @@ int http_fn_cfg_pins(http_request_t* request) {
 				long ch = strtol(tmpB, &end, 10);
 				if (end == tmpB || *end || ch < 0 || ch >= CHANNEL_MAX)
 					validPins = false;
+				else if (*prefix == 'r')
+					channels[i] = ch;
 			}
 		}
 	}
-	validPins = validPins && RDA_PreparePinRoles(roles);
+	validPins = validPins && RDA_PreparePinRoles(roles, channels, &iChanged);
 	if (!validPins)
 		poststr(request, "<p>Invalid pin or channel, shared PWM conflict or more than two counters. No changes applied.</p>");
 #endif
@@ -3274,6 +3277,9 @@ int http_fn_cfg_pins(http_request_t* request) {
 		}
 	}
 	if (iChangedRequested > 0) {
+#if PLATFORM_RDA5981_ALT
+		RDA_ResumeCounters();
+#endif
 		// Anecdotally, if pins are configured badly, the
 		// second-timer breaks. To reconfigure, force
 		// saving the configuration instead of waiting.

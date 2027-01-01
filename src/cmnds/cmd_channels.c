@@ -290,6 +290,9 @@ static commandResult_t CMD_SetPinRole(const void *context, const char *cmd, cons
 		}
 #endif
 		PIN_SetPinRoleForPinIndex(pin,roleIndex);
+#if PLATFORM_RDA5981_ALT
+		RDA_ResumeCounters();
+#endif
 	}
 
 	return CMD_RES_OK;

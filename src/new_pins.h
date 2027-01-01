@@ -1800,8 +1800,9 @@ const char* PIN_GetPinNameAlias(int index);
 #if PLATFORM_RDA5981_ALT
 int RDA_PinSupportsRole(int index, int role);
 int RDA_CanAssignRole(int index, int role, const byte *roles);
-int RDA_PreparePinRoles(const byte *roles);
+int RDA_PreparePinRoles(const byte *roles, const byte *channels, int *changed);
 int RDA_InterruptAttached(int index);
+void RDA_ResumeCounters(void);
 void RDA_DrainCounter(int index, int newChannel);
 void RDA_ResetPinResources(void);
 #endif
