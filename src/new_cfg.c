@@ -18,6 +18,9 @@
 mainConfig_t g_cfg = { 0 };
 int g_configInitialized = 0;
 int g_cfg_pendingChanges = 0;
+#if PLATFORM_RDA5981_ALT
+static bool configReadFailed;
+#endif
 
 #define CFG_IDENT_0 'C'
 #define CFG_IDENT_1 'F'
@@ -513,7 +516,39 @@ void CFG_SetMac(char *mac) {
 		g_cfg_pendingChanges++;
 	}
 }
+
 void CFG_Save_IfThereArePendingChanges() {
+#if PLATFORM_RDA5981_ALT
+	if (!g_cfg_pendingChanges || configReadFailed || !HAL_RDA5981_LockConfig())
+		return;
+
+	// A setter can run while EasyFlash computes the blob CRC or programs
+	// pages. Only the short copy and comparison need to exclude task switches.
+	mainConfig_t *snapshot = g_cfg_pendingChanges ? os_malloc(sizeof(g_cfg)) : NULL;
+	if (snapshot) {
+		vTaskSuspendAll();
+		memcpy(snapshot, &g_cfg, sizeof(g_cfg));
+		int changes = g_cfg_pendingChanges;
+		xTaskResumeAll();
+
+		snapshot->version = MAIN_CFG_VERSION;
+		snapshot->changeCounter++;
+		snapshot->crc = CFG_CalcChecksum(snapshot);
+		if (HAL_Configuration_SaveConfigMemory(snapshot, sizeof(g_cfg))) {
+			vTaskSuspendAll();
+			g_cfg.version = snapshot->version;
+			g_cfg.changeCounter = snapshot->changeCounter;
+			g_cfg.crc = snapshot->crc;
+			if (changes == g_cfg_pendingChanges && !memcmp(snapshot, &g_cfg, sizeof(g_cfg)))
+				g_cfg_pendingChanges = 0;
+			xTaskResumeAll();
+		} else {
+			ADDLOG_ERROR(LOG_FEATURE_CFG, "Configuration save failed, keeping pending changes");
+		}
+		os_free(snapshot);
+	}
+	HAL_RDA5981_UnlockConfig();
+#else
 	if(g_cfg_pendingChanges > 0) {
 		g_cfg.version = MAIN_CFG_VERSION;
 		g_cfg.changeCounter++;
@@ -521,6 +556,7 @@ void CFG_Save_IfThereArePendingChanges() {
 		HAL_Configuration_SaveConfigMemory(&g_cfg,sizeof(g_cfg));
 		g_cfg_pendingChanges = 0;
 	}
+#endif
 }
 void CFG_DeviceGroups_SetName(const char *s) {
 	// this will return non-zero if there were any changes
@@ -820,7 +856,14 @@ void CFG_SetDisableWebServer(byte value) {
 void CFG_InitAndLoad() {
 	byte chkSum;
 
+#if PLATFORM_RDA5981_ALT
+	// Never replace a potentially valid record with defaults after an init error.
+	configReadFailed = HAL_Configuration_ReadConfigMemory(&g_cfg, sizeof(g_cfg)) < 0;
+	if (configReadFailed)
+		ADDLOG_ERROR(LOG_FEATURE_CFG, "EasyFlash init failed, configuration saves disabled until reload");
+#else
 	HAL_Configuration_ReadConfigMemory(&g_cfg,sizeof(g_cfg));
+#endif
 	chkSum = CFG_CalcChecksum(&g_cfg);
 	if(g_cfg.ident0 != CFG_IDENT_0 || g_cfg.ident1 != CFG_IDENT_1 || g_cfg.ident2 != CFG_IDENT_2
 		|| chkSum != g_cfg.crc) {

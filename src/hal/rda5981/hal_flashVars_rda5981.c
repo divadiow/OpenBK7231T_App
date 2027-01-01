@@ -15,21 +15,50 @@ static int g_loaded = 0;
 		counter++; \
 	}
 
+#if PLATFORM_RDA5981_ALT
+#include "../hal_flashConfig.h"
+#else
 extern void InitEasyFlashIfNeeded();
+#endif
 
 static int ReadFlashVars(void* target, int dataLen)
 {
+#if PLATFORM_RDA5981_ALT
+	if (!HAL_RDA5981_LockConfig()) return 0;
+#else
 	InitEasyFlashIfNeeded();
+#endif
 	int readLen;
 	ADDLOG_DEBUG(LOG_FEATURE_CFG, "ReadFlashVars: will read %d bytes", dataLen);
 	readLen = ef_get_env_blob(KV_KEY_FLASH_VARS, target, dataLen, NULL);
 	ADDLOG_DEBUG(LOG_FEATURE_CFG, "ReadFlashVars: really loaded %d bytes", readLen);
 	g_loaded = 1;
+#if PLATFORM_RDA5981_ALT
+	HAL_RDA5981_UnlockConfig();
+	return readLen;
+#else
 	return dataLen;
+#endif
 }
 
 static int SaveFlashVars(void* src, int dataLen)
 {
+#if PLATFORM_RDA5981_ALT
+	if (!g_loaded || !HAL_RDA5981_LockConfig()) return 0;
+	FLASH_VARS_STRUCTURE snapshot;
+	taskENTER_CRITICAL();
+	memcpy(&snapshot, src, sizeof(snapshot));
+	taskEXIT_CRITICAL();
+	EfErrCode res = ef_set_env_blob(KV_KEY_FLASH_VARS, &snapshot, sizeof(snapshot));
+	// Boot status and retained channels have no periodic save retry.
+	if (res == EF_WRITE_ERR)
+		res = ef_set_env_blob(KV_KEY_FLASH_VARS, &snapshot, sizeof(snapshot));
+	HAL_RDA5981_UnlockConfig();
+	if (res != EF_NO_ERR) {
+		ADDLOG_ERROR(LOG_FEATURE_CFG, "Flash variables save failed (%d)", res);
+		return 0;
+	}
+#else
 	InitEasyFlashIfNeeded();
 	EfErrCode res;
 
@@ -44,6 +73,7 @@ static int SaveFlashVars(void* src, int dataLen)
 		ADDLOG_DEBUG(LOG_FEATURE_CFG, "SaveFlashVars: EF_ENV_ARG_ERR for %d bytes", dataLen);
 		return 0;
 	}
+#endif
 	ADDLOG_DEBUG(LOG_FEATURE_CFG, "SaveFlashVars: saved %d bytes", dataLen);
 	return dataLen;
 }
