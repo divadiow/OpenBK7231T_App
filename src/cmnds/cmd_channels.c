@@ -306,6 +306,20 @@ static commandResult_t CMD_SetPinChannel(const void *context, const char *cmd, c
 	}
 
 #if PLATFORM_RDA5981_ALT
+	// The generic integer conversion accepts a partial number or turns a
+	// typo into channel zero. Validate both arguments before either setter.
+	if (Tokenizer_GetArgsCount() > 3)
+		return CMD_RES_BAD_ARGUMENT;
+	for (int i = 1; i < Tokenizer_GetArgsCount(); i++) {
+		const char *arg = Tokenizer_GetArgFrom(i); // before $CH expansion
+		bool reference = !strncmp(arg, "$CH", 3);
+		if (reference)
+			arg += 3;
+		char *end;
+		long value = strtol(arg, &end, !reference && !strncmp(arg, "0x", 2) ? 16 : 10);
+		if (*arg < '0' || *arg > '9' || (*end && !isWhiteSpace(*end)) || value >= CHANNEL_MAX)
+			return CMD_RES_BAD_ARGUMENT;
+	}
 	pin = Tokenizer_GetPin(0, -1); // Match SetPinRole's IO and pad aliases.
 #else
 	pin = Tokenizer_GetArgInteger(0);
