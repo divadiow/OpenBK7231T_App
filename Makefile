@@ -925,8 +925,7 @@ OpenRDA5981_ALT: prebuild_OpenRDA5981_ALT
 	python3 $(RDA_ALT_SDK)/ota_lzma/image_pack_firmware.py $(RDA_ALT_SDK)/bin/app.bin $(APP_VERSION) 0
 	@test "$$(wc -c < $(RDA_ALT_SDK)/ota_lzma/bootloader.bin)" -eq 8192
 	cat $(RDA_ALT_SDK)/ota_lzma/bootloader.bin $(RDA_ALT_SDK)/bin/app_fwpacked.bin > output/$(APP_VERSION)/OpenRDA5981_ALT_$(APP_VERSION).bin
-	$(RDA_ALT_SDK)/ota_lzma/xz --format=lzma -A -z -k -v -c $(RDA_ALT_SDK)/bin/app.bin > $(RDA_ALT_SDK)/bin/app.bin.lzma
-	python3 $(RDA_ALT_SDK)/ota_lzma/ota_pack_image_lzma.py $(RDA_ALT_SDK)/bin/app.bin $(RDA_ALT_SDK)/bin/app.bin.lzma output/$(APP_VERSION)/OpenRDA5981_ALT_$(APP_VERSION)_ota.img $(APP_VERSION)
+	python3 $(RDA_ALT_SDK)/ota_lzma/ota_pack_image_lzma.py $(RDA_ALT_SDK)/bin/app.bin output/$(APP_VERSION)/OpenRDA5981_ALT_$(APP_VERSION)_ota.img
 	$(call check_rda_ota,output/$(APP_VERSION)/OpenRDA5981_ALT_$(APP_VERSION)_ota.img)
 
 .PHONY: OpenRDA5981
