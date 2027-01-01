@@ -1263,7 +1263,7 @@ static int http_rest_post_pins(http_request_t* request) {
 	if (!rda_validate_pins(json_str, t, r)) {
 		os_free(p);
 		os_free(t);
-		return http_rest_error(request, 400, "Invalid RDA pins or shared PWM conflict");
+		return http_rest_error(request, 400, "Invalid RDA pins, shared PWM conflict or more than two counters");
 	}
 #endif
 

@@ -3193,6 +3193,7 @@ int http_fn_cfg_pins(http_request_t* request) {
 	poststr(request, "<p>Only for button roles another field will be provided to enter channel to toggle when doing double click. ");
 	poststr(request, "It shows up when you change role to button.</p>");
 #if PLATFORM_RDA5981_ALT
+	poststr(request, "<p>Use up to two counters. Counter_r counts rising edges and Counter_f counts falling edges.</p>");
 	poststr(request, "<p>RDA5981 inputs need external bias. This SDK cannot configure pull-up or pull-down resistors.</p>");
 	poststr(request, "<p>Use one PWM pin per pair: IO0/24, IO8/22 and IO25/27. IO3 uses PWM4 and clamps low frequencies to about 1.22 kHz.</p>");
 	byte roles[PLATFORM_GPIO_MAX];
@@ -3217,7 +3218,7 @@ int http_fn_cfg_pins(http_request_t* request) {
 	}
 	validPins = validPins && RDA_PreparePinRoles(roles);
 	if (!validPins)
-		poststr(request, "<p>Invalid channel, unsupported pin role or shared PWM conflict. No changes applied.</p>");
+		poststr(request, "<p>Invalid pin or channel, shared PWM conflict or more than two counters. No changes applied.</p>");
 #endif
 #if PLATFORM_BK7231N || PLATFORM_BK7231T
 	poststr(request, "<p>BK7231N/BK7231T supports PWM only on pins 6, 7, 8, 9, 24 and 26!</p>");
@@ -3318,7 +3319,11 @@ int http_fn_cfg_pins(http_request_t* request) {
 		"ee.disabled = (ch<2); ee.style.display= ch<2 ? 'none' : 'inline';"
 		"}");
 
+#if PLATFORM_RDA5981_ALT
+	poststr(request, "function f(alias, id, c, b, ch1, ch2, irq) {"
+#else
 	poststr(request, "function f(alias, id, c, b, ch1, ch2) {"
+#endif
 		"let f = document.getElementById(\"x\");"
 		"let d = document.createElement(\"div\");"
 		"d.className = \"hdiv\";"
@@ -3330,7 +3335,7 @@ int http_fn_cfg_pins(http_request_t* request) {
 		"d.appendChild(s);"
 		"	for (var i = 0; i < sr.length; i++) {"
 #if PLATFORM_RDA5981_ALT
-		"	if(!sr[i][0]) continue;"
+		"	if(!sr[i][0] || (!irq && sr[i][0].startsWith(\"Counter_\"))) continue;"
 #endif
 		"	if(b && sr[i][0].startsWith(\"PWM\")) continue; "
 		"var o = document.createElement(\"option\");"
@@ -3414,6 +3419,9 @@ int http_fn_cfg_pins(http_request_t* request) {
 		else {
 			hprintf255(request, "null,", ch);
 		}
+#if PLATFORM_RDA5981_ALT
+		hprintf255(request, "%i", RDA_PinSupportsRole(i, IOR_Counter_r));
+#endif
 		hprintf255(request, ");");
 
 	}
