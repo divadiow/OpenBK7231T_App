@@ -6,6 +6,9 @@
 #include "../cmnds/cmd_local.h"
 #include "../logging/logging.h"
 #include "../hal/hal_uart.h"
+#if PLATFORM_RDA5981
+#include "serial_api.h"
+#endif
 
 //#define UART_ALWAYSFIRSTBYTES 
 #define UART_DEFAULT_BUFIZE 512
@@ -64,13 +67,32 @@ void UART_InitReceiveRingBufferEx(int auartindex, int size){
   uartbuf_t* fuartbuf=UART_GetBufFromPort(auartindex);
   //XJIKKA 20241122 - Note that the actual usable buffer size must be g_recvBufSize-1, 
     //otherwise there would be no difference between an empty and a full buffer.
+#if PLATFORM_RDA5981
+    // RX can already be enabled. Publish a complete ring in one short
+    // critical section and leave the old ring intact if allocation fails.
+    if (size < 2)
+        return;
+    byte *replacement = (byte*)malloc(size);
+    if (!replacement)
+        return;
+    memset(replacement, 0, size);
+    uint32_t mask = __get_PRIMASK();
+    __disable_irq();
+    byte *old = fuartbuf->g_recvBuf;
+    fuartbuf->g_recvBuf = replacement;
+#else
 	  if(fuartbuf->g_recvBuf!=0)
         free(fuartbuf->g_recvBuf);
 	  fuartbuf->g_recvBuf = (byte*)malloc(size);
 	  memset(fuartbuf->g_recvBuf,0,size);
+#endif
     fuartbuf->g_recvBufSize = size;
     fuartbuf->g_recvBufIn = 0;
     fuartbuf->g_recvBufOut = 0;
+#if PLATFORM_RDA5981
+    __set_PRIMASK(mask);
+    free(old);
+#endif
 }
 
 void UART_InitReceiveRingBuffer(int size) {
@@ -128,6 +150,10 @@ void UART_AppendByteToReceiveRingBufferEx(int auartindex, int rc) {
       addLogAdv(LOG_ERROR, LOG_FEATURE_DRV, "UART %i not initialized",auartindex);
       //return;
       UART_InitReceiveRingBufferEx(auartindex,UART_DEFAULT_BUFIZE);
+#if PLATFORM_RDA5981
+      if (fuartbuf->g_recvBufSize <= 0)
+          return;
+#endif
     }
 #ifdef UART_ALWAYSFIRSTBYTES
     //20250119 old style, if g_recvBufSize-1 is reached, received byte was ignored
