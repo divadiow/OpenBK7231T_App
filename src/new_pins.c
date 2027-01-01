@@ -987,6 +987,13 @@ void PIN_SetPinRoleForPinIndex(int index, int role) {
 		addLogAdv(LOG_ERROR, LOG_FEATURE_CFG, "PIN_SetPinRoleForPinIndex: Pin index %i out of range <0,%i).", index, PLATFORM_GPIO_MAX);
 		return;
 	}
+#if PLATFORM_RDA5981_ALT
+	// Preserve saved assignments from Mbed but never initialize unsupported hardware.
+	if (!RDA_PinSupportsRole(index, role)) {
+		addLogAdv(LOG_WARN, LOG_FEATURE_CFG, "Unsupported RDA role %i on IO%i", role, index);
+		return;
+	}
+#endif
 #if 0
 	if (index == PIN_UART1_RXD) {
 		// default role to None in order to fix broken config

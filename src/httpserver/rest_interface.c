@@ -1216,6 +1216,16 @@ static int http_rest_post_pins(http_request_t* request) {
 			if (t[i + 1].type != JSMN_ARRAY) {
 				continue; /* We expect groups to be an array of strings */
 			}
+#if PLATFORM_RDA5981_ALT
+			// Check the complete role list before applying any of its entries.
+			for (j = 0; j < t[i + 1].size; j++) {
+				if (!RDA_PinSupportsRole(j, atoi(json_str + t[i + j + 2].start))) {
+					os_free(p);
+					os_free(t);
+					return http_rest_error(request, 400, "Unsupported RDA pin role");
+				}
+			}
+#endif
 			for (j = 0; j < t[i + 1].size; j++) {
 				int roleval, pr;
 				jsmntok_t* g = &t[i + j + 2];

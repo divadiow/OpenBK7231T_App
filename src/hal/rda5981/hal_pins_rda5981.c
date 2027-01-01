@@ -54,11 +54,15 @@ int HAL_PIN_CanThisPinBePWM(int index)
 	rdaPinMapping_t* pin = g_pins + index;
 	switch(pin->pin)
 	{
+#if !PLATFORM_RDA5981_ALT
+		// The FreeRTOS SDK maps these pads to PWL6/7 and LPG5.
+		// None provides ordinary variable period and duty PWM.
 		case PA_0:
-		case PA_1:
-		case PB_0:
 		case PB_1:
 		case PB_2:
+#endif
+		case PA_1:
+		case PB_0:
 		case PB_3:
 		case PB_8:
 		case PD_0:
@@ -69,6 +73,34 @@ int HAL_PIN_CanThisPinBePWM(int index)
 		default: return 0;
 	}
 }
+
+#if PLATFORM_RDA5981_ALT
+// Query with -1 to build the common role list before filtering PWM by pad.
+int RDA_PinSupportsRole(int index, int role)
+{
+	if (index < -1 || index >= PLATFORM_GPIO_MAX || role < 0 || role >= IOR_Total_Options)
+		return 0;
+	if (index >= g_numPins)
+		return role == IOR_None; // VBAT has no GPIO
+	switch (role) {
+	case IOR_ADC:
+	case IOR_ADC_Button:
+	case IOR_BAT_ADC:
+	case IOR_Counter_f:
+	case IOR_Counter_r:
+	case IOR_BL0937_CF:
+	case IOR_BL0937_CF1:
+		return 0; // generic ADC and interrupt hooks are stubs
+	case IOR_PWM:
+	case IOR_PWM_n:
+	case IOR_PWM_ScriptOnly:
+	case IOR_PWM_ScriptOnly_n:
+		return index == -1 || HAL_PIN_CanThisPinBePWM(index);
+	default:
+		return 1;
+	}
+}
+#endif
 
 int PIN_GetPWMIndexForPinIndex(int index)
 {

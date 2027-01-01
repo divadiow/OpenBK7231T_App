@@ -283,6 +283,12 @@ static commandResult_t CMD_SetPinRole(const void *context, const char *cmd, cons
 		ADDLOG_INFO(LOG_FEATURE_CMD, "Unknown role");
 		return CMD_RES_BAD_ARGUMENT;
 	} else {
+#if PLATFORM_RDA5981_ALT
+		if (!RDA_PinSupportsRole(pin, roleIndex)) {
+			ADDLOG_ERROR(LOG_FEATURE_CMD, "Unsupported RDA role %s on IO%i", role, pin);
+			return CMD_RES_BAD_ARGUMENT;
+		}
+#endif
 		PIN_SetPinRoleForPinIndex(pin,roleIndex);
 	}
 
@@ -537,7 +543,7 @@ static commandResult_t CMD_PinDeepSleep(const void *context, const char *cmd, co
 		ADDLOG_ERROR(LOG_FEATURE_CMD, "PinDeepSleep unavailable during OTA, reboot or pending sleep");
 		return CMD_RES_ERROR;
 	}
-	ADDLOG_INFO(LOG_FEATURE_CMD, "PinDeepSleep scheduled on IO%i, timer %i seconds", pin, seconds);
+	ADDLOG_INFO(LOG_FEATURE_CMD, "PinDeepSleep scheduled on IO%i, timer %i seconds. Ensure external input bias", pin, seconds);
 	return CMD_RES_OK;
 #else
 	Tokenizer_TokenizeString(args, 0);

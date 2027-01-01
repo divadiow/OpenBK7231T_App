@@ -3192,6 +3192,9 @@ int http_fn_cfg_pins(http_request_t* request) {
 	poststr(request, "So, first button and first relay should have channel 1, second button and second relay have channel 2, etc.</p>");
 	poststr(request, "<p>Only for button roles another field will be provided to enter channel to toggle when doing double click. ");
 	poststr(request, "It shows up when you change role to button.</p>");
+#if PLATFORM_RDA5981_ALT
+	poststr(request, "<p>RDA5981 inputs need external bias. This SDK cannot configure pull-up or pull-down resistors.</p>");
+#endif
 #if PLATFORM_BK7231N || PLATFORM_BK7231T
 	poststr(request, "<p>BK7231N/BK7231T supports PWM only on pins 6, 7, 8, 9, 24 and 26!</p>");
 #endif
@@ -3204,6 +3207,12 @@ int http_fn_cfg_pins(http_request_t* request) {
 			iChangedRequested++;
 
 			role = atoi(tmpB);
+#if PLATFORM_RDA5981_ALT
+			if (!RDA_PinSupportsRole(i, role)) {
+				hprintf255(request, "Unsupported role %i on IO%i<br>", role, i);
+				continue;
+			}
+#endif
 
 			pr = PIN_GetPinRoleForPinIndex(i);
 			if (pr != role) {
@@ -3266,6 +3275,12 @@ int http_fn_cfg_pins(http_request_t* request) {
 		if (i) {
 			poststr(request, ",");
 		}
+#if PLATFORM_RDA5981_ALT
+		if (!RDA_PinSupportsRole(-1, i)) {
+			poststr(request, "[\"\",0]"); // keep role numbers stable
+			continue;
+		}
+#endif
 		// print array with ["name_of_role",<Number of channnels for this role>]
 		hprintf255(request, "[\"%s\",%i]", htmlPinRoleNames[i],PIN_IOR_NofChan(i));
 	}
@@ -3293,6 +3308,9 @@ int http_fn_cfg_pins(http_request_t* request) {
 		"s.name = id;"
 		"d.appendChild(s);"
 		"	for (var i = 0; i < sr.length; i++) {"
+#if PLATFORM_RDA5981_ALT
+		"	if(!sr[i][0]) continue;"
+#endif
 		"	if(b && sr[i][0].startsWith(\"PWM\")) continue; "
 		"var o = document.createElement(\"option\");"
 		"	o.text = sr[i][0];"
@@ -3319,6 +3337,10 @@ int http_fn_cfg_pins(http_request_t* request) {
 		" }");
 
 	for (i = 0; i < PLATFORM_GPIO_MAX; i++) {
+#if PLATFORM_RDA5981_ALT
+		if (!RDA_PinSupportsRole(i, IOR_DigitalInput))
+			continue;
+#endif
 		// On BL602, any GPIO can be mapped to one of 5 PWM channels
 		// But on Beken chips, only certain pins can be PWM
 		int bCanThisPINbePWM;
