@@ -961,18 +961,54 @@ void PIN_InterruptHandler(int gpio) {
 
 #endif
 
+#if PLATFORM_RDA5981_ALT
+static volatile uint32_t g_counterDeltas[PLATFORM_GPIO_MAX];
+
+void RDA_DrainCounter(int index, int newChannel)
+{
+	// The SDK runs GPIO at the lowest interrupt priority. Snapshot the
+	// destination with the delta, then run channel callbacks unmasked.
+	taskENTER_CRITICAL();
+	int ch = g_cfg.pins.channels[index];
+	uint32_t delta = g_counterDeltas[index];
+	g_counterDeltas[index] = 0;
+	if (newChannel >= 0)
+		g_cfg.pins.channels[index] = newChannel;
+	taskEXIT_CRITICAL();
+	if (delta && ch < CHANNEL_MAX)
+		CHANNEL_Add(ch, delta);
+}
+
+void RDA_ResetCounters(void)
+{
+	if (!g_enable_pins)
+		return;
+	for (int i = 0; i < PLATFORM_GPIO_MAX; i++) {
+		int role = g_cfg.pins.roles[i];
+		if (role == IOR_Counter_f || role == IOR_Counter_r) {
+			HAL_DetachInterrupt(i);
+			g_counterDeltas[i] = 0;
+		}
+	}
+}
+#else
 unsigned short g_counterDeltas[PLATFORM_GPIO_MAX];
+#endif
 void PIN_InterruptHandler(int gpio) {
 	g_counterDeltas[gpio]++;
 }
 void PIN_ApplyCounterDeltas() {
 	for (int i = 0; i < PLATFORM_GPIO_MAX; i++) {
 		if (g_counterDeltas[i]) {
+#if PLATFORM_RDA5981_ALT
+			RDA_DrainCounter(i, -1);
+#else
 			// TODO: disable interrupts now so it won't get called in meantime?
 			int delta = g_counterDeltas[i];
 			g_counterDeltas[i] = 0;
 			int ch = g_cfg.pins.channels[i];
 			CHANNEL_Add(ch, delta);
+#endif
 		}
 	}
 }
@@ -989,10 +1025,14 @@ void PIN_SetPinRoleForPinIndex(int index, int role) {
 	}
 #if PLATFORM_RDA5981_ALT
 	// Preserve saved assignments from Mbed but never initialize unsupported hardware.
-	if (!RDA_PinSupportsRole(index, role)) {
-		addLogAdv(LOG_WARN, LOG_FEATURE_CFG, "Unsupported RDA role %i on IO%i", role, index);
+	if (!RDA_CanAssignRole(index, role, NULL)) {
+		addLogAdv(LOG_WARN, LOG_FEATURE_CFG, "Unsupported or busy RDA role %i on IO%i", role, index);
 		return;
 	}
+	// PWMFrequency reapplies all roles. Leave a running counter untouched.
+	if (role == g_cfg.pins.roles[index] && (role == IOR_Counter_f || role == IOR_Counter_r)
+		&& RDA_InterruptAttached(index))
+		return;
 #endif
 #if 0
 	if (index == PIN_UART1_RXD) {
@@ -1067,6 +1107,9 @@ void PIN_SetPinRoleForPinIndex(int index, int role) {
 		case IOR_Counter_f:
 		case IOR_Counter_r:
 			HAL_DetachInterrupt(index);
+#if PLATFORM_RDA5981_ALT
+			g_counterDeltas[index] = 0;
+#endif
 			break;
 		case IOR_BridgeForward:
 		case IOR_BridgeReverse:

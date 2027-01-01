@@ -1801,6 +1801,9 @@ const char* PIN_GetPinNameAlias(int index);
 int RDA_PinSupportsRole(int index, int role);
 int RDA_CanAssignRole(int index, int role, const byte *roles);
 int RDA_PreparePinRoles(const byte *roles);
+int RDA_InterruptAttached(int index);
+void RDA_DrainCounter(int index, int newChannel);
+void RDA_ResetCounters(void);
 #endif
 void PIN_SetPinRoleForPinIndex(int index, int role);
 void PIN_SetPinChannelForPinIndex(int index, int ch);

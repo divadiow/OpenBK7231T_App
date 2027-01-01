@@ -75,6 +75,32 @@ int HAL_PIN_CanThisPinBePWM(int index)
 }
 
 #if PLATFORM_RDA5981_ALT
+typedef struct {
+	OBKInterruptHandler handler;
+	int index;
+} rdaInterrupt_t;
+
+static rdaInterrupt_t interrupts[CHANNEL_NUM];
+
+// Replacing a handler can reuse its slot even if both channels are busy.
+static rdaInterrupt_t *irqSlot(int index)
+{
+	rdaInterrupt_t *available = NULL;
+	for (int i = 0; i < CHANNEL_NUM; i++) {
+		if (!interrupts[i].handler)
+			available = &interrupts[i];
+		else if (interrupts[i].index == index)
+			return &interrupts[i];
+	}
+	return available;
+}
+
+int RDA_InterruptAttached(int index)
+{
+	rdaInterrupt_t *slot = irqSlot(index);
+	return slot && slot->handler;
+}
+
 static int pwmPeer(int index)
 {
 	switch (index) {
@@ -94,22 +120,27 @@ static bool pwmRole(int role)
 		role == IOR_PWM_ScriptOnly || role == IOR_PWM_ScriptOnly_n;
 }
 
-// Query with -1 to build the common role list before filtering PWM by pad.
+static bool counterRole(int role)
+{
+	return role == IOR_Counter_f || role == IOR_Counter_r;
+}
+
+// Query with -1 to build the common role list before filtering by pad.
 int RDA_PinSupportsRole(int index, int role)
 {
 	if (index < -1 || index >= PLATFORM_GPIO_MAX || role < 0 || role >= IOR_Total_Options)
 		return 0;
 	if (index >= g_numPins)
 		return role == IOR_None; // VBAT has no GPIO
+	if (counterRole(role))
+		return index == -1 || gpio_irq_selector(index) >= 0;
 	switch (role) {
 	case IOR_ADC:
 	case IOR_ADC_Button:
 	case IOR_BAT_ADC:
-	case IOR_Counter_f:
-	case IOR_Counter_r:
 	case IOR_BL0937_CF:
 	case IOR_BL0937_CF1:
-		return 0; // generic ADC and interrupt hooks are stubs
+		return 0;
 	default:
 		return index == -1 || !pwmRole(role) || HAL_PIN_CanThisPinBePWM(index);
 	}
@@ -117,21 +148,39 @@ int RDA_PinSupportsRole(int index, int role)
 
 int RDA_CanAssignRole(int index, int role, const byte *roles)
 {
+	if (index < 0 || !RDA_PinSupportsRole(index, role))
+		return 0;
+	// A null layout checks live resources during boot or a prevalidated
+	// swap. Old config entries may still refer to channels just released.
+	if (!roles)
+		return !counterRole(role) || irqSlot(index) != NULL;
+	if (counterRole(role)) {
+		int used = 0;
+		for (int i = 0; i < g_numPins; i++) {
+			if (i != index && counterRole(roles[i]) && gpio_irq_selector(i) >= 0)
+				used++;
+		}
+		return used < CHANNEL_NUM;
+	}
 	int peer = pwmPeer(index);
-	return RDA_PinSupportsRole(index, role) &&
-		(peer < 0 || !pwmRole(role) || !pwmRole(roles[peer]));
+	return peer < 0 || !pwmRole(role) || !pwmRole(roles[peer]);
 }
 
-// Check the final layout, then release outgoing PWM pads before a swap.
+// Check the final layout, then release outgoing PWM and IRQ resources.
 // Leave unsupported assignments imported from Mbed alone until edited.
 int RDA_PreparePinRoles(const byte *roles)
 {
 	for (int i = 0; i < PLATFORM_GPIO_MAX; i++)
 		if (roles[i] != g_cfg.pins.roles[i] && !RDA_CanAssignRole(i, roles[i], roles))
 			return 0;
-	for (int i = 0; i < g_numPins; i++)
+	if (!g_enable_pins)
+		return 1;
+	for (int i = 0; i < g_numPins; i++) {
 		if (g_pins[i].pwm && !pwmRole(roles[i]))
 			HAL_PIN_PWM_Stop(i);
+		if (counterRole(g_cfg.pins.roles[i]) && !counterRole(roles[i]))
+			HAL_DetachInterrupt(i);
+	}
 	return 1;
 }
 #endif
@@ -226,6 +275,9 @@ void HAL_PIN_Setup_Output(int index)
 {
 	if(index >= g_numPins)
 		return;
+#if PLATFORM_RDA5981_ALT
+	HAL_DetachInterrupt(index);
+#endif
 	rdaPinMapping_t* pin = g_pins + index;
 	RDA_GPIO_Init(pin);
 	if(pin->gpio == NULL)
@@ -265,6 +317,9 @@ void HAL_PIN_PWM_Start(int index, int freq)
 	}
 	if(pin->gpio != NULL)
 	{
+#if PLATFORM_RDA5981_ALT
+		HAL_DetachInterrupt(index);
+#endif
 		//gpio_deinit(pin->gpio);
 		os_free(pin->gpio);
 		pin->gpio = NULL;
@@ -292,7 +347,59 @@ unsigned int HAL_GetGPIOPin(int index)
 	return index;
 }
 
-#ifdef PLATFORM_RDA5981
+#if PLATFORM_RDA5981_ALT
+static void RDA_Interrupt(void *arg)
+{
+	rdaInterrupt_t *slot = arg;
+	if (slot->handler)
+		slot->handler(slot->index);
+}
+
+void HAL_AttachInterrupt(int index, OBKInterruptType mode, OBKInterruptHandler function)
+{
+	if (!function || index < 0 || index >= g_numPins || gpio_irq_selector(index) < 0 ||
+		g_pins[index].pwm || !irqSlot(index))
+		return;
+	gpio_irq_event event;
+	switch (mode) {
+	case INTERRUPT_RISING:  event = IRQ_RISE; break;
+	case INTERRUPT_FALLING: event = IRQ_FALL; break;
+	case INTERRUPT_CHANGE:  event = IRQ_BOTH; break;
+	default: return;
+	}
+	if (!g_pins[index].gpio)
+		HAL_PIN_Setup_Input(index);
+	// Publish the callback and its pad together, before arming the trigger.
+	uint32_t mask = __get_PRIMASK();
+	__disable_irq();
+	gpio_t *gpio = g_pins[index].gpio;
+	rdaInterrupt_t *slot = irqSlot(index);
+	bool attached = gpio && slot && !gpio_irq_init(gpio, (uint32_t)RDA_Interrupt, (uint32_t)slot);
+	if (attached) {
+		gpio_dir(gpio, PIN_INPUT);
+		slot->index = index;
+		slot->handler = function;
+		gpio_irq_set(gpio, event, 1);
+	}
+	__set_PRIMASK(mask);
+	if (!attached)
+		addLogAdv(LOG_WARN, LOG_FEATURE_CFG, "Cannot attach GPIO interrupt on IO%i", index);
+}
+
+void HAL_DetachInterrupt(int index)
+{
+	if (index < 0 || index >= g_numPins)
+		return;
+	uint32_t mask = __get_PRIMASK();
+	__disable_irq();
+	rdaInterrupt_t *slot = irqSlot(index);
+	if (slot && slot->handler) {
+		gpio_irq_free(g_pins[index].gpio);
+		slot->handler = NULL;
+	}
+	__set_PRIMASK(mask);
+}
+#elif defined(PLATFORM_RDA5981)
 
 OBKInterruptHandler g_handlers[PLATFORM_GPIO_MAX];
 OBKInterruptType g_modes[PLATFORM_GPIO_MAX];

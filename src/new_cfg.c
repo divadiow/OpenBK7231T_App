@@ -97,6 +97,9 @@ void CFG_MarkAsDirty() {
 	g_cfg_pendingChanges++;
 }
 void CFG_ClearIO() {
+#if PLATFORM_RDA5981_ALT
+	RDA_ResetCounters();
+#endif
 	memset(&g_cfg.pins, 0, sizeof(g_cfg.pins));
 	g_cfg_pendingChanges++;
 }
@@ -113,6 +116,9 @@ void CFG_SetDefaultConfig() {
 
 	g_configInitialized = 1;
 
+#if PLATFORM_RDA5981_ALT
+	RDA_ResetCounters();
+#endif
 	memset(&g_cfg,0,sizeof(mainConfig_t));
 	g_cfg.version = MAIN_CFG_VERSION;
 	g_cfg.mqtt_port = 1883;
@@ -506,6 +512,9 @@ void CFG_SetMQTTPass(const char *s) {
 	}
 }
 void CFG_ClearPins() {
+#if PLATFORM_RDA5981_ALT
+	RDA_ResetCounters();
+#endif
 	memset(&g_cfg.pins,0,sizeof(g_cfg.pins));
 	g_cfg_pendingChanges++;
 }
@@ -691,6 +700,12 @@ void PIN_SetPinChannelForPinIndex(int index, int ch) {
 	}
 	if(g_cfg.pins.channels[index] != ch) {
 		g_cfg_pendingChanges++;
+#if PLATFORM_RDA5981_ALT
+		if (g_enable_pins && (g_cfg.pins.roles[index] == IOR_Counter_f || g_cfg.pins.roles[index] == IOR_Counter_r)) {
+			RDA_DrainCounter(index, ch);
+			return;
+		}
+#endif
 		g_cfg.pins.channels[index] = ch;
 #if PLATFORM_RDA5981_ALT
 		// The form or REST request can set the role first. The new channel
