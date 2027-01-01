@@ -524,11 +524,9 @@ commandResult_t CMD_SetChannelEnum(const void *context, const char *cmd,
 
 static commandResult_t CMD_PinDeepSleep(const void *context, const char *cmd, const char *args, int cmdFlags){
 
-	Tokenizer_TokenizeString(args, 0); 
-	
 #if PLATFORM_RDA5981_ALT
 	int seconds, pin;
-	if (!CMD_RDA_ParseWakeArgs(&seconds, &pin))
+	if (stricmp(cmd, "PinDeepSleep") || CMD_RDA_ParseWakeArgs(args, &seconds, &pin) < 0)
 		return CMD_RES_BAD_ARGUMENT;
 	pin = HAL_RDA5981_FindWakePin(pin);
 	if (pin < 0) {
@@ -542,6 +540,7 @@ static commandResult_t CMD_PinDeepSleep(const void *context, const char *cmd, co
 	ADDLOG_INFO(LOG_FEATURE_CMD, "PinDeepSleep scheduled on IO%i, timer %i seconds", pin, seconds);
 	return CMD_RES_OK;
 #else
+	Tokenizer_TokenizeString(args, 0);
 	g_pinDeepSleepWakeUp = Tokenizer_GetArgIntegerDefault(0, 0);
 	g_bWantPinDeepSleep = 1;
 	return CMD_RES_OK;

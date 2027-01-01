@@ -391,43 +391,38 @@ static commandResult_t CMD_PowerSave(const void* context, const char* cmd, const
 	return CMD_RES_OK;
 }
 #if PLATFORM_RDA5981_ALT
-// PinDeepSleep [seconds] [IO] and DSEdge <edge> [IO]. A malformed timer
-// must never silently turn into an indefinite sleep or select IO0.
-int CMD_RDA_ParseWakeArgs(int *value, int *pin) {
-	int count = Tokenizer_GetArgsCount();
+// Parse literals directly. Expansion of an unknown variable can produce
+// zero, which would disable the backup timer or select the wrong IO.
+int CMD_RDA_ParseWakeArgs(const char *args, int *value, int *pin) {
+	int count = 0;
 	*value = 0;
 	*pin = -1;
-	if (count > 2)
-		return 0;
-	for (int i = 0; i < count; ++i) {
-		const char *arg = Tokenizer_GetArg(i);
+	while (args && *args) {
+		if (isWhiteSpace(*args)) {
+			args++;
+			continue;
+		}
+		if (count == 2 || *args < '0' || *args > '9')
+			return -1;
 		char *end;
-		long n = strtol(arg, &end, 10);
-		if (end == arg || *end || n < 0 || n > (i ? PLATFORM_GPIO_MAX - 1 : UINT32_MAX / 100U))
-			return 0;
-		if (i)
+		long n = strtol(args, &end, 10);
+		if ((*end && !isWhiteSpace(*end)) || n > (count ? PLATFORM_GPIO_MAX - 1 : UINT32_MAX / 100U))
+			return -1;
+		if (count++)
 			*pin = n;
 		else
 			*value = n;
+		args = end;
 	}
-	return 1;
+	return count;
 }
 #endif
 
 static commandResult_t CMD_DeepSleep(const void* context, const char* cmd, const char* args, int cmdFlags) {
 
-	Tokenizer_TokenizeString(args, 0);
-
-	// following check must be done after 'Tokenizer_TokenizeString',
-	// so we know arguments count in Tokenizer. 'cmd' argument is
-	// only for warning display
-	if (Tokenizer_CheckArgsCountAndPrintWarning(cmd, 1)) {
-		return CMD_RES_NOT_ENOUGH_ARGUMENTS;
-	}
-
 #if PLATFORM_RDA5981_ALT
 	int seconds, pin;
-	if (!CMD_RDA_ParseWakeArgs(&seconds, &pin) || pin != -1 || !seconds) {
+	if (stricmp(cmd, "DeepSleep") || CMD_RDA_ParseWakeArgs(args, &seconds, &pin) != 1 || !seconds) {
 		ADDLOG_ERROR(LOG_FEATURE_CMD, "DeepSleep requires 1..42949672 seconds");
 		return CMD_RES_BAD_ARGUMENT;
 	}
@@ -438,6 +433,15 @@ static commandResult_t CMD_DeepSleep(const void* context, const char* cmd, const
 	ADDLOG_INFO(LOG_FEATURE_CMD, "RDA timed power-down scheduled for %i seconds", seconds);
 	return CMD_RES_OK;
 #else
+	Tokenizer_TokenizeString(args, 0);
+
+	// following check must be done after 'Tokenizer_TokenizeString',
+	// so we know arguments count in Tokenizer. 'cmd' argument is
+	// only for warning display
+	if (Tokenizer_CheckArgsCountAndPrintWarning(cmd, 1)) {
+		return CMD_RES_NOT_ENOUGH_ARGUMENTS;
+	}
+
 	int timeMS = Tokenizer_GetArgInteger(0);
 
 #if !PLATFORM_ECR6600
@@ -1071,6 +1075,12 @@ commandResult_t CMD_IndexRefreshInterval(const void* context, const char* cmd, c
 }
 commandResult_t CMD_DeepSleep_SetEdge(const void* context, const char* cmd, const char* args, int cmdFlags) {
 
+#if PLATFORM_RDA5981_ALT
+	int edge, pin;
+	if (stricmp(cmd, "DSEdge") || CMD_RDA_ParseWakeArgs(args, &edge, &pin) < 1 || !HAL_RDA5981_SetWakeEdge(pin, edge))
+		return CMD_RES_BAD_ARGUMENT;
+	return CMD_RES_OK;
+#else
 	Tokenizer_TokenizeString(args, TOKENIZER_ALLOW_QUOTES | TOKENIZER_DONT_EXPAND);
 	// following check must be done after 'Tokenizer_TokenizeString',
 	// so we know arguments count in Tokenizer. 'cmd' argument is
@@ -1079,12 +1089,6 @@ commandResult_t CMD_DeepSleep_SetEdge(const void* context, const char* cmd, cons
 	{
 		return CMD_RES_NOT_ENOUGH_ARGUMENTS;
 	}
-#if PLATFORM_RDA5981_ALT
-	int edge, pin;
-	if (!CMD_RDA_ParseWakeArgs(&edge, &pin) || !HAL_RDA5981_SetWakeEdge(pin, edge))
-		return CMD_RES_BAD_ARGUMENT;
-	return CMD_RES_OK;
-#else
 	// strlen("DSEdge") == 6
 	if (Tokenizer_GetArgsCount() > 1) {
 		// DSEdge [Edge] [Pin]

@@ -27,7 +27,7 @@ void CMD_Script_ProcessWaitersForEvent(byte eventCode, int argument);
 bool CheckEventCondition(eventWait_t *w, byte eventCode, int argument);
 void CMD_FreeLabels();
 #if PLATFORM_RDA5981_ALT
-int CMD_RDA_ParseWakeArgs(int *value, int *pin);
+int CMD_RDA_ParseWakeArgs(const char *args, int *value, int *pin);
 #endif
 
 
