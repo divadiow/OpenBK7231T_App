@@ -75,6 +75,25 @@ int HAL_PIN_CanThisPinBePWM(int index)
 }
 
 #if PLATFORM_RDA5981_ALT
+static int pwmPeer(int index)
+{
+	switch (index) {
+	case 0: return 24;
+	case 24: return 0;
+	case 8: return 22;
+	case 22: return 8;
+	case 25: return 27;
+	case 27: return 25;
+	default: return -1;
+	}
+}
+
+static bool pwmRole(int role)
+{
+	return role == IOR_PWM || role == IOR_PWM_n ||
+		role == IOR_PWM_ScriptOnly || role == IOR_PWM_ScriptOnly_n;
+}
+
 // Query with -1 to build the common role list before filtering PWM by pad.
 int RDA_PinSupportsRole(int index, int role)
 {
@@ -91,14 +110,29 @@ int RDA_PinSupportsRole(int index, int role)
 	case IOR_BL0937_CF:
 	case IOR_BL0937_CF1:
 		return 0; // generic ADC and interrupt hooks are stubs
-	case IOR_PWM:
-	case IOR_PWM_n:
-	case IOR_PWM_ScriptOnly:
-	case IOR_PWM_ScriptOnly_n:
-		return index == -1 || HAL_PIN_CanThisPinBePWM(index);
 	default:
-		return 1;
+		return index == -1 || !pwmRole(role) || HAL_PIN_CanThisPinBePWM(index);
 	}
+}
+
+int RDA_CanAssignRole(int index, int role, const byte *roles)
+{
+	int peer = pwmPeer(index);
+	return RDA_PinSupportsRole(index, role) &&
+		(peer < 0 || !pwmRole(role) || !pwmRole(roles[peer]));
+}
+
+// Check the final layout, then release outgoing PWM pads before a swap.
+// Leave unsupported assignments imported from Mbed alone until edited.
+int RDA_PreparePinRoles(const byte *roles)
+{
+	for (int i = 0; i < PLATFORM_GPIO_MAX; i++)
+		if (roles[i] != g_cfg.pins.roles[i] && !RDA_CanAssignRole(i, roles[i], roles))
+			return 0;
+	for (int i = 0; i < g_numPins; i++)
+		if (g_pins[i].pwm && !pwmRole(roles[i]))
+			HAL_PIN_PWM_Stop(i);
+	return 1;
 }
 #endif
 
@@ -215,6 +249,9 @@ void HAL_PIN_PWM_Stop(int index)
 void HAL_PIN_PWM_Start(int index, int freq)
 {
 #if PLATFORM_RDA5981_ALT
+	int peer = pwmPeer(index);
+	if (peer >= 0 && g_pins[peer].pwm)
+		return; // never overwrite another output when loading legacy roles
 	if (index < 0 || freq < 1 || freq > 1000000)
 		return; // the driver needs a nonzero whole-microsecond period
 #endif

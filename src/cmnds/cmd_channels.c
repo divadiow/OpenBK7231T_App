@@ -284,8 +284,8 @@ static commandResult_t CMD_SetPinRole(const void *context, const char *cmd, cons
 		return CMD_RES_BAD_ARGUMENT;
 	} else {
 #if PLATFORM_RDA5981_ALT
-		if (!RDA_PinSupportsRole(pin, roleIndex)) {
-			ADDLOG_ERROR(LOG_FEATURE_CMD, "Unsupported RDA role %s on IO%i", role, pin);
+		if (!RDA_CanAssignRole(pin, roleIndex, g_cfg.pins.roles)) {
+			ADDLOG_ERROR(LOG_FEATURE_CMD, "Unsupported or conflicting RDA role %s on IO%i", role, pin);
 			return CMD_RES_BAD_ARGUMENT;
 		}
 #endif

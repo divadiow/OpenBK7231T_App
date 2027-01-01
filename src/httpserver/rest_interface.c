@@ -1165,6 +1165,47 @@ static int http_rest_get_bt_scan(http_request_t* request) {
 }
 #endif
 
+#if PLATFORM_RDA5981_ALT
+// The web app can send numbers or decimal strings. Check the whole request
+// before touching pins, regardless of the order of roles and channels.
+static int rda_validate_pins(char *json, jsmntok_t *t, int count)
+{
+	byte roles[PLATFORM_GPIO_MAX];
+	memcpy(roles, g_cfg.pins.roles, sizeof(roles));
+	bool seenRoles = false, seenChannels = false;
+	for (int i = 1; i < count; i++) {
+		bool isRole = jsoneq(json, &t[i], "roles") == 0;
+		bool isChannel = jsoneq(json, &t[i], "channels") == 0;
+		if (++i == count)
+			return 0;
+		if (!isRole && !isChannel) {
+			int end = t[i].end;
+			while (i + 1 < count && t[i + 1].start < end)
+				i++;
+			continue;
+		}
+		if (t[i].type != JSMN_ARRAY || t[i].size > PLATFORM_GPIO_MAX ||
+			(isRole ? seenRoles : seenChannels))
+			return 0;
+		seenRoles |= isRole;
+		seenChannels |= isChannel;
+		int length = t[i].size;
+		for (int j = 0; j < length; j++) {
+			if (++i == count || (t[i].type != JSMN_PRIMITIVE && t[i].type != JSMN_STRING))
+				return 0;
+			char *start = json + t[i].start, *end;
+			long value = strtol(start, &end, 10);
+			if (*start < '0' || *start > '9' || end != json + t[i].end ||
+				value >= (isRole ? IOR_Total_Options : CHANNEL_MAX))
+				return 0;
+			if (isRole)
+				roles[j] = value;
+		}
+	}
+	return !seenRoles || RDA_PreparePinRoles(roles);
+}
+#endif
+
 static int http_rest_post_pins(http_request_t* request) {
 	int i;
 	int r;
@@ -1203,6 +1244,14 @@ static int http_rest_post_pins(http_request_t* request) {
 		return http_rest_error(request, 400, tmp);
 	}
 
+#if PLATFORM_RDA5981_ALT
+	if (!rda_validate_pins(json_str, t, r)) {
+		os_free(p);
+		os_free(t);
+		return http_rest_error(request, 400, "Invalid RDA pins or shared PWM conflict");
+	}
+#endif
+
 	/* Loop over all keys of the root object */
 	for (i = 1; i < r; i++) {
 		if (tryGetTokenString(json_str, &t[i], tokenStrValue) != true) {
@@ -1216,16 +1265,6 @@ static int http_rest_post_pins(http_request_t* request) {
 			if (t[i + 1].type != JSMN_ARRAY) {
 				continue; /* We expect groups to be an array of strings */
 			}
-#if PLATFORM_RDA5981_ALT
-			// Check the complete role list before applying any of its entries.
-			for (j = 0; j < t[i + 1].size; j++) {
-				if (!RDA_PinSupportsRole(j, atoi(json_str + t[i + j + 2].start))) {
-					os_free(p);
-					os_free(t);
-					return http_rest_error(request, 400, "Unsupported RDA pin role");
-				}
-			}
-#endif
 			for (j = 0; j < t[i + 1].size; j++) {
 				int roleval, pr;
 				jsmntok_t* g = &t[i + j + 2];

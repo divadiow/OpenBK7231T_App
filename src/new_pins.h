@@ -1799,6 +1799,8 @@ int PIN_FindPinIndexForRole(int role, int defaultIndexToReturnIfNotFound);
 const char* PIN_GetPinNameAlias(int index);
 #if PLATFORM_RDA5981_ALT
 int RDA_PinSupportsRole(int index, int role);
+int RDA_CanAssignRole(int index, int role, const byte *roles);
+int RDA_PreparePinRoles(const byte *roles);
 #endif
 void PIN_SetPinRoleForPinIndex(int index, int role);
 void PIN_SetPinChannelForPinIndex(int index, int ch);
