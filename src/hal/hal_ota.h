@@ -3,6 +3,7 @@
 
 #if PLATFORM_RDA5981_ALT
 int HAL_RDA5981_TryLockOTA(void);
+void HAL_RDA5981_UnlockOTA(void);
 #endif
 
 #if PLATFORM_BEKEN

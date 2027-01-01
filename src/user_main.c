@@ -1108,20 +1108,28 @@ void Main_OnEverySecond()
 	if (countdown > 1)
 		g_reset--;
 	taskEXIT_CRITICAL();
-	if (countdown) {
-		if (countdown == 1) {
-			int pinChanged = wakePin >= 0 && HAL_RDA5981_FindWakePin(wakePin) != wakePin;
-			if (pinChanged || ((sleepSeconds || wakePin >= 0) && !HAL_RDA5981_TryLockOTA())) {
+	bool sleeping = sleepSeconds || wakePin >= 0;
+	if (countdown == 1) {
+		bool pinChanged = wakePin >= 0 && HAL_RDA5981_FindWakePin(wakePin) != wakePin;
+		if (pinChanged || !HAL_RDA5981_TryLockOTA()) {
+			// A reset waits for the upload. Sleep is cancelled as before.
+			if (sleeping) {
 				taskENTER_CRITICAL();
-				if (rdaSleepSeconds || rdaWakePin >= 0) {
-					rdaSleepSeconds = 0;
-					rdaWakePin = -1;
-					g_reset = 0;
-				}
+				if (g_reset == 1 && sleepSeconds == rdaSleepSeconds && wakePin == rdaWakePin)
+					RESET_ScheduleModuleReset(0);
 				taskEXIT_CRITICAL();
 				ADDLOGF_INFO("DeepSleep cancelled, %s", pinChanged ? "wake input changed" : "OTA active");
-				return;
 			}
+			countdown = 0;
+		} else if (sleeping && !g_bBootMarkedOK) {
+			// A wake cold-boots. Wait for the usual success marker, otherwise
+			// short duty cycles look like failed boots and trigger safe mode.
+			HAL_RDA5981_UnlockOTA();
+			countdown = 0;
+		}
+	}
+	if (countdown) {
+		if (countdown == 1) {
 #else
 	if (g_reset) {
 		g_reset--;
@@ -1137,10 +1145,26 @@ void Main_OnEverySecond()
 #endif       
 			DRV_SavePowerMeterDriverStatistics();
 #if PLATFORM_RDA5981_ALT
-			if (sleepSeconds || wakePin >= 0) {
+			// A restart can replace sleep while the save yields. Commit the
+			// action only after checking it again with scheduling disabled.
+			taskENTER_CRITICAL();
+			if (g_reset != 1 || sleepSeconds != rdaSleepSeconds || wakePin != rdaWakePin) {
+				HAL_RDA5981_UnlockOTA();
+				taskEXIT_CRITICAL();
+				return;
+			}
+			if (sleeping) {
+				if (g_cfg_pendingChanges) {
+					RESET_ScheduleModuleReset(0);
+					HAL_RDA5981_UnlockOTA();
+					taskEXIT_CRITICAL();
+					ADDLOGF_INFO("DeepSleep cancelled, unsaved settings");
+					return;
+				}
 				HAL_RDA5981_DeepSleep(sleepSeconds, wakePin);
 				HAL_RebootModule(); // timer failed to start or power-down was rejected
 			}
+			taskEXIT_CRITICAL();
 #endif
 			ADDLOGF_INFO("Rebooting...");
 #if !PLATFORM_RDA5981_ALT

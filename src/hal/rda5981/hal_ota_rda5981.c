@@ -32,7 +32,7 @@ int HAL_RDA5981_TryLockOTA(void)
 	return acquired;
 }
 
-static void releaseOTA(void)
+void HAL_RDA5981_UnlockOTA(void)
 {
 	taskENTER_CRITICAL();
 	otaBusy = false;
@@ -112,7 +112,7 @@ int http_rest_post_flash(http_request_t* request, int startaddr, int maxaddr)
 	if (!HAL_RDA5981_TryLockOTA()) return http_rest_error(request, 409, "OTA already in progress");
 	int result = stageImage(request);
 	if (result) {
-		releaseOTA();
+		HAL_RDA5981_UnlockOTA();
 		return http_rest_error(request, result, "RDA5981 OTA upload failed");
 	}
 	int total = request->contentLength;
@@ -190,7 +190,7 @@ update_ota_exit:
 	poststr(request, NULL);
 	CFG_IncrementOTACount();
 #if PLATFORM_RDA5981_ALT
-	releaseOTA();
+	HAL_RDA5981_UnlockOTA();
 #endif
 	return 0;
 }
