@@ -215,6 +215,54 @@ const char *Tokenizer_GetArg(int i) {
 const char *Tokenizer_GetArgFrom(int i) {
 	return g_argsFrom[i];
 }
+#if ENABLE_PIN_VALIDATION
+// Inspect the unexpanded token. A failed conversion must not become pin 0
+// or channel 0. Use the normal evaluator once, including for $CH expressions.
+static bool getIndex(int i, int limit, int *result) {
+	const char *s = g_args[i];
+	if (s[0] == '0' && s[1] == 'x') {
+		char *end;
+		long value = strtol(s, &end, 16);
+		if (*end || value >= limit) return false;
+		*result = value;
+		return true;
+	}
+	if (!CMD_IsValidExpression(s)) return false;
+	float value = CMD_EvaluateExpression(s, NULL);
+	if (!(value >= 0 && value < limit) || (int)value != value) return false;
+	*result = (int)value;
+	return true;
+}
+
+int Tokenizer_GetRolePin(int i) {
+	int pin;
+	if (i < 0 || i >= g_numArgs) return -1;
+	if (isalpha((unsigned char)g_args[i][0]))
+		return Tokenizer_GetPin(i, -1);
+	return getIndex(i, PLATFORM_GPIO_MAX, &pin) ? pin : -1;
+}
+
+// Return the number of channels, or zero without applying a partial edit.
+int Tokenizer_GetPinChannels(int *pin, int *ch, int *ch2) {
+	if (g_numArgs < 2 || g_numArgs > 3) return 0;
+	*pin = Tokenizer_GetRolePin(0);
+	if (*pin < 0 || !PIN_SupportsRole(*pin, IOR_DigitalInput) ||
+		!getIndex(1, CHANNEL_MAX, ch) ||
+		(g_numArgs == 3 && !getIndex(2, CHANNEL_MAX, ch2))) return 0;
+	return g_numArgs - 1;
+}
+
+bool Tokenizer_GetPWMFrequency(int *hz) {
+	if (g_numArgs != 1) return false;
+	const char *s = g_args[0];
+	char *end;
+	long value = strtol(s, &end, !strncmp(s, "0x", 2) ? 16 : 10);
+	if (*end || value < 1 || value > PIN_PWM_MAX_HZ) return false;
+	*hz = value;
+	return true;
+}
+#endif
+
 int Tokenizer_GetArgIntegerRange(int i, int rangeMin, int rangeMax) {
 	int ret = Tokenizer_GetArgInteger(i);
 
@@ -300,8 +348,21 @@ int Tokenizer_GetArgInteger(int i) {
 	// - $CH5+$CH11
 	// - $CH8*10
 	if(g_bAllowExpand) {
+#if ENABLE_CHECKED_EXPRESSIONS
+		// Retained pulse counts can exceed the exact integer range of float.
+		char *end;
+		long integer = strtol(s, &end, 10);
+		if (*end == 0) return integer;
+		if (!strncasecmp(s, "$CH", 3) && isdigit((unsigned char)s[3])) {
+			long channel = strtol(s + 3, &end, 10);
+			if (*end == 0) return channel < CHANNEL_MAX ? CHANNEL_Get(channel) : 0;
+		}
+		float value = CMD_EvaluateExpression(s, NULL);
+		return value >= -2147483648.0f && value < 2147483648.0f ? (int)value : 0;
+#else
 		ret = CMD_EvaluateExpression(s,0);
 		return ret;
+#endif
 	}
 #endif
 	return atoi(s);

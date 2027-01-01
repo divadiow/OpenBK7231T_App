@@ -10,6 +10,9 @@
 #include "../driver/drv_deviceclock.h"
 #include "../hal/hal_flashVars.h"
 #include <ctype.h> // isspace
+#if ENABLE_CHECKED_EXPRESSIONS
+#include <math.h>
+#endif
 
 /*
 An ability to evaluate a conditional string.
@@ -594,6 +597,9 @@ const char *CMD_ExpandConstantFloat(const char *s, const char *stop, float *out)
 		}
 	}
 #endif
+#if ENABLE_CHECKED_EXPRESSIONS
+	*out = 0; // Tokenizer_GetArg can also expand unknown names for diagnostics.
+#endif
 	return false;
 }
 
@@ -873,6 +879,42 @@ const char *CMD_FindMatchingBrace(const char *s) {
 	return s;
 
 }
+#if ENABLE_PIN_VALIDATION
+// Expression evaluation deliberately accepts partial numbers and unknown
+// constants as zero. For pin assignments require complete operands instead.
+// Reuse the operator and constant tables without reading a live value twice.
+static bool validOperand(const char *s, const char *end, int depth) {
+	if (depth > 12) return false;
+	while (end - s >= 2 && *s == '(' && CMD_FindMatchingBrace(s) == end - 1) {
+		s++;
+		end--;
+	}
+	if (s >= end) return false;
+	byte code;
+	const char *op = CMD_FindOperator(s, end, &code);
+	if (op)
+		return validOperand(s, op, depth + 1) &&
+			validOperand(op + g_operators[code].len, end, depth + 1);
+	if (*s == '!') return validOperand(s + 1, end, depth + 1);
+	if (*s == '$') {
+		for (int i = 0; i < g_totalConstants; i++) {
+			const char *name = g_constants[i].constantName;
+			if (strCompareBound(s, name, end, strchr(name, '*') != NULL) == end)
+				return g_constants[i].getValue != getChannelValue || atoi(s + 3) < CHANNEL_MAX;
+		}
+		return false;
+	}
+	char *next;
+	strtod(s, &next);
+	return next == end;
+}
+
+bool CMD_IsValidExpression(const char *s) {
+	size_t n = strlen(s);
+	return n && n < EXPRESSION_DEBUG_BUFFER_SIZE && validOperand(s, s + n, 0);
+}
+#endif
+
 float CMD_EvaluateExpression(const char *s, const char *stop) {
 	byte opCode;
 	const char *op;
@@ -905,6 +947,10 @@ float CMD_EvaluateExpression(const char *s, const char *stop) {
 	if (g_expDebugBuffer == 0) {
 		g_expDebugBuffer = malloc(EXPRESSION_DEBUG_BUFFER_SIZE);
 	}
+#if ENABLE_CHECKED_EXPRESSIONS
+	if (!g_expDebugBuffer || stop - s >= EXPRESSION_DEBUG_BUFFER_SIZE)
+		return NAN;
+#endif
 	if (1) {
 		idx = stop - s;
 		memcpy(g_expDebugBuffer, s, idx);
@@ -923,6 +969,15 @@ float CMD_EvaluateExpression(const char *s, const char *stop) {
 
 		a = CMD_EvaluateExpression(s, op);
 		b = CMD_EvaluateExpression(p2, stop);
+#if ENABLE_CHECKED_EXPRESSIONS
+		// Remainder is evaluated on integers, so a fractional divisor can
+		// become zero. Propagate failed operations to checked callers.
+		if (!isfinite(a) || !isfinite(b) || (opCode == OP_DIV && b == 0) ||
+			(opCode == OP_MODULO && fabsf(b) < 1) ||
+			((opCode == OP_MODULO || opCode == OP_AND || opCode == OP_OR) &&
+				(fabsf(a) >= 2147483648.0f || fabsf(b) >= 2147483648.0f)))
+			return NAN;
+#endif
 
 		// Why, again, %f crashes?
 		//ADDLOG_INFO(LOG_FEATURE_EVENT, "CMD_EvaluateExpression: a = %f, b = %f", a, b);
@@ -983,7 +1038,11 @@ float CMD_EvaluateExpression(const char *s, const char *stop) {
 		return c;
 	}
 	if (s[0] == '!') {
-		return !CMD_EvaluateExpression(s + 1, stop);
+		a = CMD_EvaluateExpression(s + 1, stop);
+#if ENABLE_CHECKED_EXPRESSIONS
+		if (!isfinite(a)) return NAN;
+#endif
+		return !a;
 	}
 	if (CMD_ExpandConstantFloat(s, stop, &c)) {
 		return c;

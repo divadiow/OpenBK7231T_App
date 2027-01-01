@@ -268,7 +268,7 @@ static commandResult_t CMD_SetPinRole(const void *context, const char *cmd, cons
 		return CMD_RES_NOT_ENOUGH_ARGUMENTS;
 	}
 
-	pin = Tokenizer_GetPin(0,-1);
+	pin = Tokenizer_GetRolePin(0);
 	if (pin==-1){
 		ADDLOG_INFO(LOG_FEATURE_CMD, "Unknown pin %s",Tokenizer_GetArg(0));
 		return CMD_RES_BAD_ARGUMENT;
@@ -279,17 +279,10 @@ static commandResult_t CMD_SetPinRole(const void *context, const char *cmd, cons
 	if(roleIndex == IOR_Total_Options) {
 		ADDLOG_INFO(LOG_FEATURE_CMD, "Unknown role");
 		return CMD_RES_BAD_ARGUMENT;
-	} else {
-#if PLATFORM_RDA5981_ALT
-		if (!RDA_CanAssignRole(pin, roleIndex, g_cfg.pins.roles)) {
-			ADDLOG_ERROR(LOG_FEATURE_CMD, "Unsupported or conflicting RDA role %s on IO%i", role, pin);
-			return CMD_RES_BAD_ARGUMENT;
-		}
-#endif
-		PIN_SetPinRoleForPinIndex(pin,roleIndex);
-#if PLATFORM_RDA5981_ALT
-		RDA_ResumeCounters();
-#endif
+	}
+	if (!PIN_AssignRole(pin, roleIndex)) {
+		ADDLOG_ERROR(LOG_FEATURE_CMD, "Unsupported or conflicting role %s on pin %i", role, pin);
+		return CMD_RES_BAD_ARGUMENT;
 	}
 
 	return CMD_RES_OK;
@@ -305,38 +298,11 @@ static commandResult_t CMD_SetPinChannel(const void *context, const char *cmd, c
 		return CMD_RES_NOT_ENOUGH_ARGUMENTS;
 	}
 
-#if PLATFORM_RDA5981_ALT
-	// The generic integer conversion accepts a partial number or turns a
-	// typo into channel zero. Validate both arguments before either setter.
-	if (Tokenizer_GetArgsCount() > 3)
+	int count = Tokenizer_GetPinChannels(&pin, &ch, &ch2);
+	if (!count)
 		return CMD_RES_BAD_ARGUMENT;
-	for (int i = 1; i < Tokenizer_GetArgsCount(); i++) {
-		const char *arg = Tokenizer_GetArgFrom(i); // before $CH expansion
-		bool reference = !strncmp(arg, "$CH", 3);
-		if (reference)
-			arg += 3;
-		char *end;
-		long value = strtol(arg, &end, !reference && !strncmp(arg, "0x", 2) ? 16 : 10);
-		if (*arg < '0' || *arg > '9' || (*end && !isWhiteSpace(*end)) || value >= CHANNEL_MAX)
-			return CMD_RES_BAD_ARGUMENT;
-	}
-	pin = Tokenizer_GetPin(0, -1); // Match SetPinRole's IO and pad aliases.
-#else
-	pin = Tokenizer_GetArgInteger(0);
-#endif
-	ch = Tokenizer_GetArgInteger(1);
-#if PLATFORM_RDA5981_ALT
-	if (pin < 0 || !RDA_PinSupportsRole(pin, IOR_DigitalInput) || ch < 0 || ch >= CHANNEL_MAX)
-		return CMD_RES_BAD_ARGUMENT;
-#endif
-	if (Tokenizer_GetArgsCount() > 2) {
-		ch2 = Tokenizer_GetArgInteger(2);
-#if PLATFORM_RDA5981_ALT
-		if (ch2 < 0 || ch2 >= CHANNEL_MAX)
-			return CMD_RES_BAD_ARGUMENT;
-#endif
+	if (count == 2)
 		PIN_SetPinChannel2ForPinIndex(pin, ch2);
-	}
 
 	PIN_SetPinChannelForPinIndex(pin,ch);
 

@@ -3196,6 +3196,8 @@ int http_fn_cfg_pins(http_request_t* request) {
 	poststr(request, "<p>Use up to two counters. Counter_r counts rising edges and Counter_f counts falling edges.</p>");
 	poststr(request, "<p>RDA5981 inputs need external bias. This SDK cannot configure pull-up or pull-down resistors.</p>");
 	poststr(request, "<p>Use one PWM pin per pair: IO0/24, IO8/22 and IO25/27. IO3 uses PWM4 and clamps low frequencies to about 1.22 kHz.</p>");
+#endif
+#if ENABLE_PIN_VALIDATION
 	byte roles[PLATFORM_GPIO_MAX], channels[PLATFORM_GPIO_MAX];
 	memcpy(channels, g_cfg.pins.channels, sizeof(channels));
 	bool validPins = true;
@@ -3219,14 +3221,14 @@ int http_fn_cfg_pins(http_request_t* request) {
 			}
 		}
 	}
-	validPins = validPins && RDA_PreparePinRoles(roles, channels, &iChanged);
+	validPins = validPins && PIN_PreparePinRoles(roles, channels, &iChanged);
 	if (!validPins)
-		poststr(request, "<p>Invalid pin or channel, shared PWM conflict or more than two counters. No changes applied.</p>");
+		poststr(request, "<p>Invalid pin layout or conflicting pin resources. No changes applied.</p>");
 #endif
 #if PLATFORM_BK7231N || PLATFORM_BK7231T
 	poststr(request, "<p>BK7231N/BK7231T supports PWM only on pins 6, 7, 8, 9, 24 and 26!</p>");
 #endif
-#if PLATFORM_RDA5981_ALT
+#if ENABLE_PIN_VALIDATION
 	if (validPins)
 #endif
 	for (i = 0; i < PLATFORM_GPIO_MAX; i++) {
@@ -3277,8 +3279,8 @@ int http_fn_cfg_pins(http_request_t* request) {
 		}
 	}
 	if (iChangedRequested > 0) {
-#if PLATFORM_RDA5981_ALT
-		RDA_ResumeCounters();
+#if ENABLE_PIN_VALIDATION
+		PIN_FinishPinRoles();
 #endif
 		// Anecdotally, if pins are configured badly, the
 		// second-timer breaks. To reconfigure, force
@@ -3303,8 +3305,8 @@ int http_fn_cfg_pins(http_request_t* request) {
 		if (i) {
 			poststr(request, ",");
 		}
-#if PLATFORM_RDA5981_ALT
-		if (!RDA_PinSupportsRole(-1, i)) {
+#if ENABLE_PIN_VALIDATION
+		if (!PIN_SupportsRole(-1, i)) {
 			poststr(request, "[\"\",0]"); // keep role numbers stable
 			continue;
 		}
@@ -3325,7 +3327,7 @@ int http_fn_cfg_pins(http_request_t* request) {
 		"ee.disabled = (ch<2); ee.style.display= ch<2 ? 'none' : 'inline';"
 		"}");
 
-#if PLATFORM_RDA5981_ALT
+#if ENABLE_PIN_VALIDATION
 	poststr(request, "function f(alias, id, c, b, ch1, ch2, irq) {"
 #else
 	poststr(request, "function f(alias, id, c, b, ch1, ch2) {"
@@ -3340,7 +3342,7 @@ int http_fn_cfg_pins(http_request_t* request) {
 		"s.name = id;"
 		"d.appendChild(s);"
 		"	for (var i = 0; i < sr.length; i++) {"
-#if PLATFORM_RDA5981_ALT
+#if ENABLE_PIN_VALIDATION
 		"	if(!sr[i][0] || (!irq && sr[i][0].startsWith(\"Counter_\"))) continue;"
 #endif
 		"	if(b && sr[i][0].startsWith(\"PWM\")) continue; "
@@ -3350,7 +3352,7 @@ int http_fn_cfg_pins(http_request_t* request) {
 		"	o.selected = (sr[i][1] == c);"
 		"s.add(o);s.onchange = hide_show;"
 		"}"
-#if PLATFORM_RDA5981_ALT
+#if ENABLE_PIN_VALIDATION
 		// A role saved by Mbed can be absent here. Keep it selected and
 		// disabled so saving other pins doesn't submit a different role.
 		"if(s.value!=c){let o=new Option('Unsupported role #'+c,c);"
@@ -3375,8 +3377,8 @@ int http_fn_cfg_pins(http_request_t* request) {
 		" }");
 
 	for (i = 0; i < PLATFORM_GPIO_MAX; i++) {
-#if PLATFORM_RDA5981_ALT
-		if (!RDA_PinSupportsRole(i, IOR_DigitalInput))
+#if ENABLE_PIN_VALIDATION
+		if (!PIN_SupportsRole(i, IOR_DigitalInput))
 			continue;
 #endif
 		// On BL602, any GPIO can be mapped to one of 5 PWM channels
@@ -3425,8 +3427,8 @@ int http_fn_cfg_pins(http_request_t* request) {
 		else {
 			hprintf255(request, "null,", ch);
 		}
-#if PLATFORM_RDA5981_ALT
-		hprintf255(request, "%i", RDA_PinSupportsRole(i, IOR_Counter_r));
+#if ENABLE_PIN_VALIDATION
+		hprintf255(request, "%i", PIN_SupportsRole(i, IOR_Counter_r));
 #endif
 		hprintf255(request, ");");
 

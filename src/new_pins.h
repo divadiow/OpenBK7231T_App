@@ -1797,18 +1797,27 @@ int PIN_GetPinChannelForPinIndex(int index);
 int PIN_GetPinChannel2ForPinIndex(int index);
 int PIN_FindPinIndexForRole(int role, int defaultIndexToReturnIfNotFound);
 const char* PIN_GetPinNameAlias(int index);
-#if PLATFORM_RDA5981_ALT
-int RDA_PinSupportsRole(int index, int role);
-int RDA_CanAssignRole(int index, int role, const byte *roles);
-int RDA_PreparePinRoles(const byte *roles, const byte *channels, int *changed);
-int RDA_InterruptAttached(int index);
-void RDA_ResumeCounters(void);
-void RDA_DrainCounter(int index, int newChannel);
-void RDA_ResetPinResources(void);
-#endif
 void PIN_SetPinRoleForPinIndex(int index, int role);
 void PIN_SetPinChannelForPinIndex(int index, int ch);
 void PIN_SetPinChannel2ForPinIndex(int index, int ch);
+
+#if ENABLE_PIN_VALIDATION
+bool PIN_AssignRole(int index, int role);
+int PIN_SupportsRole(int index, int role);
+int PIN_PreparePinRoles(const byte *roles, const byte *channels, int *changed);
+void PIN_FinishPinRoles(void);
+#else
+static inline bool PIN_AssignRole(int index, int role) {
+	PIN_SetPinRoleForPinIndex(index, role);
+	return true;
+}
+#endif
+#if PLATFORM_RDA5981_ALT
+int RDA_CanAssignRole(int index, int role, const byte *roles);
+int RDA_InterruptAttached(int index);
+void RDA_DrainCounter(int index, int newChannel);
+void RDA_ResetPinResources(void);
+#endif
 void CHANNEL_Toggle(int ch);
 void CHANNEL_DoSpecialToggleAll();
 bool CHANNEL_Check(int ch);

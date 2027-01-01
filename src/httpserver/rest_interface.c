@@ -1168,8 +1168,8 @@ static int http_rest_get_bt_scan(http_request_t* request) {
 }
 #endif
 
-#if PLATFORM_RDA5981_ALT
-static int rda_pin_value_end(jsmntok_t *t, int i, int count)
+#if ENABLE_PIN_VALIDATION
+static int pin_value_end(jsmntok_t *t, int i, int count)
 {
 	int end = t[i].end;
 	while (i + 1 < count && t[i + 1].start < end)
@@ -1179,7 +1179,7 @@ static int rda_pin_value_end(jsmntok_t *t, int i, int count)
 
 // The web app can send numbers or decimal strings. Check the whole request
 // before touching pins, regardless of the order of roles and channels.
-static int rda_validate_pins(char *json, jsmntok_t *t, int count, int *changed)
+static int validate_pins(char *json, jsmntok_t *t, int count, int *changed)
 {
 	byte roles[PLATFORM_GPIO_MAX], channels[PLATFORM_GPIO_MAX];
 	memcpy(channels, g_cfg.pins.channels, sizeof(channels));
@@ -1197,7 +1197,7 @@ static int rda_validate_pins(char *json, jsmntok_t *t, int count, int *changed)
 			if ((jsoneq(json, &t[i - 1], "deviceFlag") == 0 && t[i].type != JSMN_PRIMITIVE) ||
 				(jsoneq(json, &t[i - 1], "deviceCommand") == 0 && t[i].type != JSMN_STRING))
 				return 0;
-			i = rda_pin_value_end(t, i, count);
+			i = pin_value_end(t, i, count);
 			continue;
 		}
 		if (t[i].type != JSMN_ARRAY || t[i].size > PLATFORM_GPIO_MAX ||
@@ -1220,7 +1220,7 @@ static int rda_validate_pins(char *json, jsmntok_t *t, int count, int *changed)
 				channels[j] = value;
 		}
 	}
-	return !seenRoles || RDA_PreparePinRoles(roles, channels, changed);
+	return !seenRoles || PIN_PreparePinRoles(roles, channels, changed);
 }
 #endif
 
@@ -1262,11 +1262,11 @@ static int http_rest_post_pins(http_request_t* request) {
 		return http_rest_error(request, 400, tmp);
 	}
 
-#if PLATFORM_RDA5981_ALT
-	if (!rda_validate_pins(json_str, t, r, &iChanged)) {
+#if ENABLE_PIN_VALIDATION
+	if (!validate_pins(json_str, t, r, &iChanged)) {
 		os_free(p);
 		os_free(t);
-		return http_rest_error(request, 400, "Invalid RDA pins, shared PWM conflict or more than two counters");
+		return http_rest_error(request, 400, "Invalid pin layout or conflicting pin resources");
 	}
 #endif
 
@@ -1341,15 +1341,15 @@ static int http_rest_post_pins(http_request_t* request) {
 		else {
 			ADDLOG_ERROR(LOG_FEATURE_API, "Unexpected key: %.*s", t[i].end - t[i].start,
 				json_str + t[i].start);
-#if PLATFORM_RDA5981_ALT
+#if ENABLE_PIN_VALIDATION
 			// Treat extensions as opaque in both validation and application.
-			i = rda_pin_value_end(t, i + 1, r);
+			i = pin_value_end(t, i + 1, r);
 #endif
 		}
 	}
 	if (iChanged) {
-#if PLATFORM_RDA5981_ALT
-		RDA_ResumeCounters();
+#if ENABLE_PIN_VALIDATION
+		PIN_FinishPinRoles();
 #endif
 		CFG_Save_SetupTimer();
 		ADDLOG_DEBUG(LOG_FEATURE_API, "Changed %d - saved to flash", iChanged);

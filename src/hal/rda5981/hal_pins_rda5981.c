@@ -126,7 +126,7 @@ static bool counterRole(int role)
 }
 
 // Query with -1 to build the common role list before filtering by pad.
-int RDA_PinSupportsRole(int index, int role)
+int PIN_SupportsRole(int index, int role)
 {
 	if (index < -1 || index >= PLATFORM_GPIO_MAX || role < 0 || role >= IOR_Total_Options)
 		return 0;
@@ -138,6 +138,9 @@ int RDA_PinSupportsRole(int index, int role)
 	case IOR_ADC:
 	case IOR_ADC_Button:
 	case IOR_BAT_ADC:
+	case IOR_DoorSensorWithDeepSleep:
+	case IOR_DoorSensorWithDeepSleep_NoPup:
+	case IOR_DoorSensorWithDeepSleep_pd:
 	case IOR_BL0937_CF:
 	case IOR_BL0937_CF1:
 		return 0;
@@ -148,7 +151,7 @@ int RDA_PinSupportsRole(int index, int role)
 
 int RDA_CanAssignRole(int index, int role, const byte *roles)
 {
-	if (index < 0 || !RDA_PinSupportsRole(index, role))
+	if (index < 0 || !PIN_SupportsRole(index, role))
 		return 0;
 	// A null layout checks live resources during boot or a prevalidated
 	// swap. Old config entries may still refer to channels just released.
@@ -166,9 +169,20 @@ int RDA_CanAssignRole(int index, int role, const byte *roles)
 	return peer < 0 || !pwmRole(role) || !pwmRole(roles[peer]);
 }
 
+// A single console edit commits immediately. The form and REST API call
+// PIN_FinishPinRoles once after applying their complete validated layout.
+bool PIN_AssignRole(int index, int role)
+{
+	if (!RDA_CanAssignRole(index, role, g_cfg.pins.roles))
+		return false;
+	PIN_SetPinRoleForPinIndex(index, role);
+	PIN_FinishPinRoles();
+	return true;
+}
+
 // Check the final layout, then release outgoing PWM and IRQ resources.
 // Leave unsupported assignments imported from Mbed alone until edited.
-int RDA_PreparePinRoles(const byte *roles, const byte *channels, int *changed)
+int PIN_PreparePinRoles(const byte *roles, const byte *channels, int *changed)
 {
 	for (int i = 0; i < PLATFORM_GPIO_MAX; i++)
 		if (roles[i] != g_cfg.pins.roles[i] && !RDA_CanAssignRole(i, roles[i], roles))
@@ -196,7 +210,7 @@ int RDA_PreparePinRoles(const byte *roles, const byte *channels, int *changed)
 
 // A saved layout can contain more than two counters. When an edit frees
 // a route, restart any remaining valid counter after the whole swap.
-void RDA_ResumeCounters(void)
+void PIN_FinishPinRoles(void)
 {
 	if (!g_enable_pins) return;
 	for (int i = 0; i < g_numPins; i++) {
