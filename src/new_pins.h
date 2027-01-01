@@ -1803,7 +1803,7 @@ int RDA_CanAssignRole(int index, int role, const byte *roles);
 int RDA_PreparePinRoles(const byte *roles);
 int RDA_InterruptAttached(int index);
 void RDA_DrainCounter(int index, int newChannel);
-void RDA_ResetCounters(void);
+void RDA_ResetPinResources(void);
 #endif
 void PIN_SetPinRoleForPinIndex(int index, int role);
 void PIN_SetPinChannelForPinIndex(int index, int ch);

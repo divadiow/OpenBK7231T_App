@@ -98,7 +98,7 @@ void CFG_MarkAsDirty() {
 }
 void CFG_ClearIO() {
 #if PLATFORM_RDA5981_ALT
-	RDA_ResetCounters();
+	RDA_ResetPinResources();
 #endif
 	memset(&g_cfg.pins, 0, sizeof(g_cfg.pins));
 	g_cfg_pendingChanges++;
@@ -117,7 +117,7 @@ void CFG_SetDefaultConfig() {
 	g_configInitialized = 1;
 
 #if PLATFORM_RDA5981_ALT
-	RDA_ResetCounters();
+	RDA_ResetPinResources();
 #endif
 	memset(&g_cfg,0,sizeof(mainConfig_t));
 	g_cfg.version = MAIN_CFG_VERSION;
@@ -513,7 +513,7 @@ void CFG_SetMQTTPass(const char *s) {
 }
 void CFG_ClearPins() {
 #if PLATFORM_RDA5981_ALT
-	RDA_ResetCounters();
+	RDA_ResetPinResources();
 #endif
 	memset(&g_cfg.pins,0,sizeof(g_cfg.pins));
 	g_cfg_pendingChanges++;

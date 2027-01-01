@@ -979,12 +979,14 @@ void RDA_DrainCounter(int index, int newChannel)
 		CHANNEL_Add(ch, delta);
 }
 
-void RDA_ResetCounters(void)
+void RDA_ResetPinResources(void)
 {
 	if (!g_enable_pins)
 		return;
 	for (int i = 0; i < PLATFORM_GPIO_MAX; i++) {
 		int role = g_cfg.pins.roles[i];
+		// A later counter must not inherit the old PWM mux or allocation.
+		HAL_PIN_PWM_Stop(i);
 		if (role == IOR_Counter_f || role == IOR_Counter_r) {
 			HAL_DetachInterrupt(i);
 			g_counterDeltas[i] = 0;
