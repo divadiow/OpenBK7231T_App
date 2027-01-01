@@ -1312,6 +1312,25 @@ int http_fn_cfg_ip(http_request_t* request) {
 	hprintf255(request, "<h4>You must restart manually for changes to take place.</h4>");
 	hprintf255(request, "<h4>Currently, DHCP is enabled by default and works when you set IP to 0.0.0.0.</h4>");
 
+#if PLATFORM_RDA5981_ALT
+	// The form always submits all four fields. Do not retain a partial update.
+	if (strchr(request->url, '?')) {
+		obkStaticIP_t next = g_cfg.staticIP;
+		const char *names[] = { "IP", "mask", "dns", "gate" };
+		byte *fields[] = { next.localIPAddr, next.netMask, next.dnsServerIpAddr, next.gatewayIPAddr };
+		for (int i = 0; i < 4; ++i) {
+			int n = http_getArg(request->url, names[i], tmp, sizeof(tmp));
+			if (n != (int)strlen(tmp) || str_to_ip(tmp, fields[i]) != 4) {
+				hprintf255(request, "<h4>Invalid %s. Settings unchanged.</h4>", names[i]);
+				break;
+			}
+			if (i == 3) {
+				g_cfg.staticIP = next;
+				g_changes = 1;
+			}
+		}
+	}
+#else
 	if (http_getArg(request->url, "IP", tmp, sizeof(tmp))) {
 		str_to_ip(tmp, g_cfg.staticIP.localIPAddr);
 		hprintf255(request, "<br>IP=%s (%02x %02x %02x %02x)<br>",tmp,g_cfg.staticIP.localIPAddr[0],g_cfg.staticIP.localIPAddr[1],g_cfg.staticIP.localIPAddr[2],g_cfg.staticIP.localIPAddr[3]);
@@ -1332,6 +1351,7 @@ int http_fn_cfg_ip(http_request_t* request) {
 		hprintf255(request, "<br>GW=%s (%02x %02x %02x %02x)<br>",tmp, g_cfg.staticIP.gatewayIPAddr[0], g_cfg.staticIP.gatewayIPAddr[1], g_cfg.staticIP.gatewayIPAddr[2], g_cfg.staticIP.gatewayIPAddr[3]);
 		g_changes++;
 	}
+#endif
 	if (g_changes) {
 		CFG_MarkAsDirty();
 		hprintf255(request, "<h4>Saved.</h4>");

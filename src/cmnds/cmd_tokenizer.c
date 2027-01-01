@@ -22,7 +22,23 @@ static int tok_flags = 0;
 #define g_bAllowExpand (!(tok_flags&TOKENIZER_DONT_EXPAND))
 
 int str_to_ip(const char *s, byte *ip) {
-#if PLATFORM_W600 || PLATFORM_LN882H || PLATFORM_REALTEK || PLATFORM_ECR6600 || PLATFORM_TR6260 \
+#if PLATFORM_RDA5981_ALT
+	// newlib-nano lacks %hhu. Commit only a complete dotted decimal address.
+	byte parsed[4];
+	for (int i = 0; i < 4; i++) {
+		unsigned value = 0;
+		const char *start = s;
+		while (*s >= '0' && *s <= '9') {
+			if (s - start == 3) return 0;
+			value = value * 10 + (*s++ - '0');
+		}
+		if (start == s || value > 255 || *s != (i == 3 ? 0 : '.')) return 0;
+		parsed[i] = value;
+		s++;
+	}
+	memcpy(ip, parsed, sizeof(parsed));
+	return 4;
+#elif PLATFORM_W600 || PLATFORM_LN882H || PLATFORM_REALTEK || PLATFORM_ECR6600 || PLATFORM_TR6260 \
  || PLATFORM_XRADIO || PLATFORM_TXW81X || PLATFORM_LN8825 || PLATFORM_ESP8266 || PLATFORM_ESPIDF || PLATFORM_GD32VW553 || PLATFORM_MT7687
 	// %hhu is a C99 thing, and newlib-nano/mculib don't support it
 	int tmp_ip[4];
