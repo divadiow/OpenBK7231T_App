@@ -1414,21 +1414,46 @@ static int http_rest_get_flash(http_request_t* request, int startaddr, int len) 
 	char* buffer;
 	int res;
 
+#if PLATFORM_RDA5981_ALT
+	// The SDK excludes the partition table. Never substitute zeroes for it.
+	if (startaddr < 0x1000 || len <= 0 || startaddr > DEFAULT_FLASH_LEN - len)
+		return http_rest_error(request, 400, "Readable flash starts at 0x1000");
+	int total = len;
+#else
 	if (startaddr < 0 || (startaddr + len > DEFAULT_FLASH_LEN)) {
 		return http_rest_error(request, -1, "requested flash read out of range");
 	}
+#endif
 
 	int bufferSize = 1024;
 	buffer = os_malloc(bufferSize);
+#if PLATFORM_RDA5981_ALT
+	if (!buffer) return http_rest_error(request, 500, "No flash read buffer");
+#else
 	memset(buffer, 0, bufferSize);
 
 	http_setup(request, httpMimeTypeBinary);
+#endif
 	while (len) {
 		int readlen = len;
 		if (readlen > 1024) {
 			readlen = 1024;
 		}
 		res = HAL_FlashRead(buffer, readlen, startaddr);
+#if PLATFORM_RDA5981_ALT
+		if (res != 0) {
+			os_free(buffer);
+			if (len == total) return http_rest_error(request, 500, "Flash read failed");
+			return 0; // close early so the client detects a short Content-Length
+		}
+		if (len == total) {
+			extern const char httpCorsHeaders[];
+			hprintf255(request, "HTTP/1.1 200 OK\r\nContent-Type: %s\r\nContent-Length: %d\r\n",
+				httpMimeTypeBinary, total);
+			poststr(request, httpCorsHeaders);
+			poststr(request, "\r\nConnection: close\r\n\r\n");
+		}
+#endif
 		startaddr += readlen;
 		len -= readlen;
 		postany(request, buffer, readlen);
