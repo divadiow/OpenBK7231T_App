@@ -958,6 +958,8 @@ void Main_OnEverySecond()
 		}
 	}
 
+#if !PLATFORM_RDA5981_ALT
+	// Leave unsupported ADC assignments from Mbed dormant on ALT.
 	if (bSafeMode == 0)
 	{
 
@@ -974,6 +976,7 @@ void Main_OnEverySecond()
 			}
 		}
 	}
+#endif
 
 	// allow for up to 4 scheduled driver starts.
 	for (i = 0; i < 4; i++) {
