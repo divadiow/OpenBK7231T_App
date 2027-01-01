@@ -1585,6 +1585,8 @@ static int http_rest_post_cmd(http_request_t* request) {
 	hprintf255(request, "{\"%s\":%d, \"msg\":\"%s\", \"res\":", type, code, reply);
 #if ENABLE_TASMOTA_JSON
 	JSON_ProcessCommandReply(cmd, skipToNextWord(cmd), request, (jsonCb_t)hprintf255, COMMAND_FLAG_SOURCE_HTTP);
+#elif PLATFORM_RDA5981_ALT
+	poststr(request, "null");
 #endif
 	hprintf255(request, "}", code, reply);
 	poststr(request, NULL);
