@@ -7,6 +7,9 @@
 #include "mqtt/new_mqtt.h"
 #include "hal/hal_wifi.h"
 #include "hal/hal_flashConfig.h"
+#if PLATFORM_RDA5981_ALT
+#include "hal/hal_pins.h"
+#endif
 #include "cmnds/cmd_public.h"
 #if ENABLE_LITTLEFS
 #include "littlefs/our_lfs.h"
@@ -689,6 +692,17 @@ void PIN_SetPinChannelForPinIndex(int index, int ch) {
 	if(g_cfg.pins.channels[index] != ch) {
 		g_cfg_pendingChanges++;
 		g_cfg.pins.channels[index] = ch;
+#if PLATFORM_RDA5981_ALT
+		// The form or REST request can set the role first. The new channel
+		// may already be at its target value, so no change event will follow.
+		if (g_enable_pins) {
+			int role = g_cfg.pins.roles[index];
+			if (role == IOR_PWM || role == IOR_PWM_ScriptOnly)
+				HAL_PIN_PWM_Update(index, CHANNEL_GetFloat(ch));
+			else if (role == IOR_PWM_n || role == IOR_PWM_ScriptOnly_n)
+				HAL_PIN_PWM_Update(index, 100.0f - CHANNEL_GetFloat(ch));
+		}
+#endif
 	}
 }
 void PIN_SetPinChannel2ForPinIndex(int index, int ch) {

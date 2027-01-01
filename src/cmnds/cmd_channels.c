@@ -305,7 +305,11 @@ static commandResult_t CMD_SetPinChannel(const void *context, const char *cmd, c
 		return CMD_RES_NOT_ENOUGH_ARGUMENTS;
 	}
 
+#if PLATFORM_RDA5981_ALT
+	pin = Tokenizer_GetPin(0, -1); // Match SetPinRole's IO and pad aliases.
+#else
 	pin = Tokenizer_GetArgInteger(0);
+#endif
 	ch = Tokenizer_GetArgInteger(1);
 #if PLATFORM_RDA5981_ALT
 	if (pin < 0 || !RDA_PinSupportsRole(pin, IOR_DigitalInput) || ch < 0 || ch >= CHANNEL_MAX)
