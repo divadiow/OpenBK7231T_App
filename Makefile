@@ -440,6 +440,11 @@ RDA_ALT_SDK := sdk/OpenRDA5981_FreeRTOS
 .PHONY: prebuild_OpenRDA5981_ALT
 prebuild_OpenRDA5981_ALT: berry
 	@test -f $(RDA_ALT_SDK)/Makefile || git submodule update --init --recursive $(RDA_ALT_SDK)
+	@expected=$$(git ls-files -s -- $(RDA_ALT_SDK) 2>/dev/null | awk '$$1=="160000" {print $$2}'); \
+	if [ -n "$$expected" ] && [ -e $(RDA_ALT_SDK)/.git ] && [ "$$(git -C $(RDA_ALT_SDK) rev-parse HEAD)" != "$$expected" ]; then \
+		echo "RDA ALT SDK revision mismatch. Run git submodule update --init $(RDA_ALT_SDK) or stage your intended SDK revision." >&2; \
+		exit 1; \
+	fi
 
 prebuild_OpenRDA5981: berry
 ifdef GITHUB_ACTIONS
