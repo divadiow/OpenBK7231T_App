@@ -1040,7 +1040,14 @@ commandResult_t CMD_PWMFrequency(const void* context, const char* cmd, const cha
 		return CMD_RES_NOT_ENOUGH_ARGUMENTS;
 	}
 	
+#if PLATFORM_RDA5981_ALT
+	int freq, unused;
+	if (CMD_RDA_ParseWakeArgs(args, &freq, &unused) != 1 || freq < 1 || freq > 1000000)
+		return CMD_RES_BAD_ARGUMENT;
+	g_pwmFrequency = freq;
+#else
 	g_pwmFrequency = Tokenizer_GetArgInteger(0);
+#endif
 
 #ifdef PLATFORM_ESPIDF
 	esp_err_t err = ledc_set_freq(LEDC_LOW_SPEED_MODE, LEDC_TIMER_0, (uint32_t)g_pwmFrequency);

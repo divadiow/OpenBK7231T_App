@@ -214,6 +214,10 @@ void HAL_PIN_PWM_Stop(int index)
 
 void HAL_PIN_PWM_Start(int index, int freq)
 {
+#if PLATFORM_RDA5981_ALT
+	if (index < 0 || freq < 1 || freq > 1000000)
+		return; // the driver needs a nonzero whole-microsecond period
+#endif
 	if(index >= g_numPins || !HAL_PIN_CanThisPinBePWM(index))
 		return;
 	rdaPinMapping_t* pin = g_pins + index;
