@@ -18,6 +18,7 @@ static int g_loaded = 0;
 #if PLATFORM_RDA5981_ALT
 #include "../hal_flashConfig.h"
 #include <stddef.h>
+static bool bootIncrementPending;
 _Static_assert(sizeof(FLASH_VARS_STRUCTURE) == MAGIC_FLASHVARS_SIZE &&
 	offsetof(FLASH_VARS_STRUCTURE, emetering) == 28 &&
 	offsetof(FLASH_VARS_STRUCTURE, emetering.ConsumptionResetTime) == 52 &&
@@ -31,6 +32,10 @@ static int ReadFlashVars(void* target, int dataLen)
 {
 #if PLATFORM_RDA5981_ALT
 	if (!HAL_RDA5981_LockConfig()) return 0;
+	if (g_loaded) {
+		HAL_RDA5981_UnlockConfig();
+		return dataLen;
+	}
 #else
 	InitEasyFlashIfNeeded();
 #endif
@@ -53,6 +58,12 @@ static int ReadFlashVars(void* target, int dataLen)
 	}
 	if (readLen == dataLen)
 		memcpy(target, raw, dataLen);
+	// EasyFlash may become available only after startup. Apply this boot
+	// once, including when a channel read is the first successful load.
+	if (bootIncrementPending) {
+		flash_vars.boot_count++;
+		bootIncrementPending = false;
+	}
 #else
 	readLen = ef_get_env_blob(KV_KEY_FLASH_VARS, target, dataLen, NULL);
 #endif
@@ -107,8 +118,16 @@ static int SaveFlashVars(void* src, int dataLen)
 void HAL_FlashVars_IncreaseBootCount()
 {
 	memset(&flash_vars, 0, sizeof(flash_vars));
+#if PLATFORM_RDA5981_ALT
+	g_loaded = 0;
+	bootIncrementPending = true;
+	ReadFlashVars(&flash_vars, sizeof(flash_vars));
+	if (!g_loaded) // retry once before the safe-mode decision
+		ReadFlashVars(&flash_vars, sizeof(flash_vars));
+#else
 	ReadFlashVars(&flash_vars, sizeof(flash_vars));
 	flash_vars.boot_count++;
+#endif
 	SaveFlashVars(&flash_vars, sizeof(flash_vars));
 }
 
@@ -178,6 +197,10 @@ void HAL_FlashVars_SaveTotalUsage(short usage)
 #if PLATFORM_RDA5981_ALT
 int HAL_RDA5981_MarkBootComplete(void)
 {
+	if (!g_loaded)
+		ReadFlashVars(&flash_vars, sizeof(flash_vars));
+	if (!g_loaded)
+		return 0;
 	flash_vars.boot_success_count = flash_vars.boot_count;
 	return SaveFlashVars(&flash_vars, sizeof(flash_vars)) != 0;
 }
