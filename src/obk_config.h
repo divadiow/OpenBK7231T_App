@@ -720,6 +720,7 @@
 #elif PLATFORM_RDA5981_ALT
 // The generic sleep handlers would disconnect Wi-Fi without a wake source.
 #define OBK_DISABLE_DEEP_SLEEP 1
+#define ENABLE_EXPAND_CONSTANT 1
 #define NEW_TCP_SERVER 1
 #define ENABLE_MQTT 1
 #define NO_CHIP_TEMPERATURE 1
