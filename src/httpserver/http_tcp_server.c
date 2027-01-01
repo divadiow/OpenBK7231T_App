@@ -8,6 +8,10 @@
 
 #if !NEW_TCP_SERVER
 
+#if !PLATFORM_BL602
+#include "http_receive.h"
+#endif
+
 #define HTTP_SERVER_PORT            80
 #define REPLY_BUFFER_SIZE			2048
 #define INCOMING_BUFFER_SIZE		1024
@@ -54,7 +58,7 @@ static void tcp_client_thread(beken_thread_arg_t arg)
 	OSStatus err = kNoErr;
 	int fd = (int)arg;
 	//fd_set readfds, errfds, readfds2;
-	char* buf = NULL;
+	http_request_t request;
 	char* reply = NULL;
 	int replyBufferSize = REPLY_BUFFER_SIZE;
 	//int res;
@@ -64,45 +68,29 @@ static void tcp_client_thread(beken_thread_arg_t arg)
 	rtos_delay_milliseconds(20);
 
 	reply = (char*)os_malloc(replyBufferSize);
-	buf = (char*)os_malloc(INCOMING_BUFFER_SIZE);
+	memset(&request, 0, sizeof(request));
+	request.received = (char*)os_malloc(INCOMING_BUFFER_SIZE);
 
-	if (buf == 0 || reply == 0)
+	if (request.received == 0 || reply == 0)
 	{
 		ADDLOG_ERROR(LOG_FEATURE_HTTP, "TCP Client failed to malloc buffer");
 		goto exit;
 	}
-	http_request_t request;
-	memset(&request, 0, sizeof(request));
 
 	request.fd = fd;
-	request.received = buf;
 	request.receivedLenmax = INCOMING_BUFFER_SIZE - 2;
 	request.responseCode = HTTP_RESPONSE_OK;
 #if PLATFORM_BL602
 	request.receivedLen = recv(fd, request.received, request.receivedLenmax, 0);
-	request.received[request.receivedLen] = 0;
-#else
-	request.receivedLen = 0;
-	while (1) {
-		int remaining = request.receivedLenmax - request.receivedLen;
-		int received = recv(fd, request.received + request.receivedLen, remaining, 0);
-		if (received <= 0) {
-			break;
-		}
-		request.receivedLen += received;
-		if (received < remaining) {
-			break;
-		}
-		// grow by 1024
-		request.receivedLenmax += 1024;
-		char *newbuf = (char*)realloc(request.received, request.receivedLenmax + 2);
-		if (newbuf == NULL) {
-			// no memory
-			goto exit;
-		}
-		request.received = buf = newbuf;
+	if (request.receivedLen <= 0) {
+		goto exit;
 	}
 	request.received[request.receivedLen] = 0;
+#else
+	if (!HTTP_ReadRequest(&request, INCOMING_BUFFER_SIZE)) {
+		ADDLOG_ERROR(LOG_FEATURE_HTTP, "TCP Client request incomplete after %i bytes, dropped", request.receivedLen);
+		goto exit;
+	}
 #endif
 
 	request.reply = reply;
@@ -111,13 +99,6 @@ static void tcp_client_thread(beken_thread_arg_t arg)
 
 	request.replymaxlen = replyBufferSize - 1;
 
-	if (request.receivedLen <= 0)
-	{
-		ADDLOG_ERROR(LOG_FEATURE_HTTP, "TCP Client is disconnected, fd: %d", fd);
-		goto exit;
-	}
-
-	//addLog( "TCP received string %s",buf );
 	// returns length to be sent if any
 	//ADDLOG_ERROR(LOG_FEATURE_HTTP,  "TCP will process packet of len %i", request.receivedLen );
 	int lenret = HTTP_ProcessPacket(&request);
@@ -132,8 +113,8 @@ exit:
 	if (err != kNoErr)
 		ADDLOG_ERROR(LOG_FEATURE_HTTP, "TCP client thread exit with err: %d", err);
 
-	if (buf != NULL)
-		os_free(buf);
+	if (request.received != NULL)
+		os_free(request.received);
 	if (reply != NULL)
 		os_free(reply);
 
@@ -178,6 +159,15 @@ static void tcp_server_thread(beken_thread_arg_t arg)
 			client_fd = accept(tcp_listen_fd, (struct sockaddr*)&client_addr, &sockaddr_t_size);
 			if (client_fd >= 0)
 			{
+#if LWIP_SO_RCVTIMEO
+				// The request loop waits for the end of the headers: do not let a silent client hold it forever.
+#if LWIP_SO_SNDRCVTIMEO_NONSTANDARD
+				int rcv_timeout = 30 * 1000;
+#else
+				struct timeval rcv_timeout = { 30, 0 };
+#endif
+				setsockopt(client_fd, SOL_SOCKET, SO_RCVTIMEO, (const char*)&rcv_timeout, sizeof(rcv_timeout));
+#endif
 #if PLATFORM_XR809
 #if DISABLE_SEPARATE_THREAD_FOR_EACH_TCP_CLIENT
 

@@ -10,6 +10,7 @@
 #include "../logging/logging.h"
 #include "../hal/hal_ota.h"
 #include "new_http.h"
+#include "http_receive.h"
 #if PLATFORM_ESP8266
 #define MAX_SOCKETS_TCP 2
 #endif
@@ -55,58 +56,27 @@ static tcp_thread_t sock[MAX_SOCKETS_TCP - 1] =
 static void tcp_client_thread(tcp_thread_t* arg)
 {
 	int fd = arg->fd;
-	char* buf = NULL;
+	http_request_t request;
 	char* reply = NULL;
 	int replyBufferSize = REPLY_BUFFER_SIZE;
 
 	reply = (char*)os_malloc(replyBufferSize);
-	buf = (char*)os_malloc(INCOMING_BUFFER_SIZE);
+	memset(&request, 0, sizeof(request));
+	request.received = (char*)os_malloc(INCOMING_BUFFER_SIZE);
 
-	if(buf == 0 || reply == 0)
+	if(request.received == 0 || reply == 0)
 	{
 		ADDLOG_ERROR(LOG_FEATURE_HTTP, "TCP Client failed to malloc buffer");
 		goto exit;
 	}
-	http_request_t request;
-	memset(&request, 0, sizeof(request));
 
 	request.fd = fd;
-	request.received = buf;
 	request.receivedLenmax = INCOMING_BUFFER_SIZE - 2;
 	request.responseCode = HTTP_RESPONSE_OK;
-	request.receivedLen = 0;
-	while(1)
-	{
-		int remaining = request.receivedLenmax - request.receivedLen;
-		int received = recv(fd, request.received + request.receivedLen, remaining, 0);
-		if(received <= 0)
-		{
-			break;
-		}
-		request.receivedLen += received;
-		request.received[request.receivedLen] = 0;
-		if(received < remaining)
-		{
-			break;
-		}
-		if(strstr(request.received, "\r\n\r\n") != NULL &&
-		   (strncmp(request.received, "POST /api/lfs/", 14) == 0 ||
-		    strncmp(request.received, "POST /api/ota", 13) == 0))
-		{
-			break;
-		}
-		// grow by INCOMING_BUFFER_SIZE
-		request.receivedLenmax += INCOMING_BUFFER_SIZE;
-		char *newbuf = (char*)realloc(request.received, request.receivedLenmax + 2);
-		if(newbuf == NULL)
-		{
-			ADDLOG_ERROR(LOG_FEATURE_HTTP, "TCP Client realloc failed");
-			request.receivedLenmax -= INCOMING_BUFFER_SIZE;
-			break;
-		}
-		request.received = buf = newbuf;
+	if (!HTTP_ReadRequest(&request, INCOMING_BUFFER_SIZE)) {
+		ADDLOG_ERROR(LOG_FEATURE_HTTP, "TCP Client request incomplete after %i bytes, dropped", request.receivedLen);
+		goto exit;
 	}
-	request.received[request.receivedLen] = 0;
 
 	request.reply = reply;
 	request.replylen = 0;
@@ -114,13 +84,6 @@ static void tcp_client_thread(tcp_thread_t* arg)
 
 	request.replymaxlen = replyBufferSize - 1;
 
-	if(request.receivedLen <= 0)
-	{
-		ADDLOG_ERROR(LOG_FEATURE_HTTP, "TCP Client is disconnected, fd: %d", fd);
-		goto exit;
-	}
-
-	//addLog( "TCP received string %s",buf );
 	// returns length to be sent if any
 	 // ADDLOG_DEBUG(LOG_FEATURE_HTTP,  "TCP will process packet of len %i", request.receivedLen );
 	int lenret = HTTP_ProcessPacket(&request);
@@ -131,8 +94,8 @@ static void tcp_client_thread(tcp_thread_t* arg)
 	}
 
 exit:
-	if(buf != NULL)
-		os_free(buf);
+	if(request.received != NULL)
+		os_free(request.received);
 	if(reply != NULL)
 		os_free(reply);
 
