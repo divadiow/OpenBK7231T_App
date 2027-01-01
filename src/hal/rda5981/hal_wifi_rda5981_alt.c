@@ -156,6 +156,13 @@ void obk_wifi_cb(WIFI_EVENT evt, void* info)
 {
 	switch(evt)
 	{
+		case EVENT_AP_STARTED:
+		case EVENT_AP_START_FAIL:
+			g_bOpenAccessPointMode = evt == EVENT_AP_STARTED;
+			g_powersave = false;
+			if (g_wifiStatusCallback)
+				g_wifiStatusCallback(g_bOpenAccessPointMode ? WIFI_AP_CONNECTED : WIFI_AP_FAILED);
+			break;
 		case EVENT_STA_POWER_SAVE:
 			g_powersave = *(r_u8 *)info != 0;
 			ADDLOG_INFO(LOG_FEATURE_GENERAL, "RDA STA power save %s", g_powersave ? "on" : "off");
@@ -248,7 +255,8 @@ void HAL_FastConnectToWiFi(const char *ssid, const char *key, obkStaticIP_t *ip)
 
 void HAL_DisconnectFromWifi()
 {
-	rda59xx_sta_disconnect();
+	if (rda59xx_request_disconnect())
+		ADDLOG_ERROR(LOG_FEATURE_GENERAL, "RDA disconnect queue unavailable");
 }
 
 int HAL_SetupWiFiOpenAccessPoint(const char* ssid)
@@ -268,9 +276,7 @@ int HAL_SetupWiFiOpenAccessPoint(const char* ssid)
 	ap_info.gateway = inet_addr("192.168.4.1");
 	ap_info.netmask = inet_addr("255.255.255.0");
 
-	int result = rda59xx_ap_enable(&ap_info);
-	g_bOpenAccessPointMode = result == 0;
-	return result;
+	return rda59xx_request_ap(&ap_info);
 }
 
 #endif

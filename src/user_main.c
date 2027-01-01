@@ -82,6 +82,9 @@ static int g_reset = 0;
 // is connected to WiFi?
 static int g_bHasWiFiConnected = 0;
 // is Open Access point or a client?
+#if PLATFORM_RDA5981_ALT
+static volatile bool rdaOpeningAP;
+#endif
 static int g_bOpenAccessPointMode = 0;
 // in safe mode, user can press a button to enter the unsafe one
 static int g_doUnsafeInitIn = 0;
@@ -613,10 +616,21 @@ void Main_OnWiFiStatusChange(int code)
 		break;
 		/* for softap mode */
 	case WIFI_AP_CONNECTED:
+#if PLATFORM_RDA5981_ALT
+		// A setup AP is not a station connection for MQTT or the ping watchdog.
+		g_bOpenAccessPointMode = 1;
+		rdaOpeningAP = false;
+#else
 		g_bHasWiFiConnected = 1;
+#endif
 		ADDLOGF_INFO("%s - WIFI_AP_CONNECTED - %i", __func__, code);
 		break;
 	case WIFI_AP_FAILED:
+#if PLATFORM_RDA5981_ALT
+		g_bOpenAccessPointMode = 0;
+		rdaOpeningAP = false;
+		g_openAP = 5;
+#endif
 		g_bHasWiFiConnected = 0;
 		ADDLOGF_INFO("%s - WIFI_AP_FAILED - %i", __func__, code);
 		break;
@@ -1031,6 +1045,20 @@ void Main_OnEverySecond()
 		}
 	}
 #endif
+#if PLATFORM_RDA5981_ALT
+	// Leave disconnect and AP startup to the daemon, even while DHCP is busy.
+	if (g_openAP || rdaOpeningAP || g_bOpenAccessPointMode) {
+		g_connectToWiFi = 0;
+		g_bHasWiFiConnected = 0;
+		g_timeSinceLastPingReply = -1;
+		if (g_openAP && --g_openAP == 0 && !rdaOpeningAP && !g_bOpenAccessPointMode) {
+			HAL_WiFi_SetupStatusCallback(Main_OnWiFiStatusChange);
+			rdaOpeningAP = true;
+			if (HAL_SetupWiFiOpenAccessPoint(CFG_GetDeviceName()))
+				Main_OnWiFiStatusChange(WIFI_AP_FAILED);
+		}
+	}
+#else
 	if (g_openAP)
 	{
 		if (g_bHasWiFiConnected)
@@ -1045,6 +1073,7 @@ void Main_OnEverySecond()
 			g_bOpenAccessPointMode = 1;
 		}
 	}
+#endif
 
 	//ADDLOGF_INFO("g_startPingWatchDogAfter %i, g_bPingWatchDogStarted %i", g_startPingWatchDogAfter, g_bPingWatchDogStarted);
 	if (g_bHasWiFiConnected) {
