@@ -307,8 +307,16 @@ static commandResult_t CMD_SetPinChannel(const void *context, const char *cmd, c
 
 	pin = Tokenizer_GetArgInteger(0);
 	ch = Tokenizer_GetArgInteger(1);
+#if PLATFORM_RDA5981_ALT
+	if (pin < 0 || !RDA_PinSupportsRole(pin, IOR_DigitalInput) || ch < 0 || ch >= CHANNEL_MAX)
+		return CMD_RES_BAD_ARGUMENT;
+#endif
 	if (Tokenizer_GetArgsCount() > 2) {
 		ch2 = Tokenizer_GetArgInteger(2);
+#if PLATFORM_RDA5981_ALT
+		if (ch2 < 0 || ch2 >= CHANNEL_MAX)
+			return CMD_RES_BAD_ARGUMENT;
+#endif
 		PIN_SetPinChannel2ForPinIndex(pin, ch2);
 	}
 

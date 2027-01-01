@@ -3196,6 +3196,7 @@ int http_fn_cfg_pins(http_request_t* request) {
 	poststr(request, "<p>RDA5981 inputs need external bias. This SDK cannot configure pull-up or pull-down resistors.</p>");
 	poststr(request, "<p>Use one PWM pin per pair: IO0/24, IO8/22 and IO25/27. IO3 uses PWM4 and clamps low frequencies to about 1.22 kHz.</p>");
 	byte roles[PLATFORM_GPIO_MAX];
+	bool validPins = true;
 	memcpy(roles, g_cfg.pins.roles, sizeof(roles));
 	for (i = 0; i < PLATFORM_GPIO_MAX; i++) {
 		sprintf(tmpA, "%i", i);
@@ -3204,16 +3205,25 @@ int http_fn_cfg_pins(http_request_t* request) {
 			long role = strtol(tmpB, &end, 10);
 			roles[i] = end != tmpB && !*end && role >= 0 && role < IOR_Total_Options ? role : 255;
 		}
+		for (const char *prefix = "re"; *prefix; prefix++) {
+			sprintf(tmpA, "%c%i", *prefix, i);
+			if (http_getArg(request->url, tmpA, tmpB, sizeof(tmpB))) {
+				char *end;
+				long ch = strtol(tmpB, &end, 10);
+				if (end == tmpB || *end || ch < 0 || ch >= CHANNEL_MAX)
+					validPins = false;
+			}
+		}
 	}
-	bool validRoles = RDA_PreparePinRoles(roles);
-	if (!validRoles)
-		poststr(request, "<p>Unsupported pin role or shared PWM conflict. No changes applied.</p>");
+	validPins = validPins && RDA_PreparePinRoles(roles);
+	if (!validPins)
+		poststr(request, "<p>Invalid channel, unsupported pin role or shared PWM conflict. No changes applied.</p>");
 #endif
 #if PLATFORM_BK7231N || PLATFORM_BK7231T
 	poststr(request, "<p>BK7231N/BK7231T supports PWM only on pins 6, 7, 8, 9, 24 and 26!</p>");
 #endif
 #if PLATFORM_RDA5981_ALT
-	if (validRoles)
+	if (validPins)
 #endif
 	for (i = 0; i < PLATFORM_GPIO_MAX; i++) {
 		sprintf(tmpA, "%i", i);
