@@ -17,6 +17,12 @@ static int g_loaded = 0;
 
 #if PLATFORM_RDA5981_ALT
 #include "../hal_flashConfig.h"
+#include <stddef.h>
+_Static_assert(sizeof(FLASH_VARS_STRUCTURE) == MAGIC_FLASHVARS_SIZE &&
+	offsetof(FLASH_VARS_STRUCTURE, emetering) == 28 &&
+	offsetof(FLASH_VARS_STRUCTURE, emetering.ConsumptionResetTime) == 52 &&
+	offsetof(FLASH_VARS_STRUCTURE, emetering.reseved) == 56 &&
+	offsetof(FLASH_VARS_STRUCTURE, rgb) == 60, "RDA5981 OBK_FV layout");
 #else
 extern void InitEasyFlashIfNeeded();
 #endif
@@ -30,7 +36,26 @@ static int ReadFlashVars(void* target, int dataLen)
 #endif
 	int readLen;
 	ADDLOG_DEBUG(LOG_FEATURE_CFG, "ReadFlashVars: will read %d bytes", dataLen);
+#if PLATFORM_RDA5981_ALT
+	// Early ALT firmware used 64-bit time_t and padded OBK_FV to 80 bytes.
+	// Strip the alignment gaps and keep the low word of its little-endian
+	// timestamp. The normal boot count save writes the Mbed format back.
+	byte raw[80];
+	size_t stored = 0;
+	readLen = ef_get_env_blob(KV_KEY_FLASH_VARS, raw, sizeof(raw), &stored);
+	if (readLen == sizeof(raw) && stored == sizeof(raw)) {
+		memmove(raw + 28, raw + 32, 28); // metering and 32-bit timestamp
+		memcpy(raw + 56, raw + 64, 4);   // reserved bytes and day
+		memcpy(raw + 60, raw + 72, 4);   // RGB and length
+		readLen = MAGIC_FLASHVARS_SIZE;
+	} else if (stored != MAGIC_FLASHVARS_SIZE) {
+		readLen = 0;
+	}
+	if (readLen == dataLen)
+		memcpy(target, raw, dataLen);
+#else
 	readLen = ef_get_env_blob(KV_KEY_FLASH_VARS, target, dataLen, NULL);
+#endif
 	ADDLOG_DEBUG(LOG_FEATURE_CFG, "ReadFlashVars: really loaded %d bytes", readLen);
 	g_loaded = 1;
 #if PLATFORM_RDA5981_ALT

@@ -19,7 +19,12 @@ typedef struct ENERGY_METERING_DATA {
 #else
 	float ConsumptionHistory[2];
 #endif
+#if PLATFORM_RDA5981_ALT
+	// OBK_FV uses the Mbed toolchain's signed 32-bit time field on flash.
+	int32_t ConsumptionResetTime;
+#else
 	time_t ConsumptionResetTime;
+#endif
 	unsigned char reseved[3];
 	char actual_mday;
 } ENERGY_METERING_DATA;
