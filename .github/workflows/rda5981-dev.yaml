@@ -31,8 +31,13 @@ jobs:
         run: |
           python3 -m pip install unicorn==2.1.4
           python3 sdk/OpenRDA5981_FreeRTOS/tests/smoke.py sdk/OpenRDA5981_FreeRTOS output/*/OpenRDA5981_*_ota.img
+      - name: Exercise UART_TCP firmware in Unicorn
+        run: |
+          make APP_VERSION=uart-test APP_NAME=OpenRDA5981 VARIANT=default RDA_UART_TCP=1 OpenRDA5981
+          python3 sdk/OpenRDA5981_FreeRTOS/tests/uart.py sdk/OpenRDA5981_FreeRTOS
+          python3 sdk/OpenRDA5981_FreeRTOS/tests/smoke.py sdk/OpenRDA5981_FreeRTOS output/uart-test/*_ota.img
       - uses: actions/upload-artifact@v6
         with:
           name: OpenRDA5981-${{ github.sha }}
-          path: output/*/OpenRDA5981_*
+          path: output/rda-*/OpenRDA5981_rda-*
           if-no-files-found: error

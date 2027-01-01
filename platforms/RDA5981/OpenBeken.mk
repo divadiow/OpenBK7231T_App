@@ -15,3 +15,8 @@ APP_SRC := $(OBKM_SRC) \
 	$(OBK_DIR)/libraries/easyflash/src/easyflash.c \
 	$(OBK_DIR)/libraries/easyflash/src/ef_env.c \
 	$(OBK_DIR)/libraries/easyflash/src/ef_utils.c
+
+# Opt-in consumer of the UART HAL for local builds and regression tests.
+ifeq ($(RDA_UART_TCP),1)
+CFLAGS += -DENABLE_DRIVER_UART_TCP=1
+endif
