@@ -5,6 +5,9 @@
 #include "hal/hal_wifi.h"
 #include "hal/hal_generic.h"
 #include "hal/hal_flashVars.h"
+#if PLATFORM_RDA5981_ALT
+#include "hal/hal_flashConfig.h"
+#endif
 #include "hal/hal_adc.h"
 #include "new_common.h"
 
@@ -1194,6 +1197,15 @@ void Main_OnEverySecond()
 	}
 	if (countdown) {
 		if (countdown == 1) {
+			// Retained-channel writes can be active even with clean settings.
+			// Hold their recursive mutex through the final save and handoff.
+			bool locked = HAL_RDA5981_LockConfig();
+			if (!locked && sleeping) {
+				RESET_ScheduleModuleReset(0);
+				HAL_RDA5981_UnlockOTA();
+				ADDLOGF_INFO("DeepSleep cancelled, storage unavailable");
+				return;
+			}
 #else
 	if (g_reset) {
 		g_reset--;
@@ -1215,6 +1227,7 @@ void Main_OnEverySecond()
 			if (g_reset != 1 || sleepSeconds != rdaSleepSeconds || wakePin != rdaWakePin) {
 				HAL_RDA5981_UnlockOTA();
 				taskEXIT_CRITICAL();
+				if (locked) HAL_RDA5981_UnlockConfig();
 				return;
 			}
 			// Allow a transient save failure or a concurrent edit to settle.
@@ -1223,6 +1236,7 @@ void Main_OnEverySecond()
 				rdaResetRetried = true;
 				HAL_RDA5981_UnlockOTA();
 				taskEXIT_CRITICAL();
+				if (locked) HAL_RDA5981_UnlockConfig();
 				ADDLOGF_INFO("Reboot deferred to retry unsaved settings");
 				return;
 			}
@@ -1231,6 +1245,7 @@ void Main_OnEverySecond()
 					RESET_ScheduleModuleReset(0);
 					HAL_RDA5981_UnlockOTA();
 					taskEXIT_CRITICAL();
+					if (locked) HAL_RDA5981_UnlockConfig();
 					ADDLOGF_INFO("DeepSleep cancelled, unsaved settings");
 					return;
 				}
