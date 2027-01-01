@@ -1,4 +1,4 @@
-#if PLATFORM_RDA5981_ALT
+#if PLATFORM_RDA5981
 
 
 #include "../hal_wifi.h"

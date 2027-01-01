@@ -12,16 +12,8 @@ concurrency:
 
 jobs:
   build:
-    name: Build ${{ matrix.platform }}
+    name: Build OpenRDA5981
     runs-on: ubuntu-22.04
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - platform: OpenRDA5981
-            gcc: 6-2017-q2
-          - platform: OpenRDA5981_ALT
-            gcc: 9-2020-q2
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-python@v6
@@ -29,19 +21,18 @@ jobs:
           python-version: '3.10'
       - uses: carlosperate/arm-none-eabi-gcc-action@v1
         with:
-          release: ${{ matrix.gcc }}
+          release: 9-2020-q2
       - name: Build firmware
         run: |
           version="rda-${GITHUB_SHA:0:12}"
-          make APP_VERSION="$version" APP_NAME=${{ matrix.platform }} VARIANT=default ${{ matrix.platform }}
-          test -s "output/$version/${{ matrix.platform }}_$version.bin"
+          make APP_VERSION="$version" APP_NAME=OpenRDA5981 VARIANT=default OpenRDA5981
+          test -s "output/$version/OpenRDA5981_$version.bin"
       - name: Run FreeRTOS smoke tests
-        if: matrix.platform == 'OpenRDA5981_ALT'
         run: |
           python3 -m pip install unicorn==2.1.4
-          python3 sdk/OpenRDA5981_FreeRTOS/tests/smoke.py sdk/OpenRDA5981_FreeRTOS output/*/OpenRDA5981_ALT_*_ota.img
+          python3 sdk/OpenRDA5981_FreeRTOS/tests/smoke.py sdk/OpenRDA5981_FreeRTOS output/*/OpenRDA5981_*_ota.img
       - uses: actions/upload-artifact@v6
         with:
-          name: ${{ matrix.platform }}-${{ github.sha }}
-          path: output/*/${{ matrix.platform }}_*
+          name: OpenRDA5981-${{ github.sha }}
+          path: output/*/OpenRDA5981_*
           if-no-files-found: error

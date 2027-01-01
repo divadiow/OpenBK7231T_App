@@ -1,4 +1,4 @@
-#if defined(PLATFORM_RDA5981) || defined(PLATFORM_RDA5981_ALT)
+#if PLATFORM_RDA5981
 
 #include "../../new_common.h"
 #include "../hal_flashVars.h"
@@ -15,7 +15,6 @@ static int g_loaded = 0;
 		counter++; \
 	}
 
-#if PLATFORM_RDA5981_ALT
 #include "../hal_flashConfig.h"
 #include <stddef.h>
 static bool bootIncrementPending;
@@ -24,25 +23,17 @@ _Static_assert(sizeof(FLASH_VARS_STRUCTURE) == MAGIC_FLASHVARS_SIZE &&
 	offsetof(FLASH_VARS_STRUCTURE, emetering.ConsumptionResetTime) == 52 &&
 	offsetof(FLASH_VARS_STRUCTURE, emetering.reseved) == 56 &&
 	offsetof(FLASH_VARS_STRUCTURE, rgb) == 60, "RDA5981 OBK_FV layout");
-#else
-extern void InitEasyFlashIfNeeded();
-#endif
 
 static int ReadFlashVars(void* target, int dataLen)
 {
-#if PLATFORM_RDA5981_ALT
 	if (!HAL_RDA5981_LockConfig()) return 0;
 	if (g_loaded) {
 		HAL_RDA5981_UnlockConfig();
 		return dataLen;
 	}
-#else
-	InitEasyFlashIfNeeded();
-#endif
 	int readLen;
 	ADDLOG_DEBUG(LOG_FEATURE_CFG, "ReadFlashVars: will read %d bytes", dataLen);
-#if PLATFORM_RDA5981_ALT
-	// Early ALT firmware used 64-bit time_t and padded OBK_FV to 80 bytes.
+	// Early FreeRTOS firmware used 64-bit time_t and padded OBK_FV to 80 bytes.
 	// Strip the alignment gaps and keep the low word of its little-endian
 	// timestamp. The normal boot count save writes the Mbed format back.
 	byte raw[80];
@@ -64,22 +55,14 @@ static int ReadFlashVars(void* target, int dataLen)
 		flash_vars.boot_count++;
 		bootIncrementPending = false;
 	}
-#else
-	readLen = ef_get_env_blob(KV_KEY_FLASH_VARS, target, dataLen, NULL);
-#endif
 	ADDLOG_DEBUG(LOG_FEATURE_CFG, "ReadFlashVars: really loaded %d bytes", readLen);
 	g_loaded = 1;
-#if PLATFORM_RDA5981_ALT
 	HAL_RDA5981_UnlockConfig();
 	return readLen;
-#else
-	return dataLen;
-#endif
 }
 
 static int SaveFlashVars(void* src, int dataLen)
 {
-#if PLATFORM_RDA5981_ALT
 	if (!g_loaded || !HAL_RDA5981_LockConfig()) return 0;
 	FLASH_VARS_STRUCTURE snapshot;
 	taskENTER_CRITICAL();
@@ -94,22 +77,6 @@ static int SaveFlashVars(void* src, int dataLen)
 		ADDLOG_ERROR(LOG_FEATURE_CFG, "Flash variables save failed (%d)", res);
 		return 0;
 	}
-#else
-	InitEasyFlashIfNeeded();
-	EfErrCode res;
-
-	res = ef_set_env_blob(KV_KEY_FLASH_VARS, src, dataLen);
-	if(res == EF_ENV_INIT_FAILED)
-	{
-		ADDLOG_DEBUG(LOG_FEATURE_CFG, "SaveFlashVars: EF_ENV_INIT_FAILED for %d bytes", dataLen);
-		return 0;
-	}
-	if(res == EF_ENV_NAME_ERR)
-	{
-		ADDLOG_DEBUG(LOG_FEATURE_CFG, "SaveFlashVars: EF_ENV_ARG_ERR for %d bytes", dataLen);
-		return 0;
-	}
-#endif
 	ADDLOG_DEBUG(LOG_FEATURE_CFG, "SaveFlashVars: saved %d bytes", dataLen);
 	return dataLen;
 }
@@ -118,16 +85,11 @@ static int SaveFlashVars(void* src, int dataLen)
 void HAL_FlashVars_IncreaseBootCount()
 {
 	memset(&flash_vars, 0, sizeof(flash_vars));
-#if PLATFORM_RDA5981_ALT
 	g_loaded = 0;
 	bootIncrementPending = true;
 	ReadFlashVars(&flash_vars, sizeof(flash_vars));
 	if (!g_loaded) // retry once before the safe-mode decision
 		ReadFlashVars(&flash_vars, sizeof(flash_vars));
-#else
-	ReadFlashVars(&flash_vars, sizeof(flash_vars));
-	flash_vars.boot_count++;
-#endif
 	SaveFlashVars(&flash_vars, sizeof(flash_vars));
 }
 
@@ -194,7 +156,6 @@ void HAL_FlashVars_SaveTotalUsage(short usage)
 }
 
 // call once started (>30s?)
-#if PLATFORM_RDA5981_ALT
 int HAL_RDA5981_MarkBootComplete(void)
 {
 	if (!g_loaded)
@@ -204,15 +165,9 @@ int HAL_RDA5981_MarkBootComplete(void)
 	flash_vars.boot_success_count = flash_vars.boot_count;
 	return SaveFlashVars(&flash_vars, sizeof(flash_vars)) != 0;
 }
-#endif
 void HAL_FlashVars_SaveBootComplete()
 {
-#if PLATFORM_RDA5981_ALT
 	HAL_RDA5981_MarkBootComplete();
-#else
-	flash_vars.boot_success_count = flash_vars.boot_count;
-	SaveFlashVars(&flash_vars, sizeof(flash_vars));
-#endif
 }
 
 // call to return the number of boots since a HAL_FlashVars_SaveBootComplete

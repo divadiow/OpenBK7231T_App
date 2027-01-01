@@ -1312,7 +1312,7 @@ int http_fn_cfg_ip(http_request_t* request) {
 	hprintf255(request, "<h4>You must restart manually for changes to take place.</h4>");
 	hprintf255(request, "<h4>Currently, DHCP is enabled by default and works when you set IP to 0.0.0.0.</h4>");
 
-#if PLATFORM_RDA5981_ALT
+#if PLATFORM_RDA5981
 	// The form always submits all four fields. Do not retain a partial update.
 	if (strchr(request->url, '?')) {
 		obkStaticIP_t next = g_cfg.staticIP;
@@ -3192,7 +3192,7 @@ int http_fn_cfg_pins(http_request_t* request) {
 	poststr(request, "So, first button and first relay should have channel 1, second button and second relay have channel 2, etc.</p>");
 	poststr(request, "<p>Only for button roles another field will be provided to enter channel to toggle when doing double click. ");
 	poststr(request, "It shows up when you change role to button.</p>");
-#if PLATFORM_RDA5981_ALT
+#if PLATFORM_RDA5981
 	poststr(request, "<p>Use up to two counters. Counter_r counts rising edges and Counter_f counts falling edges.</p>");
 	poststr(request, "<p>RDA5981 inputs need external bias. This SDK cannot configure pull-up or pull-down resistors.</p>");
 	poststr(request, "<p>Use one PWM pin per pair: IO0/24, IO8/22 and IO25/27. IO3 uses PWM4 and clamps low frequencies to about 1.22 kHz.</p>");

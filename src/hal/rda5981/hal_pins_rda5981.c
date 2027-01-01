@@ -1,4 +1,4 @@
-#if defined(PLATFORM_RDA5981) || defined(PLATFORM_RDA5981_ALT)
+#if PLATFORM_RDA5981
 
 #include "../../new_common.h"
 #include "../../logging/logging.h"
@@ -54,13 +54,6 @@ int HAL_PIN_CanThisPinBePWM(int index)
 	rdaPinMapping_t* pin = g_pins + index;
 	switch(pin->pin)
 	{
-#if !PLATFORM_RDA5981_ALT
-		// The FreeRTOS SDK maps these pads to PWL6/7 and LPG5.
-		// None provides ordinary variable period and duty PWM.
-		case PA_0:
-		case PB_1:
-		case PB_2:
-#endif
 		case PA_1:
 		case PB_0:
 		case PB_3:
@@ -74,7 +67,6 @@ int HAL_PIN_CanThisPinBePWM(int index)
 	}
 }
 
-#if PLATFORM_RDA5981_ALT
 typedef struct {
 	OBKInterruptHandler handler;
 	int index;
@@ -220,7 +212,6 @@ void PIN_FinishPinRoles(void)
 			PIN_SetPinRoleForPinIndex(i, role);
 	}
 }
-#endif
 
 int PIN_GetPWMIndexForPinIndex(int index)
 {
@@ -240,18 +231,12 @@ const char* HAL_PIN_GetPinNameAlias(int index)
 
 void RDA_GPIO_Init(rdaPinMapping_t* pin)
 {
-#if PLATFORM_RDA5981_ALT
 	if(pin->gpio != NULL)
-#else
-	if(pin->gpio != NULL || pin->irq != NULL)
-#endif
 	{
 		return;
 	}
 	pin->gpio = os_malloc(sizeof(gpio_t));
-#if PLATFORM_RDA5981_ALT
 	if(!pin->gpio) return;
-#endif
 	memset(pin->gpio, 0, sizeof(gpio_t));
 	gpio_init(pin->gpio, pin->pin);
 }
@@ -312,9 +297,7 @@ void HAL_PIN_Setup_Output(int index)
 {
 	if(index >= g_numPins)
 		return;
-#if PLATFORM_RDA5981_ALT
 	HAL_DetachInterrupt(index);
-#endif
 	rdaPinMapping_t* pin = g_pins + index;
 	RDA_GPIO_Init(pin);
 	if(pin->gpio == NULL)
@@ -337,13 +320,11 @@ void HAL_PIN_PWM_Stop(int index)
 
 void HAL_PIN_PWM_Start(int index, int freq)
 {
-#if PLATFORM_RDA5981_ALT
 	int peer = pwmPeer(index);
 	if (peer >= 0 && g_pins[peer].pwm)
 		return; // never overwrite another output when loading legacy roles
 	if (index < 0 || freq < 1 || freq > 1000000)
 		return; // the driver needs a nonzero whole-microsecond period
-#endif
 	if(index >= g_numPins || !HAL_PIN_CanThisPinBePWM(index))
 		return;
 	rdaPinMapping_t* pin = g_pins + index;
@@ -354,17 +335,13 @@ void HAL_PIN_PWM_Start(int index, int freq)
 	}
 	if(pin->gpio != NULL)
 	{
-#if PLATFORM_RDA5981_ALT
 		HAL_DetachInterrupt(index);
-#endif
 		//gpio_deinit(pin->gpio);
 		os_free(pin->gpio);
 		pin->gpio = NULL;
 	}
 	pin->pwm = os_malloc(sizeof(pwmout_t));
-#if PLATFORM_RDA5981_ALT
 	if(!pin->pwm) return;
-#endif
 	memset(pin->pwm, 0, sizeof(pwmout_t));
 	pwmout_init(pin->pwm, pin->pin);
 	pwmout_period_us(pin->pwm, 1000000 / freq);
@@ -384,7 +361,6 @@ unsigned int HAL_GetGPIOPin(int index)
 	return index;
 }
 
-#if PLATFORM_RDA5981_ALT
 static void RDA_Interrupt(void *arg)
 {
 	rdaInterrupt_t *slot = arg;
@@ -436,47 +412,5 @@ void HAL_DetachInterrupt(int index)
 	}
 	__set_PRIMASK(mask);
 }
-#elif defined(PLATFORM_RDA5981)
-
-OBKInterruptHandler g_handlers[PLATFORM_GPIO_MAX];
-OBKInterruptType g_modes[PLATFORM_GPIO_MAX];
-
-void RDA_Interrupt(uint32_t obkPinNum, gpio_irq_event event)
-{
-	if (g_handlers[obkPinNum]) {
-		g_handlers[obkPinNum](obkPinNum);
-	}
-}
-
-void HAL_AttachInterrupt(int pinIndex, OBKInterruptType mode, OBKInterruptHandler function) {
-	g_handlers[pinIndex] = function;
-
-	rdaPinMapping_t *rda_irq = g_pins + pinIndex;
-	rda_irq->irq = os_malloc(sizeof(gpio_irq_t));
-	memset(rda_irq->irq, 0, sizeof(gpio_irq_t));
-
-	int rda_mode;
-	if (mode == INTERRUPT_RISING) {
-		rda_mode = IRQ_RISE;
-	}
-	else {
-		rda_mode = IRQ_FALL;
-	}
-	gpio_irq_init(rda_irq->irq, rda_irq->pin, RDA_Interrupt, pinIndex);
-	gpio_irq_set(rda_irq->irq, rda_mode, 1);
-	gpio_irq_enable(rda_irq->irq);
-
-}
-void HAL_DetachInterrupt(int pinIndex) {
-	if (g_handlers[pinIndex] == 0) {
-		return; // already removed;
-	}
-	rdaPinMapping_t *rda_irq = g_pins + pinIndex;
-	gpio_irq_free(rda_irq->irq);
-	os_free(rda_irq->irq);
-	rda_irq->irq = NULL;
-	g_handlers[pinIndex] = 0;
-}
-#endif
 
 #endif // PLATFORM_RDA5981

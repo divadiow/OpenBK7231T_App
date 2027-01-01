@@ -1,4 +1,4 @@
-#if PLATFORM_RDA5981 || PLATFORM_RDA5981_ALT
+#if PLATFORM_RDA5981
 
 #include "../../new_pins.h"
 #include "../../new_cfg.h"
@@ -28,10 +28,7 @@ static void uart_cb(uint32_t id, SerialIrq event)
 
 void HAL_UART_SendByte(byte b)
 {
-#if !PLATFORM_RDA5981_ALT
-	while(!serial_writable(&sobj));
-#endif
-	// On ALT serial_putc already waits while the TX FIFO is full.
+	// serial_putc already waits while the TX FIFO is full.
 	serial_putc(&sobj, b);
 }
 
@@ -47,10 +44,8 @@ int HAL_UART_Init(int baud, int parity, bool hwflowc, int txOverride, int rxOver
 		tx = UART1_TX;
 		rx = UART1_RX;
 	}
-#if PLATFORM_RDA5981_ALT
 	extern void rda_console_enable(int enabled);
 	rda_console_enable(tx != UART0_TX);
-#endif
 	serial_init(&sobj, tx, rx);
 	serial_baud(&sobj, baud);
 	serial_format(&sobj, 8, parity, 1);

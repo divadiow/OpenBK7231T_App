@@ -7,7 +7,7 @@
 #include "mqtt/new_mqtt.h"
 #include "hal/hal_wifi.h"
 #include "hal/hal_flashConfig.h"
-#if PLATFORM_RDA5981_ALT
+#if PLATFORM_RDA5981
 #include "hal/hal_pins.h"
 #endif
 #include "cmnds/cmd_public.h"
@@ -21,7 +21,7 @@
 mainConfig_t g_cfg = { 0 };
 int g_configInitialized = 0;
 int g_cfg_pendingChanges = 0;
-#if PLATFORM_RDA5981_ALT
+#if PLATFORM_RDA5981
 static bool configReadFailed;
 #endif
 
@@ -97,7 +97,7 @@ void CFG_MarkAsDirty() {
 	g_cfg_pendingChanges++;
 }
 void CFG_ClearIO() {
-#if PLATFORM_RDA5981_ALT
+#if PLATFORM_RDA5981
 	RDA_ResetPinResources();
 #endif
 	memset(&g_cfg.pins, 0, sizeof(g_cfg.pins));
@@ -116,7 +116,7 @@ void CFG_SetDefaultConfig() {
 
 	g_configInitialized = 1;
 
-#if PLATFORM_RDA5981_ALT
+#if PLATFORM_RDA5981
 	RDA_ResetPinResources();
 #endif
 	memset(&g_cfg,0,sizeof(mainConfig_t));
@@ -512,7 +512,7 @@ void CFG_SetMQTTPass(const char *s) {
 	}
 }
 void CFG_ClearPins() {
-#if PLATFORM_RDA5981_ALT
+#if PLATFORM_RDA5981
 	RDA_ResetPinResources();
 #endif
 	memset(&g_cfg.pins,0,sizeof(g_cfg.pins));
@@ -530,7 +530,7 @@ void CFG_SetMac(char *mac) {
 }
 
 void CFG_Save_IfThereArePendingChanges() {
-#if PLATFORM_RDA5981_ALT
+#if PLATFORM_RDA5981
 	if (!g_cfg_pendingChanges || configReadFailed || !HAL_RDA5981_LockConfig())
 		return;
 
@@ -700,14 +700,14 @@ void PIN_SetPinChannelForPinIndex(int index, int ch) {
 	}
 	if(g_cfg.pins.channels[index] != ch) {
 		g_cfg_pendingChanges++;
-#if PLATFORM_RDA5981_ALT
+#if PLATFORM_RDA5981
 		if (g_enable_pins && (g_cfg.pins.roles[index] == IOR_Counter_f || g_cfg.pins.roles[index] == IOR_Counter_r)) {
 			RDA_DrainCounter(index, ch);
 			return;
 		}
 #endif
 		g_cfg.pins.channels[index] = ch;
-#if PLATFORM_RDA5981_ALT
+#if PLATFORM_RDA5981
 		// The form or REST request can set the role first. The new channel
 		// may already be at its target value, so no change event will follow.
 		if (g_enable_pins) {
@@ -885,7 +885,7 @@ void CFG_SetDisableWebServer(byte value) {
 void CFG_InitAndLoad() {
 	byte chkSum;
 
-#if PLATFORM_RDA5981_ALT
+#if PLATFORM_RDA5981
 	// Never replace a potentially valid record with defaults after an init error.
 	configReadFailed = HAL_Configuration_ReadConfigMemory(&g_cfg, sizeof(g_cfg)) < 0;
 	if (configReadFailed)

@@ -961,7 +961,7 @@ void PIN_InterruptHandler(int gpio) {
 
 #endif
 
-#if PLATFORM_RDA5981_ALT
+#if PLATFORM_RDA5981
 static volatile uint32_t g_counterDeltas[PLATFORM_GPIO_MAX];
 
 void RDA_DrainCounter(int index, int newChannel)
@@ -1002,7 +1002,7 @@ void PIN_InterruptHandler(int gpio) {
 void PIN_ApplyCounterDeltas() {
 	for (int i = 0; i < PLATFORM_GPIO_MAX; i++) {
 		if (g_counterDeltas[i]) {
-#if PLATFORM_RDA5981_ALT
+#if PLATFORM_RDA5981
 			RDA_DrainCounter(i, -1);
 #else
 			// TODO: disable interrupts now so it won't get called in meantime?
@@ -1025,7 +1025,7 @@ void PIN_SetPinRoleForPinIndex(int index, int role) {
 		addLogAdv(LOG_ERROR, LOG_FEATURE_CFG, "PIN_SetPinRoleForPinIndex: Pin index %i out of range <0,%i).", index, PLATFORM_GPIO_MAX);
 		return;
 	}
-#if PLATFORM_RDA5981_ALT
+#if PLATFORM_RDA5981
 	// Preserve saved assignments from Mbed but never initialize unsupported hardware.
 	if (!RDA_CanAssignRole(index, role, NULL)) {
 		addLogAdv(LOG_WARN, LOG_FEATURE_CFG, "Unsupported or busy RDA role %i on IO%i", role, index);
@@ -1109,7 +1109,7 @@ void PIN_SetPinRoleForPinIndex(int index, int role) {
 		case IOR_Counter_f:
 		case IOR_Counter_r:
 			HAL_DetachInterrupt(index);
-#if PLATFORM_RDA5981_ALT
+#if PLATFORM_RDA5981
 			RDA_DrainCounter(index, -1);
 #endif
 			break;

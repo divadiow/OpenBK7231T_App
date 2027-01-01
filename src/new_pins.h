@@ -1812,7 +1812,7 @@ static inline bool PIN_AssignRole(int index, int role) {
 	return true;
 }
 #endif
-#if PLATFORM_RDA5981_ALT
+#if PLATFORM_RDA5981
 int RDA_CanAssignRole(int index, int role, const byte *roles);
 int RDA_InterruptAttached(int index);
 void RDA_DrainCounter(int index, int newChannel);

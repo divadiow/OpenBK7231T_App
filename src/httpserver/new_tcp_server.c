@@ -10,7 +10,7 @@
 #include "../logging/logging.h"
 #include "../hal/hal_ota.h"
 #include "new_http.h"
-#if PLATFORM_RDA5981_ALT
+#if PLATFORM_RDA5981
 #define MAX_SOCKETS_TCP 2
 #define REPLY_BUFFER_SIZE 1024
 #define INCOMING_BUFFER_SIZE 1024
@@ -87,7 +87,7 @@ static void tcp_client_thread(tcp_thread_t* arg)
 		int received = recv(fd, request.received + request.receivedLen, remaining, 0);
 		if(received <= 0)
 		{
-#if PLATFORM_RDA5981_ALT
+#if PLATFORM_RDA5981
 			goto exit; // never dispatch a partial request after EOF or timeout
 #else
 			break;
@@ -95,7 +95,7 @@ static void tcp_client_thread(tcp_thread_t* arg)
 		}
 		request.receivedLen += received;
 		request.received[request.receivedLen] = 0;
-#if PLATFORM_RDA5981_ALT
+#if PLATFORM_RDA5981
 		// A short TCP read is not a message boundary. Leave streamed bodies
 		// to their handlers, including any bytes already in the header buffer.
 		char *end = strstr(buf, "\r\n\r\n");
@@ -127,7 +127,7 @@ static void tcp_client_thread(tcp_thread_t* arg)
 		{
 			ADDLOG_ERROR(LOG_FEATURE_HTTP, "TCP Client realloc failed");
 			request.receivedLenmax -= INCOMING_BUFFER_SIZE;
-#if PLATFORM_RDA5981_ALT
+#if PLATFORM_RDA5981
 			goto exit;
 #else
 			break;
@@ -167,14 +167,7 @@ exit:
 
 	lwip_close(fd);
 	arg->isCompleted = true;
-#if PLATFORM_RDA5981
-	arg->thread = NULL;
-	arg->isCompleted = false;
-	arg->fd = INVALID_SOCK;
-	rtos_delete_thread(NULL);
-#else
 	rtos_suspend_thread(NULL);
-#endif
 }
 
 static inline char* get_clientaddr(struct sockaddr_storage* source_addr)
@@ -204,14 +197,14 @@ void HTTPServer_Stop(void* arg)
 	if(g_http_thread != NULL)
 	{
 		rtos_delete_thread(&g_http_thread);
-#if PLATFORM_RDA5981_ALT
+#if PLATFORM_RDA5981
 		g_http_thread = NULL;
 #endif
 	}
 	if(listen_sock != INVALID_SOCK)
 	{
 		close(listen_sock);
-#if PLATFORM_RDA5981_ALT
+#if PLATFORM_RDA5981
 		listen_sock = INVALID_SOCK;
 #endif
 	}
@@ -269,7 +262,7 @@ static void tcp_server_thread(beken_thread_arg_t arg)
 		sock[i].isCompleted = false;
 	}
 
-#if PLATFORM_RDA5981_ALT
+#if PLATFORM_RDA5981
 retry_listener:
 #endif
 	listen_sock = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
@@ -334,7 +327,7 @@ retry_listener:
 			tv.tv_sec = 30;
 			tv.tv_usec = 0;
 #endif
-#if PLATFORM_RDA5981_ALT
+#if PLATFORM_RDA5981
 			// Preserve errno from accept. setsockopt(-1) replaces it with EBADF.
 			if (sock[new_idx].fd >= 0)
 #endif
@@ -379,7 +372,7 @@ error:
 	if(listen_sock != INVALID_SOCK)
 	{
 		close(listen_sock);
-#if PLATFORM_RDA5981_ALT
+#if PLATFORM_RDA5981
 		listen_sock = INVALID_SOCK;
 #endif
 	}
@@ -398,7 +391,7 @@ error:
 		}
 	}
 	rtos_delay_milliseconds(2000);
-#if PLATFORM_RDA5981_ALT
+#if PLATFORM_RDA5981
 	// A FreeRTOS task must never return. Reuse the existing listener task.
 	goto retry_listener;
 #else

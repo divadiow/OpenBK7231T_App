@@ -22,7 +22,7 @@ static int tok_flags = 0;
 #define g_bAllowExpand (!(tok_flags&TOKENIZER_DONT_EXPAND))
 
 int str_to_ip(const char *s, byte *ip) {
-#if PLATFORM_RDA5981_ALT
+#if PLATFORM_RDA5981
 	// newlib-nano lacks %hhu. Commit only a complete dotted decimal address.
 	byte parsed[4];
 	for (int i = 0; i < 4; i++) {

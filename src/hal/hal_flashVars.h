@@ -19,7 +19,7 @@ typedef struct ENERGY_METERING_DATA {
 #else
 	float ConsumptionHistory[2];
 #endif
-#if PLATFORM_RDA5981_ALT
+#if PLATFORM_RDA5981
 	// OBK_FV uses the Mbed toolchain's signed 32-bit time field on flash.
 	int32_t ConsumptionResetTime;
 #else
@@ -61,7 +61,7 @@ typedef struct flash_vars_structure
 void HAL_FlashVars_IncreaseBootCount();
 // call once started (>30s?)
 void HAL_FlashVars_SaveBootComplete();
-#if PLATFORM_RDA5981_ALT
+#if PLATFORM_RDA5981
 int HAL_RDA5981_MarkBootComplete(void);
 #endif
 // call to return the number of boots since a HAL_FlashVars_SaveBootComplete

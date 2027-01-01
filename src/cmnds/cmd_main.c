@@ -14,7 +14,7 @@
 #include "../hal/hal_flashVars.h"
 #include "../httpserver/http_tcp_server.h"
 #include "../hal/hal_generic.h"
-#if PLATFORM_RDA5981_ALT
+#if PLATFORM_RDA5981
 #include "rda59xx_daemon.h"
 #endif
 
@@ -138,7 +138,7 @@ static commandResult_t CMD_PowerSave(const void* context, const char* cmd, const
 	if (Tokenizer_GetArgsCount() > 0) {
 		bOn = Tokenizer_GetArgInteger(0);
 	}
-#if PLATFORM_LN882H || PLATFORM_LN8825 || PLATFORM_RDA5981_ALT
+#if PLATFORM_LN882H || PLATFORM_LN8825 || PLATFORM_RDA5981
 	ADDLOG_INFO(LOG_FEATURE_CMD, "CMD_PowerSave: will set to %i%s", bOn, Main_IsConnectedToWiFi() == 0 ? " after WiFi is connected" : "");
 #else
 	ADDLOG_INFO(LOG_FEATURE_CMD, "CMD_PowerSave: will set to %i", bOn);
@@ -343,22 +343,13 @@ static commandResult_t CMD_PowerSave(const void* context, const char* cmd, const
 		psm_pwr_mgt_ctrl(0);
 		psm_sleep_mode_ena_op(true, 0);
 	}
-#elif PLATFORM_RDA5981_ALT
+#elif PLATFORM_RDA5981
 	if (rda59xx_sta_power_save(bOn != 0) != 0) {
 		ADDLOG_ERROR(LOG_FEATURE_CMD, "RDA Wi-Fi queue unavailable");
 		return CMD_RES_ERROR;
 	}
 	// The Wi-Fi daemon updates g_powersave after the driver responds.
 	return CMD_RES_OK;
-#elif PLATFORM_RDA5981
-	if(bOn)
-	{
-		wland_set_sta_sleep(1);
-	}
-	else
-	{
-		wland_set_sta_sleep(0);
-	}
 #elif PLATFORM_GD32VW553
 	if(bOn)
 	{
@@ -1075,7 +1066,7 @@ static commandResult_t CMD_PowerSave_WFI(const void* context, const char* cmd, c
 
 static commandResult_t CMD_Disconnect(const void *context, const char *cmd, const char *args, int cmdFlags)
 {
-#if PLATFORM_RDA5981_ALT
+#if PLATFORM_RDA5981
 	return HAL_RDA5981_RequestDisconnect() ? CMD_RES_OK : CMD_RES_ERROR;
 #else
 	HAL_DisconnectFromWifi();

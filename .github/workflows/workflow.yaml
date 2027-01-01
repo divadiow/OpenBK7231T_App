@@ -202,7 +202,7 @@ jobs:
             variant: default
           - platform: OpenRDA5981
             variant: default
-            gcc: 6-2017-q2
+            gcc: 9-2020-q2
           - platform: OpenRTL8721DA
             variant: default
           - platform: OpenRTL8720E

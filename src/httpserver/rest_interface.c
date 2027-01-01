@@ -23,7 +23,7 @@
 extern uint8_t flash_size_8720;
 #undef DEFAULT_FLASH_LEN
 #define DEFAULT_FLASH_LEN (flash_size_8720 << 20)
-#elif PLATFORM_RDA5981_ALT
+#elif PLATFORM_RDA5981
 #undef DEFAULT_FLASH_LEN
 #define DEFAULT_FLASH_LEN (HAL_RDA5981_FlashLength())
 #elif PLATFORM_BEKEN
@@ -233,7 +233,7 @@ static int http_rest_post(http_request_t* request) {
 		r = http_rest_post_flash(request, 0, -1);
 #elif PLATFORM_TXW81X
 		r = http_rest_post_flash(request, 0, -1);
-#elif PLATFORM_RDA5981 || PLATFORM_RDA5981_ALT || PLATFORM_RTL8196C
+#elif PLATFORM_RDA5981 || PLATFORM_RTL8196C
 		r = http_rest_post_flash(request, 0, -1);
 #elif PLATFORM_GD32VW553
 		r = http_rest_post_flash(request, 0, -1);
@@ -1124,7 +1124,7 @@ static int http_rest_get_info(http_request_t* request) {
 
 	http_setup(request, httpMimeTypeJson);
 	hprintf255(request, "{\"uptime_s\":%d,", g_secondsElapsed);
-#if PLATFORM_RDA5981_ALT
+#if PLATFORM_RDA5981
 	hprintf255(request, "\"flash_size_bytes\":%d,", DEFAULT_FLASH_LEN);
 #endif
 	hprintf255(request, "\"build\":\"%s\",", g_build_str);
@@ -1488,7 +1488,7 @@ static int http_rest_get_flash(http_request_t* request, int startaddr, int len) 
 	char* buffer;
 	int res;
 
-#if PLATFORM_RDA5981_ALT
+#if PLATFORM_RDA5981
 	// The SDK excludes the partition table. Never substitute zeroes for it.
 	if (startaddr < 0x1000 || len <= 0 || startaddr > DEFAULT_FLASH_LEN - len)
 		return http_rest_error(request, 400, "Read outside available flash (starts at 0x1000)");
@@ -1501,7 +1501,7 @@ static int http_rest_get_flash(http_request_t* request, int startaddr, int len) 
 
 	int bufferSize = 1024;
 	buffer = os_malloc(bufferSize);
-#if PLATFORM_RDA5981_ALT
+#if PLATFORM_RDA5981
 	if (!buffer) return http_rest_error(request, 500, "No flash read buffer");
 #else
 	memset(buffer, 0, bufferSize);
@@ -1514,7 +1514,7 @@ static int http_rest_get_flash(http_request_t* request, int startaddr, int len) 
 			readlen = 1024;
 		}
 		res = HAL_FlashRead(buffer, readlen, startaddr);
-#if PLATFORM_RDA5981_ALT
+#if PLATFORM_RDA5981
 		if (res != 0) {
 			os_free(buffer);
 			if (len == total) return http_rest_error(request, 500, "Flash read failed");
@@ -1649,7 +1649,7 @@ static int http_rest_post_cmd(http_request_t* request) {
 	hprintf255(request, "{\"%s\":%d, \"msg\":\"%s\", \"res\":", type, code, reply);
 #if ENABLE_TASMOTA_JSON
 	JSON_ProcessCommandReply(cmd, skipToNextWord(cmd), request, (jsonCb_t)hprintf255, COMMAND_FLAG_SOURCE_HTTP);
-#elif PLATFORM_RDA5981_ALT
+#elif PLATFORM_RDA5981
 	poststr(request, "null");
 #endif
 	hprintf255(request, "}", code, reply);

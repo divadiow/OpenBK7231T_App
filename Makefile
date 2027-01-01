@@ -436,26 +436,14 @@ prebuild_OpenGD32VW553: berry
 	else echo "prebuild for OpenGD32VW553 not found ... "; \
 	fi
 
-RDA_ALT_SDK := sdk/OpenRDA5981_FreeRTOS
-.PHONY: prebuild_OpenRDA5981_ALT
-prebuild_OpenRDA5981_ALT: berry
-	@test -f $(RDA_ALT_SDK)/Makefile || git submodule update --init --recursive $(RDA_ALT_SDK)
-	@expected=$$(git ls-files -s -- $(RDA_ALT_SDK) 2>/dev/null | awk '$$1=="160000" {print $$2}'); \
-	if [ -n "$$expected" ] && [ -e $(RDA_ALT_SDK)/.git ] && [ "$$(git -C $(RDA_ALT_SDK) rev-parse HEAD)" != "$$expected" ]; then \
-		echo "RDA ALT SDK revision mismatch. Run git submodule update --init $(RDA_ALT_SDK) or stage your intended SDK revision." >&2; \
-		exit 1; \
-	fi
-
+RDA_SDK := sdk/OpenRDA5981_FreeRTOS
+.PHONY: prebuild_OpenRDA5981
 prebuild_OpenRDA5981: berry
-ifdef GITHUB_ACTIONS
-	# just so that there would be no cache error
-	pip3 install fdt toml configobj pycryptodomex
-endif
-	git submodule update --init --recursive --depth=1 sdk/OpenRDA5981
-	@if [ -e platforms/RDA5981/pre_build.sh ]; then \
-		echo "prebuild found for OpenRDA5981"; \
-		sh platforms/RDA5981/pre_build.sh; \
-	else echo "prebuild for OpenRDA5981 not found ... "; \
+	@test -f $(RDA_SDK)/Makefile || git submodule update --init --recursive $(RDA_SDK)
+	@expected=$$(git ls-files -s -- $(RDA_SDK) 2>/dev/null | awk '$$1=="160000" {print $$2}'); \
+	if [ -n "$$expected" ] && [ -e $(RDA_SDK)/.git ] && [ "$$(git -C $(RDA_SDK) rev-parse HEAD)" != "$$expected" ]; then \
+		echo "RDA SDK revision mismatch. Run git submodule update --init $(RDA_SDK) or stage your intended SDK revision." >&2; \
+		exit 1; \
 	fi
 
 prebuild_OpenBK7239N: berry
@@ -912,33 +900,19 @@ OpenTXW81X: prebuild_OpenTXW81X
 	cp sdk/OpenTXW81X/project/APP.bin output/$(APP_VERSION)/OpenTXW81X_$(APP_VERSION).bin
 	cp sdk/OpenTXW81X/project/APP_compress.bin output/$(APP_VERSION)/OpenTXW81X_$(APP_VERSION)_ota.img
 	
-# Both RDA targets use the same serial bootloader and LZMA OTA layout.
 # Ali bootloader limits the compressed payload, excluding the 36-byte header.
 define check_rda_ota
 	@test "$$(wc -c < $(1))" -le $$((0x5D000 + 36)) || { echo "$(1) exceeds RDA5981 bootloader OTA limit"; exit 1; }
 endef
 
-.PHONY: OpenRDA5981_ALT
-OpenRDA5981_ALT: prebuild_OpenRDA5981_ALT
-	$(MAKE) -C $(RDA_ALT_SDK) APP_VERSION=$(APP_VERSION) OBK_VARIANT=$(OBK_VARIANT) -j $(shell nproc)
-	@mkdir -p output/$(APP_VERSION)
-	python3 $(RDA_ALT_SDK)/ota_lzma/image_pack_firmware.py $(RDA_ALT_SDK)/bin/app.bin $(APP_VERSION) 0
-	@test "$$(wc -c < $(RDA_ALT_SDK)/ota_lzma/bootloader.bin)" -eq 8192
-	cat $(RDA_ALT_SDK)/ota_lzma/bootloader.bin $(RDA_ALT_SDK)/bin/app_fwpacked.bin > output/$(APP_VERSION)/OpenRDA5981_ALT_$(APP_VERSION).bin
-	python3 $(RDA_ALT_SDK)/ota_lzma/ota_pack_image_lzma.py $(RDA_ALT_SDK)/bin/app.bin output/$(APP_VERSION)/OpenRDA5981_ALT_$(APP_VERSION)_ota.img
-	$(call check_rda_ota,output/$(APP_VERSION)/OpenRDA5981_ALT_$(APP_VERSION)_ota.img)
-
 .PHONY: OpenRDA5981
 OpenRDA5981: prebuild_OpenRDA5981
-	$(MAKE) -C sdk/OpenRDA5981 APP_VERSION=$(APP_VERSION) OBK_VARIANT=$(OBK_VARIANT) -j $(shell nproc)
-	mkdir -p output/$(APP_VERSION)
-	#cp sdk/OpenRDA5981/.build/OpenBeken.bin output/$(APP_VERSION)/OpenRDA5981_$(APP_VERSION).img
-	python3 sdk/OpenRDA5981/ota_lzma/image_pack_firmware.py sdk/OpenRDA5981/.build/OpenBeken.bin $(APP_VERSION) 0
-	cp sdk/OpenRDA5981/ota_lzma/bootloader.bin output/$(APP_VERSION)/OpenRDA5981_$(APP_VERSION).bin
-	dd conv=notrunc bs=1K if=sdk/OpenRDA5981/.build/OpenBeken_fwpacked.bin of=output/$(APP_VERSION)/OpenRDA5981_$(APP_VERSION).bin seek=8
-	#./sdk/OpenRDA5981/ota_lzma/imgpkt e sdk/OpenRDA5981/.build/OpenBeken.bin sdk/OpenRDA5981/.build/OpenBeken.bin.lzma
-	./sdk/OpenRDA5981/ota_lzma/xz --format=lzma -A -z -k -v -c sdk/OpenRDA5981/.build/OpenBeken.bin > sdk/OpenRDA5981/.build/OpenBeken.bin.lzma
-	python3 sdk/OpenRDA5981/ota_lzma/ota_pack_image_lzma.py sdk/OpenRDA5981/.build/OpenBeken.bin sdk/OpenRDA5981/.build/OpenBeken.bin.lzma output/$(APP_VERSION)/OpenRDA5981_$(APP_VERSION)_ota.img $(APP_VERSION)
+	$(MAKE) -C $(RDA_SDK) APP_VERSION=$(APP_VERSION) OBK_VARIANT=$(OBK_VARIANT) -j $(shell nproc)
+	@mkdir -p output/$(APP_VERSION)
+	python3 $(RDA_SDK)/ota_lzma/image_pack_firmware.py $(RDA_SDK)/bin/app.bin $(APP_VERSION) 0
+	@test "$$(wc -c < $(RDA_SDK)/ota_lzma/bootloader.bin)" -eq 8192
+	cat $(RDA_SDK)/ota_lzma/bootloader.bin $(RDA_SDK)/bin/app_fwpacked.bin > output/$(APP_VERSION)/OpenRDA5981_$(APP_VERSION).bin
+	python3 $(RDA_SDK)/ota_lzma/ota_pack_image_lzma.py $(RDA_SDK)/bin/app.bin output/$(APP_VERSION)/OpenRDA5981_$(APP_VERSION)_ota.img
 	$(call check_rda_ota,output/$(APP_VERSION)/OpenRDA5981_$(APP_VERSION)_ota.img)
 
 .PHONY: OpenBL616
@@ -1044,8 +1018,7 @@ clean:
 	-test -d ./sdk/ameba-rtos && cd sdk/ameba-rtos/amebalite_gcc_project && ./build.py -a ../../../platforms/RTL8720E -c
 	-test -d ./sdk/beken_freertos_sdk && $(MAKE) -C sdk/beken_freertos_sdk clean
 	-test -d ./sdk/OpenTXW81X && $(MAKE) -C sdk/OpenTXW81X/project clean
-	@if test -f $(RDA_ALT_SDK)/Makefile; then $(MAKE) -C $(RDA_ALT_SDK) clean; fi
-	-test -d ./sdk/OpenRDA5981 && $(MAKE) -C sdk/OpenRDA5981 clean
+	@if test -f $(RDA_SDK)/Makefile; then $(MAKE) -C $(RDA_SDK) clean; fi
 	-test -n "$(OPENRTL8196C_SDK)" && $(RM) -r $(OPENRTL8196C_SDK)/build/obk
 	-test -d ./sdk/OpenLN882H/build && cmake --build ./sdk/OpenLN882H/build --target clean
 	-test -d ./platforms/ESP-IDF/build-32 && cmake --build ./platforms/ESP-IDF/build-32 --target clean

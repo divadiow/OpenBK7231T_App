@@ -10,7 +10,7 @@ int beken_hal_flash_read(const unsigned int addr, void *dst, const unsigned int 
 
 int HAL_Configuration_ReadConfigMemory(void *target, int dataLen);
 int HAL_Configuration_SaveConfigMemory(void *src, int dataLen);
-#if PLATFORM_RDA5981_ALT
+#if PLATFORM_RDA5981
 int HAL_RDA5981_LockConfig(void);
 void HAL_RDA5981_UnlockConfig(void);
 #endif

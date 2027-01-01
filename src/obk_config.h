@@ -717,7 +717,7 @@
 #undef ENABLE_HTTP_MAC
 #undef ENABLE_LED_BASIC
 
-#elif PLATFORM_RDA5981_ALT
+#elif PLATFORM_RDA5981
 // The generic sleep handlers would disconnect Wi-Fi without a wake source.
 #define OBK_DISABLE_DEEP_SLEEP 1
 #define ENABLE_CHECKED_EXPRESSIONS 1
@@ -728,19 +728,6 @@
 #define ENABLE_MQTT 1
 #define NO_CHIP_TEMPERATURE 1
 #define ENABLE_OBK_SCRIPTING 1
-
-#elif PLATFORM_RDA5981
-
-#define ENABLE_EXPAND_CONSTANT					1
-#define ENABLE_HA_DISCOVERY						1
-#define ENABLE_MQTT								1
-#define ENABLE_OBK_SCRIPTING					1
-#define ENABLE_ADVANCED_CHANNELTYPES_DISCOVERY	1
-#define NEW_TCP_SERVER							1
-#define NO_CHIP_TEMPERATURE						1
-#define ENABLE_DRIVER_AHT2X						1
-#define ENABLE_I2C								1
-#define ENABLE_LITTLEFS							1
 
 #elif PLATFORM_LN8825
 

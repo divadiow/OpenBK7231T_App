@@ -382,7 +382,7 @@ void SVM_RunThread(scriptInstance_t *t, int maxLoops) {
 	if(g_scrBuffer == NULL) {
 		g_scrBufferSize = 256;
 		g_scrBuffer = malloc(g_scrBufferSize + 1);
-#if PLATFORM_RDA5981_ALT
+#if PLATFORM_RDA5981
 		if (!g_scrBuffer) return;
 #endif
 	}
@@ -425,7 +425,7 @@ void SVM_RunThread(scriptInstance_t *t, int maxLoops) {
 			// skip empty lines and skip labels
 			if(len > 0 && start[len-1] != ':') {
 				if(len >= g_scrBufferSize) {
-#if PLATFORM_RDA5981_ALT
+#if PLATFORM_RDA5981
 					char *grown = realloc(g_scrBuffer, len + 257);
 					if (!grown) {
 						t->curLine = start; // retry this line when memory becomes available
