@@ -56,6 +56,9 @@ typedef struct flash_vars_structure
 void HAL_FlashVars_IncreaseBootCount();
 // call once started (>30s?)
 void HAL_FlashVars_SaveBootComplete();
+#if PLATFORM_RDA5981_ALT
+int HAL_RDA5981_MarkBootComplete(void);
+#endif
 // call to return the number of boots since a HAL_FlashVars_SaveBootComplete
 int HAL_FlashVars_GetBootFailures();
 int HAL_FlashVars_GetBootCount();

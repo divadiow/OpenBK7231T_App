@@ -416,6 +416,7 @@ void MAIN_ScheduleUnsafeInit(int delSeconds) {
 #if PLATFORM_RDA5981_ALT
 static unsigned int rdaSleepSeconds;
 static int rdaWakePin = -1;
+static bool rdaResetRetried;
 
 int RDA_ScheduleDeepSleep(unsigned int seconds, int pin) {
 	taskENTER_CRITICAL();
@@ -433,6 +434,7 @@ int RDA_ScheduleDeepSleep(unsigned int seconds, int pin) {
 void RESET_ScheduleModuleReset(int delSeconds) {
 #if PLATFORM_RDA5981_ALT
 	taskENTER_CRITICAL();
+	rdaResetRetried = false;
 	rdaSleepSeconds = 0; // explicit reboot takes precedence
 	rdaWakePin = -1;
 	g_reset = delSeconds;
@@ -1035,9 +1037,14 @@ void Main_OnEverySecond()
 		if (g_secondsElapsed > bootCompleteSeconds)
 		{
 			ADDLOGF_INFO("Boot complete time reached (%i seconds)", bootCompleteSeconds);
+#if PLATFORM_RDA5981_ALT
+			// A missed write must not permit an unmarked cold wake.
+			g_bBootMarkedOK = HAL_RDA5981_MarkBootComplete();
+#else
 			HAL_FlashVars_SaveBootComplete();
 			//g_bootFailures = HAL_FlashVars_GetBootFailures();
 			g_bBootMarkedOK = true;
+#endif
 		}
 	}
 
@@ -1194,6 +1201,15 @@ void Main_OnEverySecond()
 			if (g_reset != 1 || sleepSeconds != rdaSleepSeconds || wakePin != rdaWakePin) {
 				HAL_RDA5981_UnlockOTA();
 				taskEXIT_CRITICAL();
+				return;
+			}
+			// Allow a transient save failure or a concurrent edit to settle.
+			// A persistent flash fault must still allow explicit recovery resets.
+			if (!sleeping && g_cfg_pendingChanges && !rdaResetRetried) {
+				rdaResetRetried = true;
+				HAL_RDA5981_UnlockOTA();
+				taskEXIT_CRITICAL();
+				ADDLOGF_INFO("Reboot deferred to retry unsaved settings");
 				return;
 			}
 			if (sleeping) {

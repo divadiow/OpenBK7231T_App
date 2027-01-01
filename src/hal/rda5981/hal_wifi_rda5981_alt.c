@@ -2,6 +2,7 @@
 
 
 #include "../hal_wifi.h"
+#include "../hal_ota.h"
 #include "../../new_common.h"
 #include "../../logging/logging.h"
 #include "../../new_cfg.h"
@@ -79,7 +80,12 @@ void WiFI_GetMacAddress(char* mac)
 
 int WiFI_SetMacAddress(char* mac)
 {
-	return rda5981_flash_write_mac_addr((uint8_t*)mac) == 0;
+	// Share the staging reservation so a scheduled reset cannot cut the
+	// factory-sector erase and restore in half.
+	if (!HAL_RDA5981_TryLockOTA()) return 0;
+	int ok = rda5981_flash_write_mac_addr((uint8_t*)mac) == 0;
+	HAL_RDA5981_UnlockOTA();
+	return ok;
 }
 
 uint8_t HAL_GetWiFiChannel(uint8_t *chan)

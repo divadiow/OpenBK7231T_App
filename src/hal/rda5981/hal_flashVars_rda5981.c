@@ -150,10 +150,21 @@ void HAL_FlashVars_SaveTotalUsage(short usage)
 }
 
 // call once started (>30s?)
-void HAL_FlashVars_SaveBootComplete()
+#if PLATFORM_RDA5981_ALT
+int HAL_RDA5981_MarkBootComplete(void)
 {
 	flash_vars.boot_success_count = flash_vars.boot_count;
+	return SaveFlashVars(&flash_vars, sizeof(flash_vars)) != 0;
+}
+#endif
+void HAL_FlashVars_SaveBootComplete()
+{
+#if PLATFORM_RDA5981_ALT
+	HAL_RDA5981_MarkBootComplete();
+#else
+	flash_vars.boot_success_count = flash_vars.boot_count;
 	SaveFlashVars(&flash_vars, sizeof(flash_vars));
+#endif
 }
 
 // call to return the number of boots since a HAL_FlashVars_SaveBootComplete
