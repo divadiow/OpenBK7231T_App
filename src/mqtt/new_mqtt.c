@@ -1591,7 +1591,12 @@ OBK_Publish_Result MQTT_ChannelPublish(int channel, int flags)
 	}
 
 	if (CFG_HasFlag(OBK_FLAG_PUBLISH_MULTIPLIED_VALUES)) {
+#if PLATFORM_RDA5981_ALT
+		// Avoid rounding 456 / 10 to 45.599998 before printf sees it.
+		double dVal = (double)CHANNEL_Get(channel) / ChannelType_GetDivider(CHANNEL_GetType(channel));
+#else
 		float dVal = CHANNEL_GetFinalValue(channel);
+#endif
 		// Float value
 		addLogAdv(LOG_INFO, LOG_FEATURE_MQTT, "Channel has changed! Publishing %f to channel %i", dVal, channel);
 #if PLATFORM_RDA5981_ALT
