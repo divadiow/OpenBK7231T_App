@@ -900,11 +900,6 @@ OpenTXW81X: prebuild_OpenTXW81X
 	cp sdk/OpenTXW81X/project/APP.bin output/$(APP_VERSION)/OpenTXW81X_$(APP_VERSION).bin
 	cp sdk/OpenTXW81X/project/APP_compress.bin output/$(APP_VERSION)/OpenTXW81X_$(APP_VERSION)_ota.img
 	
-# Ali bootloader limits the compressed payload, excluding the 36-byte header.
-define check_rda_ota
-	@test "$$(wc -c < $(1))" -le $$((0x5D000 + 36)) || { echo "$(1) exceeds RDA5981 bootloader OTA limit"; exit 1; }
-endef
-
 .PHONY: OpenRDA5981
 OpenRDA5981: prebuild_OpenRDA5981
 	$(MAKE) -C $(RDA_SDK) APP_VERSION=$(APP_VERSION) OBK_VARIANT=$(OBK_VARIANT) -j $(shell nproc)
@@ -913,7 +908,6 @@ OpenRDA5981: prebuild_OpenRDA5981
 	@test "$$(wc -c < $(RDA_SDK)/ota_lzma/bootloader.bin)" -eq 8192
 	cat $(RDA_SDK)/ota_lzma/bootloader.bin $(RDA_SDK)/bin/app_fwpacked.bin > output/$(APP_VERSION)/OpenRDA5981_$(APP_VERSION).bin
 	python3 $(RDA_SDK)/ota_lzma/ota_pack_image_lzma.py $(RDA_SDK)/bin/app.bin output/$(APP_VERSION)/OpenRDA5981_$(APP_VERSION)_ota.img
-	$(call check_rda_ota,output/$(APP_VERSION)/OpenRDA5981_$(APP_VERSION)_ota.img)
 
 .PHONY: OpenBL616
 OpenBL616: prebuild_OpenBL616

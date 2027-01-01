@@ -1,6 +1,6 @@
 OBK_SRCS := $(OBK_DIR)/src/
 include $(OBK_DIR)/platforms/obk_main.mk
-CFLAGS += -DPLATFORM_RDA5981=1 $(OBK_CFLAGS) \
+CFLAGS += -DPLATFORM_RDA5981=1 -DLFS_THREADSAFE $(OBK_CFLAGS) \
 	-I$(OBK_DIR)/include -I$(OBK_DIR)/libraries/berry/src -I$(OBK_DIR)/libraries/easyflash/inc
 
 APP_SRC := $(OBKM_SRC) \

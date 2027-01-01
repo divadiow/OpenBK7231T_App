@@ -129,6 +129,10 @@ extern UINT32 flash_ctrl(UINT32 cmd, void *parm);
 int boot_count = -1;
 #endif
 
+#if PLATFORM_RDA5981
+#include "../hal/rda5981/hal_lfs_rda5981.h"
+#endif
+#if !PLATFORM_RDA5981 || ENABLE_LFS_SPI
 // Read a region in a block. Negative error codes are propogated
 // to the user.
 static int lfs_read(const struct lfs_config *c, lfs_block_t block,
@@ -145,6 +149,7 @@ static int lfs_write(const struct lfs_config *c, lfs_block_t block,
 // are propogated to the user.
 // May return LFS_ERR_CORRUPT if the block should be considered bad.
 static int lfs_erase(const struct lfs_config *c, lfs_block_t block);
+#endif
 
 // Sync the state of the underlying block device. Negative error codes
 // are propogated to the user.
@@ -157,12 +162,21 @@ uint32_t LFS_Size = LFS_BLOCKS_DEFAULT_LEN;
 // configuration of the filesystem is provided by this struct
 struct lfs_config cfg = {
     // block device operations
+#if PLATFORM_RDA5981 && !ENABLE_LFS_SPI
+    .read  = RDA_LFS_Read,
+    .prog  = RDA_LFS_Write,
+    .erase = RDA_LFS_Erase,
+#else
     .read  = lfs_read,
     .prog  = lfs_write,
     .erase = lfs_erase,
+#endif
     .sync  = lfs_sync,
 
-#if PLATFORM_REALTEK_NEW || PLATFORM_BL_NEW
+#if PLATFORM_RDA5981
+    .lock = RDA_LFS_Lock,
+    .unlock = RDA_LFS_Unlock,
+#elif PLATFORM_REALTEK_NEW || PLATFORM_BL_NEW
     .lock = lfs_diskio_lock,
     .unlock = lfs_diskio_unlock,
 #endif
@@ -651,6 +665,12 @@ void init_lfs(int create){
         cfg.block_count = (newsize/LFS_BLOCK_SIZE);
 
         int err = lfs_mount(&lfs, &cfg);
+#if PLATFORM_RDA5981
+        if (err && err != LFS_ERR_CORRUPT) {
+            ADDLOGF_ERROR("LFS mount failed %d, keeping existing files", err);
+            return;
+        }
+#endif
 
         // reformat if we can't mount the filesystem
         // this should only happen on the first boot
@@ -1185,7 +1205,7 @@ static int lfs_erase(const struct lfs_config* c, lfs_block_t block)
 	return res;
 }
 
-#elif PLATFORM_TXW81X || PLATFORM_RDA5981 || PLATFORM_GD32VW553 || PLATFORM_ARMINO || PLATFORM_RTL8196C || PLATFORM_MT7687
+#elif PLATFORM_TXW81X || PLATFORM_GD32VW553 || PLATFORM_ARMINO || PLATFORM_RTL8196C || PLATFORM_MT7687
 
 int HAL_FlashRead(char *buffer, int readlen, int startaddr);
 int HAL_FlashWrite(char *buf, unsigned int len, unsigned int addr);

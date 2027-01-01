@@ -12,14 +12,20 @@
 #include "rda_flash.h"
 #include "lwip/sockets.h"
 #include <easyflash.h>
+#include "../../littlefs/our_lfs.h"
 
 #define OTA_START (RDA_OTA_ADDRESS - 0x18000000U)
 #define OTA_HEADER_SIZE 36U
 // Ali bootloader compares the compressed length at offset 32 against this limit.
 #define OTA_MAX_PAYLOAD 0x5D000U
+// Reserve the entire 80 KiB legacy filesystem, including unmounted space.
+#define OTA_END 0xE0000U
 #define PAGE_SIZE 256U
+#if !ENABLE_LFS_SPI && OTA_END != LFS_BLOCKS_START_MIN
+#error "RDA5981 OTA must stop at the LittleFS partition"
+#endif
 
-// Exclude uploads, MAC sector writes and the final reboot save from each other.
+// Exclude uploads, MAC changes and the final reboot save from each other.
 static bool otaBusy;
 int HAL_RDA5981_TryLockOTA(void)
 {
@@ -66,7 +72,7 @@ static int stageImage(http_request_t *request)
 	uint32_t first[PAGE_SIZE / 4], page[PAGE_SIZE / 4];
 	unsigned int size = request->contentLength;
 	if (size < PAGE_SIZE || size > OTA_HEADER_SIZE + OTA_MAX_PAYLOAD ||
-		size > EF_START_ADDR - OTA_START ||
+		size > OTA_END - OTA_START ||
 		(unsigned int)request->bodylen > size)
 		return 400;
 	if (readPage(request, 0, (char *)first, PAGE_SIZE)) return 400;
