@@ -390,49 +390,10 @@ static commandResult_t CMD_PowerSave(const void* context, const char* cmd, const
 	g_powersave = (bOn);
 	return CMD_RES_OK;
 }
-#if PLATFORM_RDA5981_ALT
-// Parse literals directly. Expansion of an unknown variable can produce
-// zero, which would disable the backup timer or select the wrong IO.
-int CMD_RDA_ParseWakeArgs(const char *args, int *value, int *pin) {
-	int count = 0;
-	*value = 0;
-	*pin = -1;
-	while (args && *args) {
-		if (isWhiteSpace(*args)) {
-			args++;
-			continue;
-		}
-		if (count == 2 || *args < '0' || *args > '9')
-			return -1;
-		char *end;
-		long n = strtol(args, &end, 10);
-		if ((*end && !isWhiteSpace(*end)) || n > (count ? PLATFORM_GPIO_MAX - 1 : UINT32_MAX / 100U))
-			return -1;
-		if (count++)
-			*pin = n;
-		else
-			*value = n;
-		args = end;
-	}
-	return count;
-}
-#endif
-
+#ifndef OBK_DISABLE_DEEP_SLEEP
 static commandResult_t CMD_DeepSleep(const void* context, const char* cmd, const char* args, int cmdFlags) {
+	int timeMS;
 
-#if PLATFORM_RDA5981_ALT
-	int seconds, pin;
-	if (stricmp(cmd, "DeepSleep") || CMD_RDA_ParseWakeArgs(args, &seconds, &pin) != 1 || !seconds) {
-		ADDLOG_ERROR(LOG_FEATURE_CMD, "DeepSleep requires 1..42949672 seconds");
-		return CMD_RES_BAD_ARGUMENT;
-	}
-	if (!RDA_ScheduleDeepSleep(seconds, -1)) {
-		ADDLOG_ERROR(LOG_FEATURE_CMD, "DeepSleep unavailable during OTA, reboot or pending sleep");
-		return CMD_RES_ERROR;
-	}
-	ADDLOG_INFO(LOG_FEATURE_CMD, "RDA timed power-down scheduled for %i seconds", seconds);
-	return CMD_RES_OK;
-#else
 	Tokenizer_TokenizeString(args, 0);
 
 	// following check must be done after 'Tokenizer_TokenizeString',
@@ -442,7 +403,7 @@ static commandResult_t CMD_DeepSleep(const void* context, const char* cmd, const
 		return CMD_RES_NOT_ENOUGH_ARGUMENTS;
 	}
 
-	int timeMS = Tokenizer_GetArgInteger(0);
+	timeMS = Tokenizer_GetArgInteger(0);
 
 #if !PLATFORM_ECR6600
 	HAL_DisconnectFromWifi();
@@ -551,8 +512,8 @@ static commandResult_t CMD_DeepSleep(const void* context, const char* cmd, const
 #endif
 
 	return CMD_RES_OK;
-#endif
 }
+#endif
 #if ENABLE_HA_DISCOVERY
 static commandResult_t CMD_ScheduleHADiscovery(const void* context, const char* cmd, const char* args, int cmdFlags) {
 	int delay;
@@ -1041,8 +1002,10 @@ commandResult_t CMD_PWMFrequency(const void* context, const char* cmd, const cha
 	}
 	
 #if PLATFORM_RDA5981_ALT
-	int freq, unused;
-	if (CMD_RDA_ParseWakeArgs(args, &freq, &unused) != 1 || freq < 1 || freq > 1000000)
+	const char *arg = Tokenizer_GetArg(0);
+	char *end;
+	long freq = strtol(arg, &end, !strncmp(arg, "0x", 2) ? 16 : 10);
+	if (Tokenizer_GetArgsCount() != 1 || *end || freq < 1 || freq > 1000000)
 		return CMD_RES_BAD_ARGUMENT;
 	g_pwmFrequency = freq;
 #else
@@ -1080,14 +1043,9 @@ commandResult_t CMD_IndexRefreshInterval(const void* context, const char* cmd, c
 	g_indexAutoRefreshInterval = Tokenizer_GetArgInteger(0);
 	return CMD_RES_OK;
 }
+#ifndef OBK_DISABLE_DEEP_SLEEP
 commandResult_t CMD_DeepSleep_SetEdge(const void* context, const char* cmd, const char* args, int cmdFlags) {
 
-#if PLATFORM_RDA5981_ALT
-	int edge, pin;
-	if (stricmp(cmd, "DSEdge") || CMD_RDA_ParseWakeArgs(args, &edge, &pin) < 1 || !HAL_RDA5981_SetWakeEdge(pin, edge))
-		return CMD_RES_BAD_ARGUMENT;
-	return CMD_RES_OK;
-#else
 	Tokenizer_TokenizeString(args, TOKENIZER_ALLOW_QUOTES | TOKENIZER_DONT_EXPAND);
 	// following check must be done after 'Tokenizer_TokenizeString',
 	// so we know arguments count in Tokenizer. 'cmd' argument is
@@ -1107,8 +1065,8 @@ commandResult_t CMD_DeepSleep_SetEdge(const void* context, const char* cmd, cons
 	}
 
 	return CMD_RES_OK;
-#endif
 }
+#endif
 static commandResult_t CMD_PowerSave_WFI(const void* context, const char* cmd, const char* args, int cmdFlags)
 {
 	int bOn = 1;
@@ -1200,11 +1158,13 @@ void CMD_Init_Early() {
 	//cmddetail:"fn":"CMD_ClearAll","file":"cmnds/cmd_main.c","requires":"",
 	//cmddetail:"examples":""}
 	CMD_RegisterCommand("clearAll", CMD_ClearAll, NULL);
+#ifndef OBK_DISABLE_DEEP_SLEEP
 	//cmddetail:{"name":"DeepSleep","args":"[Seconds]",
 	//cmddetail:"descr":"Starts deep sleep for given amount of seconds. Please remember that there is also a separate command, called PinDeepSleep, which is not using a timer, but a GPIO to wake up device.",
 	//cmddetail:"fn":"CMD_DeepSleep","file":"cmnds/cmd_main.c","requires":"",
 	//cmddetail:"examples":""}
 	CMD_RegisterCommand("DeepSleep", CMD_DeepSleep, NULL);
+#endif
 	//cmddetail:{"name":"PowerSave","args":"[Optional 1 or 0, by default 1 is assumed]",
 	//cmddetail:"descr":"Enables dynamic power saving mode on all platforms with the exception of TR6260. On LN882H PowerSave 1 = light sleep and Powersave >1 (eg PowerSave 2) = deeper sleep. On LN882H PowerSave 1 should be used if BL0937 metering is present. On all supported platforms PowerSave 0 can be used to disable power saving.",
 	//cmddetail:"fn":"CMD_PowerSave","file":"cmnds/cmd_main.c","requires":"",
@@ -1257,11 +1217,13 @@ void CMD_Init_Early() {
 	//cmddetail:"fn":"CMD_OpenAP","file":"cmnds/cmd_main.c","requires":"",
 	//cmddetail:"examples":""}
 	CMD_RegisterCommand("OpenAP", CMD_OpenAP, NULL);
+#ifndef OBK_DISABLE_DEEP_SLEEP
 	//cmddetail:{"name":"DSEdge","args":"[edgeCode][optionalPinIndex]",
 	//cmddetail:"descr":"DeepSleep (PinDeepSleep) wake configuration command. 0 means always wake up on rising edge, 1 means on falling, 2 means if state is high, use falling edge, if low, use rising. Default is 2. Second argument is optional and allows to set per-pin DSEdge instead of setting it for all pins.",
 	//cmddetail:"fn":"CMD_DeepSleep_SetEdge","file":"cmnds/cmd_main.c","requires":"",
 	//cmddetail:"examples":""}
 	CMD_RegisterCommand("DSEdge", CMD_DeepSleep_SetEdge, NULL);
+#endif
 	//cmddetail:{"name":"SafeMode","args":"[OptionalDelayBeforeRestart]",
 	//cmddetail:"descr":"Forces device reboot into safe mode (open ap with disabled drivers). Argument is a delay to restart in seconds, optional, minimal delay is 1",
 	//cmddetail:"fn":"CMD_SafeMode","file":"cmnds/cmd_main.c","requires":"",
