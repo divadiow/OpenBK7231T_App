@@ -162,15 +162,20 @@ void HAL_Run_WDT(void)
 	RDA_WDT->WDTCFG |= 1U << 10;
 }
 
+int HAL_RDA5981_FlashLength(void)
+{
+	return rda5981_get_flash_size();
+}
+
 int HAL_FlashRead(char *data, int len, int addr)
 {
-	if (!data || addr < 0x1000 || len < 0 || addr > 0x100000 - len)
+	if (!data || addr < 0x1000 || len < 0 || addr > HAL_RDA5981_FlashLength() - len)
 		return -1;
 	return rda5981_read_flash(addr, data, len);
 }
 
-// Restrict writes to the existing OBK EasyFlash partition. The SDK
-// masks addresses to 20 bits and expects full 256-byte program pages.
+// A larger device extends reads only. EasyFlash stays in its original
+// partition and the SDK still expects full 256-byte program pages.
 static int inConfig(unsigned int addr, unsigned int len)
 {
 	return addr >= EF_START_ADDR && len <= ENV_AREA_SIZE &&

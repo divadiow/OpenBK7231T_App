@@ -2,6 +2,7 @@
 #define __OTA_H__
 
 #if PLATFORM_RDA5981_ALT
+int HAL_RDA5981_FlashLength(void);
 int HAL_RDA5981_TryLockOTA(void);
 void HAL_RDA5981_UnlockOTA(void);
 #endif

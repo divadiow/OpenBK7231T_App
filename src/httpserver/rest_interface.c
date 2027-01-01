@@ -25,7 +25,7 @@ extern uint8_t flash_size_8720;
 #define DEFAULT_FLASH_LEN (flash_size_8720 << 20)
 #elif PLATFORM_RDA5981_ALT
 #undef DEFAULT_FLASH_LEN
-#define DEFAULT_FLASH_LEN 0x100000
+#define DEFAULT_FLASH_LEN (HAL_RDA5981_FlashLength())
 #elif PLATFORM_BEKEN
 // 1, 2 or 4 MB, whichever partition table the firmware was built with
 #undef DEFAULT_FLASH_LEN
@@ -1124,6 +1124,9 @@ static int http_rest_get_info(http_request_t* request) {
 
 	http_setup(request, httpMimeTypeJson);
 	hprintf255(request, "{\"uptime_s\":%d,", g_secondsElapsed);
+#if PLATFORM_RDA5981_ALT
+	hprintf255(request, "\"flash_size_bytes\":%d,", DEFAULT_FLASH_LEN);
+#endif
 	hprintf255(request, "\"build\":\"%s\",", g_build_str);
 	hprintf255(request, "\"ip\":\"%s\",", HAL_GetMyIPString());
 	hprintf255(request, "\"mac\":\"%s\",", HAL_GetMACStr(macstr));
@@ -1482,7 +1485,7 @@ static int http_rest_get_flash(http_request_t* request, int startaddr, int len) 
 #if PLATFORM_RDA5981_ALT
 	// The SDK excludes the partition table. Never substitute zeroes for it.
 	if (startaddr < 0x1000 || len <= 0 || startaddr > DEFAULT_FLASH_LEN - len)
-		return http_rest_error(request, 400, "Readable flash starts at 0x1000");
+		return http_rest_error(request, 400, "Read outside available flash (starts at 0x1000)");
 	int total = len;
 #else
 	if (startaddr < 0 || (startaddr + len > DEFAULT_FLASH_LEN)) {
