@@ -3318,6 +3318,12 @@ int http_fn_cfg_pins(http_request_t* request) {
 		"	o.selected = (sr[i][1] == c);"
 		"s.add(o);s.onchange = hide_show;"
 		"}"
+#if PLATFORM_RDA5981_ALT
+		// A role saved by Mbed can be absent here. Keep it selected and
+		// disabled so saving other pins doesn't submit a different role.
+		"if(s.value!=c){let o=new Option('Unsupported role #'+c,c);"
+		"o.disabled=true;s.add(o);o.selected=true;}"
+#endif
 		"var y = document.createElement(\"input\");"
 		"y.className = \"hele\";"
 		"y.name = \"r\"+id;"
