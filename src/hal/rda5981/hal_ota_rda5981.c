@@ -20,8 +20,7 @@
 #define OTA_MAX_PAYLOAD 0x5D000U
 #define PAGE_SIZE 256U
 
-// The scheduled power-down path must exclude flash staging, including
-// uploads started after the sleep command was accepted.
+// Exclude uploads, MAC sector writes and the final reboot save from each other.
 static bool otaBusy;
 int HAL_RDA5981_TryLockOTA(void)
 {

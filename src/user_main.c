@@ -87,6 +87,7 @@ static int g_bHasWiFiConnected = 0;
 // is Open Access point or a client?
 #if PLATFORM_RDA5981_ALT
 static volatile bool rdaOpeningAP;
+static bool rdaResetRetried;
 #endif
 static int g_bOpenAccessPointMode = 0;
 // in safe mode, user can press a button to enter the unsafe one
@@ -416,30 +417,11 @@ OSStatus rtos_delete_thread(beken_thread_t thread)
 void MAIN_ScheduleUnsafeInit(int delSeconds) {
 	g_doUnsafeInitIn = delSeconds;
 }
-#if PLATFORM_RDA5981_ALT
-static unsigned int rdaSleepSeconds;
-static int rdaWakePin = -1;
-static bool rdaResetRetried;
-
-int RDA_ScheduleDeepSleep(unsigned int seconds, int pin) {
-	taskENTER_CRITICAL();
-	int ready = !g_reset && OTA_GetProgress() < 0;
-	if (ready) {
-		rdaSleepSeconds = seconds;
-		rdaWakePin = pin;
-		g_reset = 2; // let the command response drain before saving state
-	}
-	taskEXIT_CRITICAL();
-	return ready;
-}
-#endif
 
 void RESET_ScheduleModuleReset(int delSeconds) {
 #if PLATFORM_RDA5981_ALT
 	taskENTER_CRITICAL();
 	rdaResetRetried = false;
-	rdaSleepSeconds = 0; // explicit reboot takes precedence
-	rdaWakePin = -1;
 	g_reset = delSeconds;
 	taskEXIT_CRITICAL();
 #else
@@ -1055,7 +1037,7 @@ void Main_OnEverySecond()
 		{
 			ADDLOGF_INFO("Boot complete time reached (%i seconds)", bootCompleteSeconds);
 #if PLATFORM_RDA5981_ALT
-			// A missed write must not permit an unmarked cold wake.
+			// Retry on the next tick if the boot marker could not be saved.
 			g_bBootMarkedOK = HAL_RDA5981_MarkBootComplete();
 #else
 			HAL_FlashVars_SaveBootComplete();
@@ -1166,46 +1148,19 @@ void Main_OnEverySecond()
 		}
 	}
 #if PLATFORM_RDA5981_ALT
-	// Latch the action before saving. Leave the final second pending so
-	// another command cannot turn a reboot into a sleep during a flash save.
+	// Leave the last second pending until any active flash operation finishes.
 	taskENTER_CRITICAL();
 	int countdown = g_reset;
-	unsigned int sleepSeconds = rdaSleepSeconds;
-	int wakePin = rdaWakePin;
 	if (countdown > 1)
 		g_reset--;
 	taskEXIT_CRITICAL();
-	bool sleeping = sleepSeconds || wakePin >= 0;
-	if (countdown == 1) {
-		bool pinChanged = wakePin >= 0 && HAL_RDA5981_FindWakePin(wakePin) != wakePin;
-		if (pinChanged || !HAL_RDA5981_TryLockOTA()) {
-			// A reset waits for the upload. Sleep is cancelled as before.
-			if (sleeping) {
-				taskENTER_CRITICAL();
-				if (g_reset == 1 && sleepSeconds == rdaSleepSeconds && wakePin == rdaWakePin)
-					RESET_ScheduleModuleReset(0);
-				taskEXIT_CRITICAL();
-				ADDLOGF_INFO("DeepSleep cancelled, %s", pinChanged ? "wake input changed" : "OTA active");
-			}
-			countdown = 0;
-		} else if (sleeping && !g_bBootMarkedOK) {
-			// A wake cold-boots. Wait for the usual success marker, otherwise
-			// short duty cycles look like failed boots and trigger safe mode.
-			HAL_RDA5981_UnlockOTA();
-			countdown = 0;
-		}
-	}
+	if (countdown == 1 && !HAL_RDA5981_TryLockOTA())
+		countdown = 0;
 	if (countdown) {
 		if (countdown == 1) {
 			// Retained-channel writes can be active even with clean settings.
 			// Hold their recursive mutex through the final save and handoff.
 			bool locked = HAL_RDA5981_LockConfig();
-			if (!locked && sleeping) {
-				RESET_ScheduleModuleReset(0);
-				HAL_RDA5981_UnlockOTA();
-				ADDLOGF_INFO("DeepSleep cancelled, storage unavailable");
-				return;
-			}
 #else
 	if (g_reset) {
 		g_reset--;
@@ -1221,38 +1176,21 @@ void Main_OnEverySecond()
 #endif       
 			DRV_SavePowerMeterDriverStatistics();
 #if PLATFORM_RDA5981_ALT
-			// A restart can replace sleep while the save yields. Commit the
-			// action only after checking it again with scheduling disabled.
+			// A new command can reschedule or cancel the reset while the save yields.
+			// Retry unsaved edits once so a persistent fault cannot prevent recovery.
 			taskENTER_CRITICAL();
-			if (g_reset != 1 || sleepSeconds != rdaSleepSeconds || wakePin != rdaWakePin) {
-				HAL_RDA5981_UnlockOTA();
-				taskEXIT_CRITICAL();
-				if (locked) HAL_RDA5981_UnlockConfig();
-				return;
-			}
-			// Allow a transient save failure or a concurrent edit to settle.
-			// A persistent flash fault must still allow explicit recovery resets.
-			if (!sleeping && g_cfg_pendingChanges && !rdaResetRetried) {
+			bool rescheduled = g_reset != 1;
+			bool retry = !rescheduled && g_cfg_pendingChanges && !rdaResetRetried;
+			if (retry)
 				rdaResetRetried = true;
-				HAL_RDA5981_UnlockOTA();
-				taskEXIT_CRITICAL();
+			taskEXIT_CRITICAL();
+			if (rescheduled || retry) {
 				if (locked) HAL_RDA5981_UnlockConfig();
-				ADDLOGF_INFO("Reboot deferred to retry unsaved settings");
+				HAL_RDA5981_UnlockOTA();
+				if (retry)
+					ADDLOGF_INFO("Reboot deferred to retry unsaved settings");
 				return;
 			}
-			if (sleeping) {
-				if (g_cfg_pendingChanges) {
-					RESET_ScheduleModuleReset(0);
-					HAL_RDA5981_UnlockOTA();
-					taskEXIT_CRITICAL();
-					if (locked) HAL_RDA5981_UnlockConfig();
-					ADDLOGF_INFO("DeepSleep cancelled, unsaved settings");
-					return;
-				}
-				HAL_RDA5981_DeepSleep(sleepSeconds, wakePin);
-				HAL_RebootModule(); // timer failed to start or power-down was rejected
-			}
-			taskEXIT_CRITICAL();
 #endif
 			ADDLOGF_INFO("Rebooting...");
 #if !PLATFORM_RDA5981_ALT
@@ -1263,13 +1201,6 @@ void Main_OnEverySecond()
 		}
 		else {
 
-#if PLATFORM_RDA5981_ALT
-			if (wakePin >= 0)
-				ADDLOGF_INFO("PinDeepSleep IO%i, timer %u seconds in %i...", wakePin, sleepSeconds, countdown - 1);
-			else if (sleepSeconds)
-				ADDLOGF_INFO("DeepSleep for %u seconds in %i...", sleepSeconds, countdown - 1);
-			else
-#endif
 			ADDLOGF_INFO("Module reboot in %i...", g_reset);
 		}
 	}
