@@ -1534,12 +1534,20 @@ OBK_Publish_Result MQTT_PublishMain_StringInt(const char* sChannel, int iv, int 
 }
 OBK_Publish_Result MQTT_PublishMain_StringFloat(const char* sChannel, float f, int maxDecimalPlaces, int flags)
 {
+#if PLATFORM_RDA5981_ALT
+	char valueStr[48]; // sign, 39 digits, decimal point, six places and NUL
+#else
 	char valueStr[16];
+#endif
 	if (isnan(f)) {
 		f = 0;
 	}
 
+#if PLATFORM_RDA5981_ALT
+	snprintf(valueStr, sizeof(valueStr), "%f", f);
+#else
 	sprintf(valueStr, "%f", f);
+#endif
 	// fix decimal places
 	if (maxDecimalPlaces >= 0) {
 		stripDecimalPlaces(valueStr, maxDecimalPlaces);
@@ -1558,7 +1566,11 @@ OBK_Publish_Result MQTT_PublishMain_StringString(const char* sChannel, const cha
 OBK_Publish_Result MQTT_ChannelPublish(int channel, int flags)
 {
 	char channelNameStr[8];
+#if PLATFORM_RDA5981_ALT
+	char valueStr[48]; // sign, 39 digits, decimal point, six places and NUL
+#else
 	char valueStr[16];
+#endif
 
 	// allow users to force-hide some channels (those channels are NEVER published)
 	if (CHANNEL_HasNeverPublishFlag(channel)) {
@@ -1569,7 +1581,11 @@ OBK_Publish_Result MQTT_ChannelPublish(int channel, int flags)
 		float dVal = CHANNEL_GetFinalValue(channel);
 		// Float value
 		addLogAdv(LOG_INFO, LOG_FEATURE_MQTT, "Channel has changed! Publishing %f to channel %i", dVal, channel);
+#if PLATFORM_RDA5981_ALT
+		snprintf(valueStr, sizeof(valueStr), "%f", dVal);
+#else
 		sprintf(valueStr, "%f", dVal);
+#endif
 	}
 	else {
 		int iVal = CHANNEL_Get(channel);
