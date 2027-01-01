@@ -19,6 +19,9 @@
 #include "lwip/icmp.h"
 #include "lwip/netif.h"
 #include "lwip/sys.h"
+#if PLATFORM_RDA5981_ALT
+#include "lwip/tcpip.h"
+#endif
 #ifdef PLATFORM_XR809
 
 #else
@@ -192,6 +195,9 @@ int PingWatchDog_GetTotalReceived() {
 
 void Main_SetupPingWatchDog(const char *target/*, int delayBetweenPings_Seconds*/) 
 {
+#if PLATFORM_RDA5981_ALT
+	LOCK_TCPIP_CORE();
+#endif
 	// none sent yet.
 	bReceivedLastOneSend = -1;
     if (ping_handler_active == false)
@@ -202,6 +208,13 @@ void Main_SetupPingWatchDog(const char *target/*, int delayBetweenPings_Seconds*
         ipaddr_aton(target,&ping_target);
 
         ping_pcb = raw_new(IP_PROTO_ICMP);
+#if PLATFORM_RDA5981_ALT
+        if (!ping_pcb) {
+            UNLOCK_TCPIP_CORE();
+            g_timeSinceLastPingReply = -1;
+            return;
+        }
+#endif
         LWIP_ASSERT("ping_pcb != NULL", ping_pcb != NULL);
 
         raw_recv(ping_pcb, ping_recv, NULL);
@@ -210,6 +223,9 @@ void Main_SetupPingWatchDog(const char *target/*, int delayBetweenPings_Seconds*
         sys_timeout(PING_getPingIntervalMS(), ping_timeout, ping_pcb);
 		ping_handler_active = true;
     }
+#if PLATFORM_RDA5981_ALT
+	UNLOCK_TCPIP_CORE();
+#endif
 
 }
 

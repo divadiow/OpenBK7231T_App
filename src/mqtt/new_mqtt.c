@@ -20,7 +20,7 @@
 #ifndef WINDOWS
 #include <lwip/dns.h>
 #endif
-#if PLATFORM_ESPIDF
+#if PLATFORM_ESPIDF || PLATFORM_RDA5981_ALT
 #include <lwip/tcpip.h>
 #endif
 
@@ -171,7 +171,7 @@ int getLenData(int *len, unsigned char *data, int maxlen){
 }
 
 static SemaphoreHandle_t g_mutex = 0;
-#if PLATFORM_ESPIDF
+#if PLATFORM_ESPIDF || PLATFORM_RDA5981_ALT
 static SemaphoreHandle_t g_rx_mutex = 0;
 #endif
 
@@ -181,6 +181,9 @@ static bool MQTT_Mutex_Take(int del) {
 	if (g_mutex == 0)
 	{
 		g_mutex = xSemaphoreCreateMutex();
+#if PLATFORM_RDA5981_ALT
+		if (!g_mutex) return false;
+#endif
 	}
 	taken = xSemaphoreTake(g_mutex, del);
 	if (taken == pdTRUE) {
@@ -196,7 +199,7 @@ static void MQTT_Mutex_Free()
 
 static bool MQTT_RX_Mutex_Take(int del)
 {
-#if PLATFORM_ESPIDF
+#if PLATFORM_ESPIDF || PLATFORM_RDA5981_ALT
 	if (g_rx_mutex == 0) {
 		return false;
 	}
@@ -208,7 +211,7 @@ static bool MQTT_RX_Mutex_Take(int del)
 
 static void MQTT_RX_Mutex_Free()
 {
-#if PLATFORM_ESPIDF
+#if PLATFORM_ESPIDF || PLATFORM_RDA5981_ALT
 	xSemaphoreGive(g_rx_mutex);
 #else
 	MQTT_Mutex_Free();
@@ -1389,6 +1392,10 @@ static int MQTT_do_connect(mqtt_client_t* client)
 			return 0;
 		}
 #else
+#if PLATFORM_RDA5981_ALT
+	// The resolver callback updates these fields from the TCP/IP thread.
+	LOCK_TCPIP_CORE();
+#endif
 	if (dns_in_progress_time <= 0 && !dns_resolved)
 	{
 #ifdef PLATFORM_XR809
@@ -1419,6 +1426,9 @@ static int MQTT_do_connect(mqtt_client_t* client)
 	{
 		dns_resolved = false;
 		memcpy(&mqtt_ip, &mqtt_ip_resolved, sizeof(mqtt_ip_resolved));
+#if PLATFORM_RDA5981_ALT
+		UNLOCK_TCPIP_CORE();
+#endif
 
 		/* Includes for MQTT over TLS */
 #if MQTT_USE_TLS
@@ -1519,6 +1529,9 @@ static int MQTT_do_connect(mqtt_client_t* client)
 				snprintf(mqtt_status_message, sizeof(mqtt_status_message), "mqtt_host %s not found by gethostbyname", mqtt_host);
 			}
 		}
+#if PLATFORM_RDA5981_ALT
+		UNLOCK_TCPIP_CORE();
+#endif
 	}
 	return 0;
 }
@@ -2043,7 +2056,7 @@ void MQTT_init()
 #ifdef WINDOWS
 	mqtt_client = 0;
 #endif
-#if PLATFORM_ESPIDF
+#if PLATFORM_ESPIDF || PLATFORM_RDA5981_ALT
 	// Create this before connecting; receive callbacks run in the TCP/IP task.
 	if (g_rx_mutex == 0) {
 		g_rx_mutex = xSemaphoreCreateMutex();
@@ -2382,6 +2395,12 @@ int MQTT_RunEverySecondUpdate()
 #endif
 					UNLOCK_TCPIP_CORE();
 				}
+#if PLATFORM_RDA5981_ALT
+				if (!mqtt_client) {
+					MQTT_Mutex_Free();
+					return 0;
+				}
+#endif
 				if (MQTT_do_connect(mqtt_client) == ERR_RTE) {
 					// silently allow retry next frame
 				}
