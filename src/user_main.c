@@ -574,7 +574,19 @@ void Main_OnWiFiStatusChange(int code)
 		g_bHasWiFiConnected = 0;
 		ADDLOGF_INFO("%s - WIFI_STA_AUTH_FAILED - %i", __func__, code);
 		break;
+#if PLATFORM_RDA5981_ALT
+	case WIFI_STA_NO_IP:
+		// The radio is still associated. Leave lease recovery to lwIP.
+		g_connectToWiFi = 0;
+		g_bHasWiFiConnected = 0;
+		g_timeSinceLastPingReply = -1;
+		code = WIFI_STA_DISCONNECTED;
+		break;
+#endif
 	case WIFI_STA_CONNECTED:
+#if PLATFORM_RDA5981_ALT
+		g_connectToWiFi = 0;
+#endif
 #if ALLOW_SSID2
 		if (!g_bHasWiFiConnected) FV_UpdateStartupSSIDIfChanged_StoredValue(g_SSIDactual);	//update ony on first connect
 #endif		
@@ -619,6 +631,8 @@ void Main_OnWiFiStatusChange(int code)
 #if PLATFORM_RDA5981_ALT
 		// A setup AP is not a station connection for MQTT or the ping watchdog.
 		g_bOpenAccessPointMode = 1;
+		g_bHasWiFiConnected = 0;
+		g_connectToWiFi = 0;
 		rdaOpeningAP = false;
 #else
 		g_bHasWiFiConnected = 1;

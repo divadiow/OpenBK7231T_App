@@ -16,7 +16,6 @@
 #include "FreeRTOS.h"
 #include "task.h"
 #include "timers.h"
-bool g_bOpenAccessPointMode = 0;
 static void (*g_wifiStatusCallback)(int code);
 extern uint8_t macaddr[6];
 extern struct netif lwip_sta_netif;
@@ -46,7 +45,7 @@ int LWIP_GetActiveSockets(void)
 
 const char* HAL_GetMyIPString()
 {
-	if (g_bOpenAccessPointMode)
+	if (Main_IsOpenAccessPointMode())
 		return "192.168.4.1";
 	rda59xx_bss_info info = {0};
 	rda59xx_sta_get_bss_info(&info);
@@ -60,17 +59,17 @@ const char* HAL_GetMyIPString()
 
 const char* HAL_GetMyGatewayString()
 {
-	return g_bOpenAccessPointMode ? "192.168.4.1" : g_gwStr;
+	return Main_IsOpenAccessPointMode() ? "192.168.4.1" : g_gwStr;
 }
 
 const char* HAL_GetMyDNSString()
 {
-	return g_bOpenAccessPointMode ? "0.0.0.0" : g_dnsStr;
+	return Main_IsOpenAccessPointMode() ? "0.0.0.0" : g_dnsStr;
 }
 
 const char* HAL_GetMyMaskString()
 {
-	return g_bOpenAccessPointMode ? "255.255.255.0" : g_maskStr;
+	return Main_IsOpenAccessPointMode() ? "255.255.255.0" : g_maskStr;
 }
 
 void WiFI_GetMacAddress(char* mac)
@@ -87,7 +86,7 @@ uint8_t HAL_GetWiFiChannel(uint8_t *chan)
 {
 	rda59xx_bss_info info = {0};
 	rda59xx_sta_get_bss_info(&info);
-	uint8_t value = g_bOpenAccessPointMode ? 1 : info.channel;
+	uint8_t value = Main_IsOpenAccessPointMode() ? 1 : info.channel;
 	if (chan) *chan = value;
 	return value;
 }
@@ -113,7 +112,7 @@ void HAL_PrintNetworkInfo()
 	uint8_t mac[6];
 	WiFI_GetMacAddress((char*)mac);
 	ADDLOG_DEBUG(LOG_FEATURE_GENERAL, "+--------------- net device info ------------+\r\n");
-	ADDLOG_DEBUG(LOG_FEATURE_GENERAL, "|netif type    : %-16s            |\r\n", g_bOpenAccessPointMode == 0 ? "STA" : "AP");
+	ADDLOG_DEBUG(LOG_FEATURE_GENERAL, "|netif type    : %-16s            |\r\n", Main_IsOpenAccessPointMode() == 0 ? "STA" : "AP");
 	ADDLOG_DEBUG(LOG_FEATURE_GENERAL, "|netif rssi    = %-16i            |\r\n", HAL_GetWifiStrength());
 	ADDLOG_DEBUG(LOG_FEATURE_GENERAL, "|netif ip      = %-16s            |\r\n", HAL_GetMyIPString());
 	ADDLOG_DEBUG(LOG_FEATURE_GENERAL, "|netif mask    = %-16s            |\r\n", HAL_GetMyMaskString());
@@ -158,10 +157,9 @@ void obk_wifi_cb(WIFI_EVENT evt, void* info)
 	{
 		case EVENT_AP_STARTED:
 		case EVENT_AP_START_FAIL:
-			g_bOpenAccessPointMode = evt == EVENT_AP_STARTED;
 			g_powersave = false;
 			if (g_wifiStatusCallback)
-				g_wifiStatusCallback(g_bOpenAccessPointMode ? WIFI_AP_CONNECTED : WIFI_AP_FAILED);
+				g_wifiStatusCallback(evt == EVENT_AP_STARTED ? WIFI_AP_CONNECTED : WIFI_AP_FAILED);
 			break;
 		case EVENT_STA_POWER_SAVE:
 			g_powersave = *(r_u8 *)info != 0;
@@ -181,8 +179,12 @@ void obk_wifi_cb(WIFI_EVENT evt, void* info)
 				g_wifiStatusCallback(WIFI_STA_AUTH_FAILED);
 			}
 			break;
+		case EVENT_STA_LOST_IP:
+			HAL_GetMyIPString();
+			if (g_wifiStatusCallback)
+				g_wifiStatusCallback(WIFI_STA_NO_IP);
+			break;
 		case EVENT_STA_GOT_IP:
-			g_bOpenAccessPointMode = false;
 			HAL_GetMyIPString();
 			if(g_wifiStatusCallback != NULL)
 			{

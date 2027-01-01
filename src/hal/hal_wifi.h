@@ -16,6 +16,9 @@ typedef enum HALWifiStatus {
 	WIFI_STA_CONNECTED,
 	WIFI_AP_CONNECTED,
 	WIFI_AP_FAILED,
+#if PLATFORM_RDA5981_ALT
+	WIFI_STA_NO_IP,
+#endif
 } HALWifiStatus_t;
 
 typedef struct obkStaticIP_s {
