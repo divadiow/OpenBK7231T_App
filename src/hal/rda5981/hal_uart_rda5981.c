@@ -28,7 +28,10 @@ static void uart_cb(uint32_t id, SerialIrq event)
 
 void HAL_UART_SendByte(byte b)
 {
+#if !PLATFORM_RDA5981_ALT
 	while(!serial_writable(&sobj));
+#endif
+	// On ALT serial_putc already waits while the TX FIFO is full.
 	serial_putc(&sobj, b);
 }
 
