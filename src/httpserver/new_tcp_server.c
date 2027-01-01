@@ -87,10 +87,28 @@ static void tcp_client_thread(tcp_thread_t* arg)
 		int received = recv(fd, request.received + request.receivedLen, remaining, 0);
 		if(received <= 0)
 		{
+#if PLATFORM_RDA5981_ALT
+			goto exit; // never dispatch a partial request after EOF or timeout
+#else
 			break;
+#endif
 		}
 		request.receivedLen += received;
 		request.received[request.receivedLen] = 0;
+#if PLATFORM_RDA5981_ALT
+		// A short TCP read is not a message boundary. Leave streamed bodies
+		// to their handlers, including any bytes already in the header buffer.
+		char *end = strstr(buf, "\r\n\r\n");
+		if (end) {
+			if (!strncmp(buf, "POST /api/ota", 13) || !strncmp(buf, "POST /api/lfs/", 14) ||
+				!strncmp(buf, "POST /api/flash/", 16)) break;
+			const char *length = wal_stristr(buf, "\r\nContent-Length:");
+			if (!length || length > end ||
+				strtoul(length + 17, NULL, 10) <= (unsigned)(buf + request.receivedLen - end - 4)) break;
+		}
+		if (received < remaining) continue;
+		if (request.receivedLenmax >= (end ? 16384 : 4096) - 2) goto exit;
+#else
 		if(received < remaining)
 		{
 			break;
@@ -101,6 +119,7 @@ static void tcp_client_thread(tcp_thread_t* arg)
 		{
 			break;
 		}
+#endif
 		// grow by INCOMING_BUFFER_SIZE
 		request.receivedLenmax += INCOMING_BUFFER_SIZE;
 		char *newbuf = (char*)realloc(request.received, request.receivedLenmax + 2);
@@ -108,7 +127,11 @@ static void tcp_client_thread(tcp_thread_t* arg)
 		{
 			ADDLOG_ERROR(LOG_FEATURE_HTTP, "TCP Client realloc failed");
 			request.receivedLenmax -= INCOMING_BUFFER_SIZE;
+#if PLATFORM_RDA5981_ALT
+			goto exit;
+#else
 			break;
+#endif
 		}
 		request.received = buf = newbuf;
 	}
@@ -181,10 +204,16 @@ void HTTPServer_Stop(void* arg)
 	if(g_http_thread != NULL)
 	{
 		rtos_delete_thread(&g_http_thread);
+#if PLATFORM_RDA5981_ALT
+		g_http_thread = NULL;
+#endif
 	}
 	if(listen_sock != INVALID_SOCK)
 	{
 		close(listen_sock);
+#if PLATFORM_RDA5981_ALT
+		listen_sock = INVALID_SOCK;
+#endif
 	}
 
 	for(int i = 0; i < max_socks; ++i)
@@ -240,6 +269,9 @@ static void tcp_server_thread(beken_thread_arg_t arg)
 		sock[i].isCompleted = false;
 	}
 
+#if PLATFORM_RDA5981_ALT
+retry_listener:
+#endif
 	listen_sock = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
 	if(listen_sock < 0)
 	{
@@ -302,6 +334,10 @@ static void tcp_server_thread(beken_thread_arg_t arg)
 			tv.tv_sec = 30;
 			tv.tv_usec = 0;
 #endif
+#if PLATFORM_RDA5981_ALT
+			// Preserve errno from accept. setsockopt(-1) replaces it with EBADF.
+			if (sock[new_idx].fd >= 0)
+#endif
 			setsockopt(sock[new_idx].fd, SOL_SOCKET, SO_RCVTIMEO, (const char*)&tv, sizeof(tv));
 #endif
 
@@ -343,6 +379,9 @@ error:
 	if(listen_sock != INVALID_SOCK)
 	{
 		close(listen_sock);
+#if PLATFORM_RDA5981_ALT
+		listen_sock = INVALID_SOCK;
+#endif
 	}
 
 	for(int i = 0; i < max_socks; ++i)
@@ -359,11 +398,16 @@ error:
 		}
 	}
 	rtos_delay_milliseconds(2000);
+#if PLATFORM_RDA5981_ALT
+	// A FreeRTOS task must never return. Reuse the existing listener task.
+	goto retry_listener;
+#else
 	rtos_create_thread(NULL, BEKEN_APPLICATION_PRIORITY,
 		"TCP Restart",
 		(beken_thread_function_t)restart_tcp_server,
 		2048,
 		(beken_thread_arg_t)0);
+#endif
 }
 
 void HTTPServer_Start()
