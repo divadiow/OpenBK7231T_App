@@ -3,6 +3,8 @@
 
 #include "../hal_wifi.h"
 #include "../hal_ota.h"
+#include "../hal_flashConfig.h"
+#include <easyflash.h>
 #include "../../new_common.h"
 #include "../../logging/logging.h"
 #include "../../new_cfg.h"
@@ -73,6 +75,45 @@ const char* HAL_GetMyMaskString()
 	return Main_IsOpenAccessPointMode() ? "255.255.255.0" : g_maskStr;
 }
 
+static const char macKey[] = "RdaMac";
+
+static bool validMac(const uint8_t *mac)
+{
+	return mac && !(mac[0] & 1) && memcmp(mac, (uint8_t[6]){0}, 6);
+}
+
+// The caller holds the EasyFlash mutex across the lookup and value read.
+// Keep a missing key distinct from a malformed or unreadable one.
+static int readSavedMac(uint8_t *mac)
+{
+	struct env_node_obj node;
+	if (!ef_get_env_obj(macKey, &node)) return 0;
+	if (!node.crc_is_ok || node.status != ENV_WRITE || node.value_len != 6 ||
+		ef_port_read(node.addr.value, (uint32_t *)mac, 6) != EF_NO_ERR ||
+		!validMac(mac)) return -1;
+	return 1;
+}
+
+void HAL_RDA5981_LoadMac(void)
+{
+	// entry_main has already supplied a factory or temporary local address.
+	if (!HAL_RDA5981_LockConfig()) return;
+	uint8_t saved[6] __attribute__((aligned(4)));
+	int found = readSavedMac(saved);
+	HAL_RDA5981_UnlockConfig();
+	if (found > 0) {
+		memcpy(macaddr, saved, 6);
+	} else if (!found) {
+		// The SDK caches successful factory reads. Retry an early I/O error
+		// before deciding whether to persist a generated address.
+		int status = rda5981_flash_read_mac_addr(saved);
+		if (!status && validMac(saved))
+			memcpy(macaddr, saved, 6);
+		else if (status != RDA5981_SYS_DATA_READ_ERROR)
+			WiFI_SetMacAddress((char *)macaddr);
+	}
+}
+
 void WiFI_GetMacAddress(char* mac)
 {
 	memcpy(mac, macaddr, 6);
@@ -80,10 +121,17 @@ void WiFI_GetMacAddress(char* mac)
 
 int WiFI_SetMacAddress(char* mac)
 {
-	// Share the staging reservation so a scheduled reset cannot cut the
-	// factory-sector erase and restore in half.
-	if (!HAL_RDA5981_TryLockOTA()) return 0;
-	int ok = rda5981_flash_write_mac_addr((uint8_t*)mac) == 0;
+	// Apply on next boot. Neither the driver nor the live lwIP interfaces
+	// should report a different address partway through a connection.
+	if (!validMac((uint8_t *)mac) || !HAL_RDA5981_TryLockOTA()) return 0;
+	int ok = 0;
+	if (HAL_RDA5981_LockConfig()) {
+		uint8_t saved[6] __attribute__((aligned(4)));
+		ok = readSavedMac(saved) > 0 && !memcmp(saved, mac, 6);
+		if (!ok && ef_set_env_blob(macKey, mac, 6) == EF_NO_ERR)
+			ok = readSavedMac(saved) > 0 && !memcmp(saved, mac, 6);
+		HAL_RDA5981_UnlockConfig();
+	}
 	HAL_RDA5981_UnlockOTA();
 	return ok;
 }
