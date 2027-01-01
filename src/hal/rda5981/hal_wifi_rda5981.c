@@ -83,7 +83,8 @@ static bool validMac(const uint8_t *mac)
 }
 
 // The caller holds the EasyFlash mutex across the lookup and value read.
-// Keep a missing key distinct from a malformed or unreadable one.
+// A failed metadata lookup can look like a missing key. Distinguish
+// malformed values and failed value reads once we have the record.
 static int readSavedMac(uint8_t *mac)
 {
 	struct env_node_obj node;
@@ -92,6 +93,30 @@ static int readSavedMac(uint8_t *mac)
 		ef_port_read(node.addr.value, (uint32_t *)mac, 6) != EF_NO_ERR ||
 		!validMac(mac)) return -1;
 	return 1;
+}
+
+static int saveMac(uint8_t *mac, bool generated)
+{
+	if (!validMac(mac) || !HAL_RDA5981_TryLockOTA()) return 0;
+	int ok = 0;
+	if (HAL_RDA5981_LockConfig()) {
+		uint8_t saved[6] __attribute__((aligned(4)));
+		int found = readSavedMac(saved);
+		if (generated && found) {
+			// A transient lookup failure must not replace a saved override.
+			if (found > 0) memcpy(mac, saved, 6);
+			ok = found > 0;
+		} else if (found > 0 && !memcmp(saved, mac, 6)) {
+			ok = 1;
+		} else {
+			// Cleanup of the old record can fail after the new one commits.
+			ef_set_env_blob(macKey, mac, 6);
+			ok = readSavedMac(saved) > 0 && !memcmp(saved, mac, 6);
+		}
+		HAL_RDA5981_UnlockConfig();
+	}
+	HAL_RDA5981_UnlockOTA();
+	return ok;
 }
 
 void HAL_RDA5981_LoadMac(void)
@@ -110,7 +135,7 @@ void HAL_RDA5981_LoadMac(void)
 		if (!status && validMac(saved))
 			memcpy(macaddr, saved, 6);
 		else if (status != RDA5981_SYS_DATA_READ_ERROR)
-			WiFI_SetMacAddress((char *)macaddr);
+			saveMac(macaddr, true);
 	}
 }
 
@@ -123,17 +148,7 @@ int WiFI_SetMacAddress(char* mac)
 {
 	// Apply on next boot. Neither the driver nor the live lwIP interfaces
 	// should report a different address partway through a connection.
-	if (!validMac((uint8_t *)mac) || !HAL_RDA5981_TryLockOTA()) return 0;
-	int ok = 0;
-	if (HAL_RDA5981_LockConfig()) {
-		uint8_t saved[6] __attribute__((aligned(4)));
-		ok = readSavedMac(saved) > 0 && !memcmp(saved, mac, 6);
-		if (!ok && ef_set_env_blob(macKey, mac, 6) == EF_NO_ERR)
-			ok = readSavedMac(saved) > 0 && !memcmp(saved, mac, 6);
-		HAL_RDA5981_UnlockConfig();
-	}
-	HAL_RDA5981_UnlockOTA();
-	return ok;
+	return saveMac((uint8_t *)mac, false);
 }
 
 uint8_t HAL_GetWiFiChannel(uint8_t *chan)
