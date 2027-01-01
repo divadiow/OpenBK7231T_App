@@ -5,6 +5,7 @@ on:
       - '**'
       - '!rda5981-freertos'
       - '!rda5981-freertos-11.3.4'
+      - '!rda5981-freertos-cleanup'
   pull_request:
     branches: 
       - '**'
