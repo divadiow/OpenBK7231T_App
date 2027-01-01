@@ -261,10 +261,16 @@ void HAL_FastConnectToWiFi(const char *ssid, const char *key, obkStaticIP_t *ip)
 	HAL_ConnectToWiFi(ssid, key, ip);
 }
 
-void HAL_DisconnectFromWifi()
+void HAL_DisconnectFromWifi(void)
 {
-	if (rda59xx_request_disconnect())
-		ADDLOG_ERROR(LOG_FEATURE_GENERAL, "RDA disconnect queue unavailable");
+	HAL_RDA5981_RequestDisconnect();
+}
+
+int HAL_RDA5981_RequestDisconnect(void)
+{
+	if (rda59xx_request_disconnect() == 0) return 1;
+	ADDLOG_ERROR(LOG_FEATURE_GENERAL, "RDA disconnect queue unavailable");
+	return 0;
 }
 
 int HAL_SetupWiFiOpenAccessPoint(const char* ssid)

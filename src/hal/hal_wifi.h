@@ -51,6 +51,9 @@ void HAL_ConnectToWiFi(const char* oob_ssid, const char* connect_key, obkStaticI
 void HAL_FastConnectToWiFi(const char* oob_ssid, const char* connect_key, obkStaticIP_t* ip);
 void HAL_DisableEnhancedFastConnect();
 void HAL_DisconnectFromWifi();
+#if PLATFORM_RDA5981_ALT
+int HAL_RDA5981_RequestDisconnect(void);
+#endif
 void HAL_WiFi_SetupStatusCallback(void (*cb)(int code));
 // This must return correct IP for both SOFT_AP and STATION modes,
 // because, for example, javascript control panel requires it

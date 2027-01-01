@@ -588,6 +588,8 @@ void Main_OnWiFiStatusChange(int code)
 	case WIFI_STA_CONNECTED:
 #if PLATFORM_RDA5981_ALT
 		g_connectToWiFi = 0;
+		// Re-arm the configured ping target on lease recovery or reconnect.
+		if (!g_startPingWatchDogAfter) g_startPingWatchDogAfter = 1;
 #endif
 #if ALLOW_SSID2
 		if (!g_bHasWiFiConnected) FV_UpdateStartupSSIDIfChanged_StoredValue(g_SSIDactual);	//update ony on first connect
@@ -664,6 +666,9 @@ void CFG_Save_SetupTimer()
 
 void Main_OnPingCheckerReply(int ms)
 {
+#if PLATFORM_RDA5981_ALT
+	if (!g_bHasWiFiConnected) return;
+#endif
 	g_timeSinceLastPingReply = 0;
 }
 
@@ -939,10 +944,16 @@ void Main_OnEverySecond()
 			if (g_bHasWiFiConnected != 0)
 			{
 				ADDLOGF_INFO("[Ping watchdog] No ping replies within %i seconds. Will try to reconnect.", g_timeSinceLastPingReply);
+#if PLATFORM_RDA5981_ALT
+				// The daemon reports the actual disconnect and schedules the retry.
+				// Leave the watchdog armed if the request could not be queued.
+				if (HAL_RDA5981_RequestDisconnect()) g_timeSinceLastPingReply = -1;
+#else
 				HAL_DisconnectFromWifi();
 				g_bHasWiFiConnected = 0;
 				g_connectToWiFi = 10;
 				g_timeSinceLastPingReply = -1;
+#endif
 			}
 		}
 	}

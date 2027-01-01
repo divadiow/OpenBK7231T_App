@@ -1118,8 +1118,12 @@ static commandResult_t CMD_PowerSave_WFI(const void* context, const char* cmd, c
 
 static commandResult_t CMD_Disconnect(const void *context, const char *cmd, const char *args, int cmdFlags)
 {
+#if PLATFORM_RDA5981_ALT
+	return HAL_RDA5981_RequestDisconnect() ? CMD_RES_OK : CMD_RES_ERROR;
+#else
 	HAL_DisconnectFromWifi();
 	return CMD_RES_OK;
+#endif
 }
 
 #if MQTT_USE_TLS
