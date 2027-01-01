@@ -1580,7 +1580,7 @@ OBK_Publish_Result MQTT_ChannelPublish(int channel, int flags)
 {
 	char channelNameStr[8];
 #if PLATFORM_RDA5981_ALT
-	char valueStr[48]; // sign, 39 digits, decimal point, six places and NUL
+	char valueStr[20]; // signed 32-bit integer and six decimal places
 #else
 	char valueStr[16];
 #endif
@@ -1592,16 +1592,18 @@ OBK_Publish_Result MQTT_ChannelPublish(int channel, int flags)
 
 	if (CFG_HasFlag(OBK_FLAG_PUBLISH_MULTIPLIED_VALUES)) {
 #if PLATFORM_RDA5981_ALT
-		// Avoid rounding 456 / 10 to 45.599998 before printf sees it.
-		double dVal = (double)CHANNEL_Get(channel) / ChannelType_GetDivider(CHANNEL_GetType(channel));
+		// All OBK dividers divide 10^6 exactly. Avoid a per-task decimal
+		// cache allocation when publishing an integer sensor reading.
+		int raw = CHANNEL_Get(channel);
+		unsigned magnitude = raw < 0 ? 0U - (unsigned)raw : (unsigned)raw;
+		unsigned div = ChannelType_GetDivider(CHANNEL_GetType(channel));
+		snprintf(valueStr, sizeof(valueStr), "%s%u.%06u", raw < 0 ? "-" : "",
+			magnitude / div, (magnitude % div) * (1000000U / div));
+		addLogAdv(LOG_INFO, LOG_FEATURE_MQTT, "Channel has changed! Publishing %s to channel %i", valueStr, channel);
 #else
 		float dVal = CHANNEL_GetFinalValue(channel);
-#endif
 		// Float value
 		addLogAdv(LOG_INFO, LOG_FEATURE_MQTT, "Channel has changed! Publishing %f to channel %i", dVal, channel);
-#if PLATFORM_RDA5981_ALT
-		snprintf(valueStr, sizeof(valueStr), "%f", dVal);
-#else
 		sprintf(valueStr, "%f", dVal);
 #endif
 	}
