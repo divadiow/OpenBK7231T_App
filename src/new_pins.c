@@ -1110,7 +1110,7 @@ void PIN_SetPinRoleForPinIndex(int index, int role) {
 		case IOR_Counter_r:
 			HAL_DetachInterrupt(index);
 #if PLATFORM_RDA5981_ALT
-			g_counterDeltas[index] = 0;
+			RDA_DrainCounter(index, -1);
 #endif
 			break;
 		case IOR_BridgeForward:
