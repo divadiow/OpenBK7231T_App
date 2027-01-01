@@ -1166,6 +1166,14 @@ static int http_rest_get_bt_scan(http_request_t* request) {
 #endif
 
 #if PLATFORM_RDA5981_ALT
+static int rda_pin_value_end(jsmntok_t *t, int i, int count)
+{
+	int end = t[i].end;
+	while (i + 1 < count && t[i + 1].start < end)
+		i++;
+	return i;
+}
+
 // The web app can send numbers or decimal strings. Check the whole request
 // before touching pins, regardless of the order of roles and channels.
 static int rda_validate_pins(char *json, jsmntok_t *t, int count)
@@ -1174,14 +1182,18 @@ static int rda_validate_pins(char *json, jsmntok_t *t, int count)
 	memcpy(roles, g_cfg.pins.roles, sizeof(roles));
 	bool seenRoles = false, seenChannels = false;
 	for (int i = 1; i < count; i++) {
+		if (t[i].type != JSMN_STRING || t[i].end - t[i].start >= MAX_JSON_VALUE_LENGTH ||
+			t[i].start >= t[0].end)
+			return 0;
 		bool isRole = jsoneq(json, &t[i], "roles") == 0;
 		bool isChannel = jsoneq(json, &t[i], "channels") == 0;
 		if (++i == count)
 			return 0;
 		if (!isRole && !isChannel) {
-			int end = t[i].end;
-			while (i + 1 < count && t[i + 1].start < end)
-				i++;
+			if ((jsoneq(json, &t[i - 1], "deviceFlag") == 0 && t[i].type != JSMN_PRIMITIVE) ||
+				(jsoneq(json, &t[i - 1], "deviceCommand") == 0 && t[i].type != JSMN_STRING))
+				return 0;
+			i = rda_pin_value_end(t, i, count);
 			continue;
 		}
 		if (t[i].type != JSMN_ARRAY || t[i].size > PLATFORM_GPIO_MAX ||
@@ -1323,6 +1335,10 @@ static int http_rest_post_pins(http_request_t* request) {
 		else {
 			ADDLOG_ERROR(LOG_FEATURE_API, "Unexpected key: %.*s", t[i].end - t[i].start,
 				json_str + t[i].start);
+#if PLATFORM_RDA5981_ALT
+			// Treat extensions as opaque in both validation and application.
+			i = rda_pin_value_end(t, i + 1, r);
+#endif
 		}
 	}
 	if (iChanged) {
