@@ -275,14 +275,19 @@ int http_rest_post_flash(http_request_t* request, int startaddr, int maxaddr)
 		towrite = request->contentLength;
 	}
 
-	if (writelen < 0 || towrite <= 0 || startaddr < 0 || startaddr > maxaddr
+	if (writelen < 0 || writelen > towrite || towrite <= 0 || startaddr < 0 || startaddr > maxaddr
 		|| towrite > maxaddr - startaddr)
 	{
 		ADDLOG_DEBUG(LOG_FEATURE_OTA, "ABORTED: %d bytes to write", towrite);
 		return http_rest_error(request, -20, "invalid length, or end beyond maxaddr");
 	}
 
-	init_ota(startaddr);
+	if (!init_ota(startaddr))
+		return http_rest_error(request, 500, "flash upload unavailable");
+	if (!sector) {
+		close_ota();
+		return http_rest_error(request, 500, "no flash buffer");
+	}
 
 	do
 	{
@@ -294,13 +299,17 @@ int http_rest_post_flash(http_request_t* request, int startaddr, int maxaddr)
 		if (towrite > 0)
 		{
 			writebuf = request->received;
-			writelen = recv(request->fd, writebuf, request->receivedLenmax, 0);
-			if (writelen < 0)
+			int count = towrite < request->receivedLenmax ? towrite : request->receivedLenmax;
+			writelen = recv(request->fd, writebuf, count, 0);
+			if (writelen <= 0)
 			{
-				ADDLOG_DEBUG(LOG_FEATURE_OTA, "recv returned %d - end of data - remaining %d", writelen, towrite);
+				// Never flush an incomplete sector or report a partial OTA as complete.
+				sectorlen = 0;
+				close_ota();
+				return http_rest_error(request, 400, "incomplete flash upload");
 			}
 		}
-	} while ((towrite > 0) && (writelen >= 0));
+	} while (towrite > 0);
 	close_ota();
 	ADDLOG_DEBUG(LOG_FEATURE_OTA, "%d total bytes written", total);
 	http_setup(request, httpMimeTypeJson);
