@@ -1,75 +1,50 @@
-name: Berry backwards compatibility
+name: BK7231T Berry flags
 on: push
 permissions:
   contents: read
 jobs:
-  scripts:
+  flags:
     runs-on: ubuntu-22.04
+    strategy:
+      fail-fast: false
+      matrix:
+        off: [main, new, D]
     steps:
       - uses: actions/checkout@v5
         with:
-          ref: 719ee63c0317396044d8476f054cc5e3e7948c4a
+          ref: bb8bd5eb01fbb12830e2c758d19c3ec1599ce5c2
       - run: |
-          git submodule update --init libraries/berry
-          git -C libraries/berry worktree add /tmp/old b9ce913d9d43bb296d9604bc0cb4f2f68a6b703f
-          cp -r libraries/berry /tmp/new
-          for p in old new; do
-            cd /tmp/$p
-            make -j3 >/tmp/build
-            grep 'define BYTECODE_VERSION' src/be_bytecode.c
-          done
-          cd /tmp/old
-          for b in old new; do
-            n=0
-            for f in tests/*.be; do
-              if timeout 12 /tmp/$b/berry "$f" >/tmp/res 2>&1; then n=$((n+1)); else echo "FAILED $b $f"; tail -6 /tmp/res; fi
-            done
-            echo "PASSED old suite on $b $n"
-          done
-      - name: Cross-version VM
-        run: |
-          sudo apt-get -o Acquire::Retries=1 update -qq
-          sudo apt-get install -y gcc-multilib
+          if [ "${{ matrix.off }}" != main ]; then
+            git update-index --cacheinfo 160000,9f6fbc97da31881e12391b1c2812bd0b33500c12,libraries/berry
+            sed -i '/^#define BE_STACK_TOTAL_MAX/i #define BE_MAX_PARSER_DEPTH 25' include/berry_conf.h
+          fi
           python3 - <<'PY'
           from pathlib import Path
-          import re
-          for i,t in enumerate(re.findall(r'```berry\s+(.*?)```',Path("docs/berry.md").read_text(),re.S)):
-              Path('/tmp/doc%d.be'%i).write_text(t)
+          p=Path("include/berry_conf.h")
+          t=p.read_text()
+          for k,n in zip("DSRVPWL","DEBUG DEBUG_SOURCE_FILE DEBUG_RUNTIME_INFO DEBUG_VAR_INFO USE_PERF_COUNTERS USE_BYTECODE_SAVER USE_BYTECODE_LOADER".split()):
+              if k in "${{ matrix.off }}":
+                  old="#define BE_"+n+" 1"
+                  assert old in t
+                  t=t.replace(old,old[:-1]+"0")
+          p.write_text(t)
           PY
-          cat >/tmp/cross.c <<'EOF'
-          #include "berry.h"
-          #include <stdio.h>
-          #include <string.h>
-          int main(int argc,char **argv){
-             bvm *v=be_vm_new();
-             int rc=be_loadstring(v,"def getChannel(x) return 0 end def setChannel(x,y) end def scriptDelayMs(x,y) end def addChangeHandler(*args) end def cancel(x) end");
-             if(!rc)rc=be_pcall(v,0);
-             be_pop(v,be_top(v));
-             if(!rc)rc=be_loadfile(v,argv[1]);
-             if(!rc && argc==3)rc=be_savecode(v,argv[2]);
-             if(!rc && argc!=3)rc=be_pcall(v,0);
-             printf("VM %s rc=%d %s\n",argv[1],rc,rc?be_tostring(v,-1):"ok");
-             be_vm_delete(v);
-             return rc;
-          }
-          EOF
-          echo 'def outer(x) return def(y) return x+y end end assert(outer(42)(7)==49)' >/tmp/sample1.be
-          echo 'import json var a=json.load("[3,5,7]") var n=0 for i:a n+=i end assert(n==15)' >/tmp/sample2.be
-          echo 'class A var x def init(v) self.x=v end end assert(A(35).x==35)' >/tmp/sample3.be
-          echo 'assert(bytes("010203").get(0,2)==513)' >/tmp/sample4.be
-          echo 'def f(x) return x+1 end assert(f (3)==4)' >/tmp/sample5.be
-          for b in old new debugoff; do
-            echo "TARGET $b"
-            d=$b
-            if [ "$b" = debugoff ]; then d=new; fi
-            cp include/berry_conf.h /tmp/$d/default/
-            cd /tmp/$d
-            if [ "$b" = debugoff ]; then sed -i 's/^#define BE_DEBUG 1/#define BE_DEBUG 0/' default/berry_conf.h; fi
-            tools/coc/coc -o generate src -c default/berry_conf.h
-            gcc -m32 -Os -Isrc -Idefault src/*.c default/be_port.c default/be_modtab.c /tmp/cross.c -lm -o /tmp/$b-vm
-            for f in /tmp/doc*.be /tmp/sample*.be; do
-              /tmp/$b-vm "$f" "$f.$b.bin" || echo "compile failed $f"
-            done
-            for f in /tmp/sample*.old.bin; do /tmp/$b-vm "$f" || echo "load failed $f"; done
-            cd "$GITHUB_WORKSPACE"
-          done
+          git diff --stat
+          make berry
+          git submodule status libraries/berry
+      - name: Firmware
+        run: |
+          make APP_VERSION=1.18.331_berry APP_NAME=OpenBK7231T VARIANT=berry OpenBK7231T >/tmp/fw 2>&1 || { grep -iE 'error:|undefined reference|fatal' /tmp/fw | cut -c1-220 | head -15 || true; tail -5 /tmp/fw; exit 1; }
+          cd output/1.18.331_berry
+          stat -c 'FILE %s %n' OpenBK7231T_1.18.331_berry.{rbl,bin}
+          size *.axf
+      - name: Simulator
+        if: always()
+        run: |
+          ASAN=1 make -f custom.mk -j3 >/tmp/build 2>&1 || { grep -iE 'error:|undefined reference' /tmp/build | cut -c1-220 | head -12 || true; exit 1; }
+          export LSAN_OPTIONS=suppressions=platforms/linux/asan.suppressions
+          ./build/win_main -runUnitTests 2 >/tmp/test 2>&1 || { tail -15 /tmp/test; exit 1; }
+          echo SIMPASS
+          UBSAN=1 make -B -f custom.mk -j3 >/tmp/u 2>&1
+          UBSAN_OPTIONS=halt_on_error=1 ./build/win_main -runUnitTests 2 >/tmp/ut 2>&1 || { tail -12 /tmp/ut; exit 1; }
+          echo UBSANPASS
