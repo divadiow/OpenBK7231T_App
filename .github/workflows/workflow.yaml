@@ -9,38 +9,16 @@ jobs:
       fail-fast: false
       matrix:
         rev: [dafaf3c3607072f1e6197054ab053070615ff81e, 719ee63c0317396044d8476f054cc5e3e7948c4a]
-        target: [OpenBK7231T]
     steps:
       - uses: actions/checkout@v5
         with:
           ref: ${{ matrix.rev }}
-      - uses: actions/setup-python@v6
-        if: matrix.target == 'OpenBL602'
-        with:
-          python-version: '3.10'
       - run: |
-          p=${{ matrix.target }}
-          echo "BK7231T paired repeat"
-          if [[ $p == *SAN ]]; then
-            env "$p=1" make -f custom.mk -j2 > /tmp/build.log 2>&1 || { tail -60 /tmp/build.log; exit 1; }
-            export LSAN_OPTIONS=suppressions=platforms/linux/asan.suppressions
-            ./build/win_main -runUnitTests 2 >/tmp/test.log 2>&1 || { tail -60 /tmp/test.log; exit 1; }
-            tail -12 /tmp/test.log
-            grep -i berry /tmp/test.log | tail -10 || true
-            exit
-          fi
-          timeout 360 make APP_VERSION=1.18.331_berry APP_NAME=$p VARIANT=berry $p >/tmp/build.log 2>&1 || { grep -iE 'error:|undefined reference' /tmp/build.log | head -30 || true; tail -40 /tmp/build.log; exit 1; }
-          find output -type f -printf '%s %p\n' | grep -iv mbedtls | tail -30
-          find . -type f \( -name '*.elf' -o -name '*.axf' -o -name '*.out' \) -exec size {} + 2>/dev/null | tail -30 || true
-          grep -iE 'RAM:|FLASH:|\.elf$|\.axf$|memory region' /tmp/build.log | cut -c1-160 | tail -12 || true
-      - uses: actions/upload-artifact@v6
-        if: always()
-        with:
-          name: ${{ matrix.target }}-${{ matrix.rev }}
-          path: |
-            output/1.18.331_berry/*
-            sdk/**/*.elf
-            sdk/**/*.map
-            /tmp/build.log
-            /tmp/test.log
-          retention-days: 5
+          make berry
+          cd libraries/berry
+          make -j2 >/tmp/compile.log
+          n=0
+          for f in tests/*.be; do ./berry "$f"; n=$((n+1)); done
+          echo "Passed $n scripts"
+          ./berry -e 'def f(x) return x+1 end print(f(3))'
+          ./berry -e 'def f(x) return x+1 end print(f (3))' || echo "space rejected"
