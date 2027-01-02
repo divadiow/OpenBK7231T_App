@@ -8,7 +8,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        rev: [dafaf3c3607072f1e6197054ab053070615ff81e, 8ce24c46e4127b3329c8208139b2e8cd5b43fee7]
+        rev: [719ee63c0317396044d8476f054cc5e3e7948c4a]
         target: [OpenBK7231N, OpenBK7231T, OpenBK7238, OpenBL602, ASAN, UBSAN]
     steps:
       - uses: actions/checkout@v5
@@ -23,7 +23,7 @@ jobs:
           make berry
           git submodule status libraries/berry
           if [[ $p == *SAN ]]; then
-            env "$p=1" make -f custom.mk -j2 > /tmp/build.log 2>&1 || { tail -60 /tmp/build.log; exit 1; }
+            env "$p=1" make -f custom.mk -j2 > /tmp/build.log 2>&1 || { tail -60 /tmp/build.log | cut -c1-180; exit 1; }
             export LSAN_OPTIONS=suppressions=platforms/linux/asan.suppressions
             ./build/win_main -runUnitTests 2 >/tmp/test.log 2>&1 || { tail -60 /tmp/test.log; exit 1; }
             tail -12 /tmp/test.log
