@@ -91,6 +91,9 @@
  **/
 #define BE_VM_OBSERVABILITY_SAMPLING 20
 
+/* Limit parser recursion to the upstream default. */
+#define BE_MAX_PARSER_DEPTH 25
+
 /* Macro: BE_STACK_TOTAL_MAX
  * Set the maximum total stack size.
  * Default: 20000
