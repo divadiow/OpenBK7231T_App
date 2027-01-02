@@ -1,110 +1,75 @@
-name: BK7231T Berry flags
+name: Berry backwards compatibility
 on: push
 permissions:
   contents: read
 jobs:
-  flags:
+  scripts:
     runs-on: ubuntu-22.04
-    strategy:
-      fail-fast: false
-      matrix:
-        off: [D, WL]
     steps:
       - uses: actions/checkout@v5
         with:
           ref: 719ee63c0317396044d8476f054cc5e3e7948c4a
       - run: |
-          python3 - <<'PY'
-          from pathlib import Path
-          p=Path("include/berry_conf.h")
-          t=p.read_text()
-          for k,n in zip("DSRVPWL","DEBUG DEBUG_SOURCE_FILE DEBUG_RUNTIME_INFO DEBUG_VAR_INFO USE_PERF_COUNTERS USE_BYTECODE_SAVER USE_BYTECODE_LOADER".split()):
-              if k in "${{ matrix.off }}":
-                  old="#define BE_"+n+" 1"
-                  assert old in t
-                  t=t.replace(old,old[:-1]+"0")
-          p.write_text(t)
-          PY
-          git diff --stat
-          make berry
-          python3 - <<'PY'
-          from pathlib import Path
-          p=Path("libraries/berry/src/be_filelib.c")
-          s=p.read_text()
-          a=s.index("static int i_savecode(")
-          b=s.index("#if !BE_USE_PRECOMPILED_OBJECT",a)
-          if "W" in "${{ matrix.off }}": p.write_text(s[:a]+"#if BE_USE_BYTECODE_SAVER\n"+s[a:b]+"#endif\n"+s[b:])
-          PY
-      - name: Firmware
+          git submodule update --init libraries/berry
+          git -C libraries/berry worktree add /tmp/old b9ce913d9d43bb296d9604bc0cb4f2f68a6b703f
+          cp -r libraries/berry /tmp/new
+          for p in old new; do
+            cd /tmp/$p
+            make -j3 >/tmp/build
+            grep 'define BYTECODE_VERSION' src/be_bytecode.c
+          done
+          cd /tmp/old
+          for b in old new; do
+            n=0
+            for f in tests/*.be; do
+              if timeout 12 /tmp/$b/berry "$f" >/tmp/res 2>&1; then n=$((n+1)); else echo "FAILED $b $f"; tail -6 /tmp/res; fi
+            done
+            echo "PASSED old suite on $b $n"
+          done
+      - name: Cross-version VM
         run: |
-          make APP_VERSION=1.18.331_berry APP_NAME=OpenBK7231T VARIANT=berry OpenBK7231T >/tmp/fw 2>&1 || { grep -iE 'error:|undefined reference|fatal' /tmp/fw | cut -c1-220 | head -15 || true; tail -5 /tmp/fw; exit 1; }
-          cd output/1.18.331_berry
-          stat -c 'FILE %s %n' OpenBK7231T_1.18.331_berry.{rbl,bin}
-          size *.axf
-      - name: Simulator
-        if: always()
-        run: |
-          ASAN=1 make -f custom.mk -j3 >/tmp/build 2>&1 || { grep -iE 'error:|undefined reference' /tmp/build | cut -c1-220 | head -12 || true; exit 1; }
-          export LSAN_OPTIONS=suppressions=platforms/linux/asan.suppressions
-          ./build/win_main -runUnitTests 2 >/tmp/test 2>&1 || { tail -15 /tmp/test; exit 1; }
-          echo SIMPASS
-      - name: Heap
-        if: always()
-        run: |
-          sudo apt-get -o Acquire::Retries=1 -o Acquire::https::Timeout=15 update -qq
+          sudo apt-get -o Acquire::Retries=1 update -qq
           sudo apt-get install -y gcc-multilib
-          cat >/tmp/m.c <<'EOF'
-          #include <stdio.h>
-          #include <stdlib.h>
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
+          for i,t in enumerate(re.findall(r'```berry\s+(.*?)```',Path("docs/berry.md").read_text(),re.S)):
+              Path('/tmp/doc%d.be'%i).write_text(t)
+          PY
+          cat >/tmp/cross.c <<'EOF'
           #include "berry.h"
-          #include "be_gc.h"
-          static size_t live, peak;
-          void *__real_realloc(void*,size_t);
-          void __real_free(void*);
-          void *__wrap_realloc(void *p,size_t n){
-              size_t *h=p?(size_t*)p-4:NULL;
-              if(h) live-=*h;
-              if(!n){__real_free(h);return NULL;}
-              h=__real_realloc(h,n+16); if(!h)abort();
-              *h=n; live+=n; if(live>peak)peak=live;
-              return h+4;
-          }
-          void *__wrap_malloc(size_t n){return __wrap_realloc(NULL,n);}
-          void __wrap_free(void *p){__wrap_realloc(p,0);}
-          void *__wrap_calloc(size_t n,size_t s){void *p=__wrap_malloc(n*s);return __builtin_memset(p,0,n*s);}
-          const char prelude[] =
-          	"_suspended_closures = {}\n"
-          	"_suspended_closures_idx = 0\n"
-          	"\n"
-          	"def suspend_closure(closure)\n"
-          	"  _suspended_closures_idx += 1\n"
-          	"  _suspended_closures[_suspended_closures_idx] = closure\n"
-          	"  return _suspended_closures_idx\n"
-          	"end\n"
-          	"\n"
-          	"def run_closure(idx, *args)\n"
-          	"  closure = _suspended_closures[idx]\n"
-          	"  call(closure, args)\n"
-          	"end\n"
-          	"\n"
-          	"def remove_closure(idx)\n"
-          	"  _suspended_closures.remove(idx)\n"
-          	"end\n";
-          
-          
-          void report(char *s){printf("MEM %s live=%zu peak=%zu\n",s,live,peak);}
-          void run(bvm *v,const char *s){
-           if(be_loadstring(v,s)||be_pcall(v,0)){printf("FAIL %s\n",be_tostring(v,-1));exit(1);}
-           be_pop(v,be_top(v));
-          }
-          int main(){
-           bvm *v=be_vm_new(); report("init");
-           run(v,prelude); report("prelude");
-           run(v,"import json\nimport string\nvar count=0\ndef cb(x) count+=x end\nvar id=suspend_closure(cb)\nfor i:1..100 run_closure(id,1) end\nassert(count==100)\nremove_closure(id)\nvar data=json.load('[1,2,3]')\nassert(data[1]==2)\nassert(string.format('%03d',7)=='007')\nassert(bytes('010203').get(0,2)==513)");
-           report("script");be_gc_collect(v);report("gc");be_vm_delete(v);report("deleted");return live!=0;
+          #include <stdio.h>
+          #include <string.h>
+          int main(int argc,char **argv){
+             bvm *v=be_vm_new();
+             int rc=be_loadstring(v,"def getChannel(x) return 0 end def setChannel(x,y) end def scriptDelayMs(x,y) end def addChangeHandler(*args) end def cancel(x) end");
+             if(!rc)rc=be_pcall(v,0);
+             be_pop(v,be_top(v));
+             if(!rc)rc=be_loadfile(v,argv[1]);
+             if(!rc && argc==3)rc=be_savecode(v,argv[2]);
+             if(!rc && argc!=3)rc=be_pcall(v,0);
+             printf("VM %s rc=%d %s\n",argv[1],rc,rc?be_tostring(v,-1):"ok");
+             be_vm_delete(v);
+             return rc;
           }
           EOF
-          cd libraries/berry
-          cp ../../include/berry_conf.h default/
-          gcc -m32 -Os -Isrc -Idefault src/*.c default/be_port.c default/be_modtab.c /tmp/m.c -lm -Wl,--wrap=malloc,--wrap=free,--wrap=realloc,--wrap=calloc -o /tmp/probe
-          /tmp/probe
+          echo 'def outer(x) return def(y) return x+y end end assert(outer(42)(7)==49)' >/tmp/sample1.be
+          echo 'import json var a=json.load("[3,5,7]") var n=0 for i:a n+=i end assert(n==15)' >/tmp/sample2.be
+          echo 'class A var x def init(v) self.x=v end end assert(A(35).x==35)' >/tmp/sample3.be
+          echo 'assert(bytes("010203").get(0,2)==513)' >/tmp/sample4.be
+          echo 'def f(x) return x+1 end assert(f (3)==4)' >/tmp/sample5.be
+          for b in old new debugoff; do
+            echo "TARGET $b"
+            d=$b
+            if [ "$b" = debugoff ]; then d=new; fi
+            cp include/berry_conf.h /tmp/$d/default/
+            cd /tmp/$d
+            if [ "$b" = debugoff ]; then sed -i 's/^#define BE_DEBUG 1/#define BE_DEBUG 0/' default/berry_conf.h; fi
+            tools/coc/coc -o generate src -c default/berry_conf.h
+            gcc -m32 -Os -Isrc -Idefault src/*.c default/be_port.c default/be_modtab.c /tmp/cross.c -lm -o /tmp/$b-vm
+            for f in /tmp/doc*.be /tmp/sample*.be; do
+              /tmp/$b-vm "$f" "$f.$b.bin" || echo "compile failed $f"
+            done
+            for f in /tmp/sample*.old.bin; do /tmp/$b-vm "$f" || echo "load failed $f"; done
+            cd "$GITHUB_WORKSPACE"
+          done
