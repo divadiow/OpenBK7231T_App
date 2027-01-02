@@ -1,525 +1,120 @@
-name: Build App
+name: RTL8196C candidate – no cache vs 1.18.331
 on:
   push:
-    branches:
-      - '**'
-  pull_request:
-    branches: 
-      - '**'
-
-env:
-  GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-  APP_NAME: ${{ github.event.repository.name }}
+    branches: [rtl8196c-candidate-nocache]
+permissions:
+  contents: read
 
 jobs:
-  refs:
-    name: Prepare CI Environment
+  compare:
+    if: github.repository == 'divadiow/OpenBK7231T_App'
+    name: RTL8196C / ${{ matrix.source }}
     runs-on: ubuntu-22.04
-    outputs:
-      sha_short: ${{ steps.refs.outputs.sha_short }}
-      short_ref: ${{ steps.refs.outputs.short_ref }}
-      version: ${{ steps.refs.outputs.version }}
-      new_release: ${{ steps.refs.outputs.new_release }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        source: [release-1.18.331, main-dafaf3c]
+    env:
+      SOURCE_DATE_EPOCH: '1798105707'
+      TZ: UTC
+      CCACHE_DISABLE: '1'
+      PYTHONDONTWRITEBYTECODE: '1'
+      SOURCE_VARIANT: ${{ matrix.source }}
     steps:
-      - name: Source checkout
-        uses: actions/checkout@v5
-      - name: Semantic Release
-        id: semantic
-        if: github.ref == 'refs/heads/main' || github.ref_name == 'alpha'
-        uses: cycjimmy/semantic-release-action@v5
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
-          dry_run: true
-          semantic_version: 21
-          extra_plugins: |
-            @semantic-release/changelog
-            @semantic-release/git
-            conventional-changelog-conventionalcommits@7
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-      - name: Set outputs
-        id: refs
+          fetch-depth: 12
+          persist-credentials: false
+      - name: Check inputs and start without compiler or build caches
         run: |
-          export BRANCH=${GITHUB_REF#refs/*/}
-          echo "branch: ${BRANCH}"
-          export BRANCHTRANSLATED=$(echo ${BRANCH} | tr '/' '_')
-          echo "short_ref: ${BRANCHTRANSLATED}"
-          export VERSION=""
-          if ${{ steps.semantic.outputs.new_release_published == 'true' }}; then
-            export VERSION=${{ steps.semantic.outputs.new_release_version }}
+          set -eu
+          if [ "$SOURCE_VARIANT" = release-1.18.331 ]; then
+            git checkout --detach e7b73ac431b2c6714f16e31032f09c45ed997d56
+            git checkout "$GITHUB_SHA" -- Makefile
+            test "$(git diff --name-only HEAD)" = Makefile
           else
-            export VERSION=${BRANCHTRANSLATED}_$(git rev-parse --short=12 HEAD)
+            test "$(git rev-parse HEAD~2)" = dafaf3c3607072f1e6197054ab053070615ff81e
           fi
-          echo "new_release=${{ steps.semantic.outputs.new_release_published }}" >> $GITHUB_OUTPUT
-          echo "short_ref=${BRANCHTRANSLATED}" >> $GITHUB_OUTPUT
-          echo "sha_short=SHA-$(git rev-parse --short=12 HEAD)" >> $GITHUB_OUTPUT
-          echo "version=${VERSION}" >> $GITHUB_OUTPUT
-
-  build2:
-    name: Build Simulator
-    needs: refs
-    runs-on: windows-2022
-
-    steps:
-    - name: Checkout repository
-      uses: actions/checkout@v5
-
-    - name: Checkout berry submodule
-      run: |
-        git submodule update --init --recursive libraries/berry
-
-    - name: Setup MSBuild
-      uses: microsoft/setup-msbuild@v3
-
-    - name: Checkout simulator repository
-      run: |
-        git clone https://github.com/openshwprojects/obkSimulator
-        mkdir -p ./libs_for_simulator
-        cp -r ./obkSimulator/simulator/libs_for_simulator/* ./libs_for_simulator
-
-    - name: Build project
-      run: msbuild openBeken_win32_mvsc2017.vcxproj /p:Configuration=Release /p:PlatformToolset=v143
-    - name: Flatten build assets
-      run: |
-        mkdir -p flat
-        cp ./Release/openBeken_win32.exe flat/
-        cp ./obkSimulator/simulator/*.dll flat/
-        cp ./run_*.bat flat/
-        mkdir -p flat/examples
-        cp -r ./obkSimulator/examples/* flat/examples/
-    - name: Run unit tests
-      run: |
-        ./flat/openBeken_win32.exe -runUnitTests 2
-    - name: Compress build assets
-      run: |
-        Compress-Archive -Path flat/* -DestinationPath obkSimulator_win32_${{ needs.refs.outputs.version }}.zip
-    - name: Copy build assets
-      run: |
-        mkdir -Force output/${{ needs.refs.outputs.version }}
-        cp obkSimulator_win32_${{ needs.refs.outputs.version }}.zip output/${{ needs.refs.outputs.version }}/obkSimulator_${{ needs.refs.outputs.version }}.zip
-    - name: Upload build assets
-      uses: actions/upload-artifact@v6
-      with:
-        name: ${{ env.APP_NAME }}_${{ needs.refs.outputs.version }}_sim
-        path: output/${{ needs.refs.outputs.version }}/obkSimulator_${{ needs.refs.outputs.version }}.zip
-
-  build_asan:
-    name: Build Linux Simulator and Run Tests With Address Sanitizer
-    needs: refs
-    runs-on: ubuntu-22.04
-
-    steps:
-    - name: Checkout repository
-      uses: actions/checkout@v5
-
-    - name: Checkout berry submodule
-      run: |
-        git submodule update --init --recursive libraries/berry
-        mkdir -p libraries/berry/generate
-        ./libraries/berry/tools/coc/coc -o libraries/berry/generate libraries/berry/src src/berry/modules -c include/berry_conf.h
-
-    - name: Build project
-      run: ASAN=1 make -f custom.mk
-    - name: Run unit tests
-      run: |
-        export LSAN_OPTIONS=suppressions=platforms/linux/asan.suppressions
-        ./build/win_main -runUnitTests 2
-
-  build_ubsan:
-    name: Build Linux Simulator and Run Tests With Undefined Behavior Sanitizer
-    needs: refs
-    runs-on: ubuntu-22.04
-
-    steps:
-    - name: Checkout repository
-      uses: actions/checkout@v5
-
-    - name: Checkout berry submodule
-      run: |
-        git submodule update --init --recursive libraries/berry
-        mkdir -p libraries/berry/generate
-        ./libraries/berry/tools/coc/coc -o libraries/berry/generate libraries/berry/src src/berry/modules -c include/berry_conf.h
-
-    - name: Build project
-      run: UBSAN=1 make -f custom.mk
-    - name: Run unit tests
-      run: |
-        export UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1:suppressions=platforms/linux/ubsan.suppressions
-        ./build/win_main -runUnitTests 2
-
-  build:
-    name: Build
-    needs: refs
-    runs-on: ubuntu-22.04
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          # default for all platforms
-          - platform: OpenBK7231T
-            variant: default
-          - platform: OpenBK7231N
-            variant: default
-          - platform: OpenXR809
-            variant: default
-            gcc: 8-2019-q3
-          - platform: OpenXR806
-            variant: default
-            gcc: 8-2019-q3
-          - platform: OpenXR806_DCDC
-            variant: default
-            gcc: 8-2019-q3
-          - platform: OpenXR872
-            variant: default
-            gcc: 8-2019-q3
-          - platform: OpenBL602
-            variant: default
-          - platform: OpenW800
-            variant: default
-          - platform: OpenW600
-            variant: default
-          - platform: OpenTXW81X
-            variant: default
-          - platform: OpenLN882H
-            variant: default
-            gcc: 10.3-2021.10
-          - platform: OpenTR6260
-            variant: default
-          - platform: OpenRTL8710A
-            variant: default
-            gcc: 8-2019-q3
-          - platform: OpenRTL8710B
-            variant: default
-            gcc: 8-2019-q3
-          - platform: OpenRTL87X0C
-            variant: default
-          - platform: OpenRTL8720D
-            variant: default
-            gcc: 10.3-2021.10
-          - platform: OpenECR6600
-            variant: default
-          - platform: OpenRDA5981
-            variant: default
-            gcc: 6-2017-q2
-          - platform: OpenRTL8721DA
-            variant: default
-          - platform: OpenRTL8720E
-            variant: default
-          - platform: OpenLN8825
-            variant: default
-            gcc: 10.3-2021.10
-          #- platform: OpenBL616
-          #  variant: default
-          #- platform: OpenBL602_ALT
-          #  variant: default
-          - platform: OpenGD32VW553
-            variant: default
-          - platform: OpenBK7236
-            variant: default
-            gcc: 10.3-2021.10
-          - platform: OpenBK7239N
-            variant: default
-            gcc: 10.3-2021.10
-          - platform: OpenRTL8196C
-            variant: default
-          - platform: OpenMT7687
-            variant: default
-            gcc: 10.3-2021.10
-
-          # extras for BK7231T
-          - platform: OpenBK7231T
-            variant: berry
-          - platform: OpenBK7231T
-            variant: tuyaMCU
-          - platform: OpenBK7231T
-            variant: powerMetering
-          - platform: OpenBK7231T
-            variant: irRemoteESP
-          - platform: OpenBK7231T
-            variant: sensors
-
-          # extras for BK7231N
-          - platform: OpenBK7231N
-            variant: berry
-          - platform: OpenBK7231N
-            variant: tuyaMCU
-          - platform: OpenBK7231N
-            variant: powerMetering
-          - platform: OpenBK7231N
-            variant: irRemoteESP
-          - platform: OpenBK7231N
-            variant: sensors
-          - platform: OpenBK7231N
-            variant: hlw8112
-          - platform: OpenBK7231N
-            variant: battery
-            
-          - platform: OpenBL602
-            variant: berry
-
-          # ALT firmware
-          - platform: OpenBK7231N_ALT
-            variant: default
-          - platform: OpenBK7231T_ALT
-            variant: default
-          - platform: OpenBK7231U
-            variant: default
-          - platform: OpenBK7238
-            variant: default
-          - platform: OpenBK7252
-            variant: default
-          - platform: OpenBK7252N
-            variant: default
-          # extras for BK7238
-          - platform: OpenBK7238
-            variant: berry
-          - platform: OpenBK7238
-            variant: irRemoteESP
-          - platform: OpenBK7238
-            variant: battery
-
-          # bt proxy
-          - platform: OpenBK7238
-            variant: btproxy
-          - platform: OpenBK7231N_ALT
-            variant: btproxy
-          - platform: OpenRTL87X0C
-            variant: btproxy
-          - platform: OpenLN882H
-            variant: btproxy
-            gcc: 10.3-2021.10
-    steps:
-      - name: Source checkout
-        uses: actions/checkout@v5
-
-      - uses: actions/setup-python@v6
-        if: ${{ matrix.platform == 'OpenBL602' || matrix.platform == 'OpenRTL8721DA' || matrix.platform == 'OpenRTL8720E' || matrix.platform == 'OpenRDA5981' }}
-        with:
-          python-version: '3.10'
-          architecture: 'x64'
-          cache: 'pip'
-
-      - name: Install dependencies
-        if: ${{ matrix.platform == 'OpenLN882H' || matrix.platform == 'OpenLN8825' || matrix.platform == 'OpenGD32VW553' }}
-        uses: awalsh128/cache-apt-pkgs-action@latest
-        with:
-          packages: cmake srecord
-          version: 1.0
-
-      - name: Install arm-none-eabi-gcc
-        if: ${{ matrix.gcc && matrix.gcc != 'apt' }}
-        uses: carlosperate/arm-none-eabi-gcc-action@v1
-        with:
-          release: ${{ matrix.gcc }}
-          path-env-var: ARM_NONE_EABI_GCC_PATH
-
-      - name: Cache MIPS toolchain archive
-        if: ${{ matrix.platform == 'OpenRTL8196C' }}
-        uses: actions/cache@v5
-        with:
-          path: sdk/mips-mti-elf/toolchain.tar.gz
-          key: rtl8196c-mips-linux-x86_64-de127816ab9a5e51
-
-      - name: Install arm-none-eabi-gcc
-        if: ${{ matrix.gcc == 'apt' }}
+          git rev-parse HEAD
+          git diff --exit-code "$GITHUB_SHA" -- Makefile
+          git ls-tree HEAD libraries/berry
+          test ! -e sdk/mips-mti-elf
+          test ! -e sdk/OpenRTL8196C/build
+          test ! -e sdk/OpenRTL8196C/toolchain
+          test ! -e libraries/berry/generate
+          test ! -e output/1.18.331
+          test -z "${MIPS_GCC_BIN:-}${MIPS_MTI_URL:-}${MIPS_MTI_SHA256:-}"
+          echo "Cold build: no restored compiler, SDK build directory or URL override."
+      - name: Fetch public candidate via patched Makefile and build RTL8196C only
+        shell: bash
         run: |
-          curl -sL https://raw.githubusercontent.com/ilikenwf/apt-fast/master/quick-install.sh | sudo bash
-          sudo apt-get update
-          sudo apt-fast install -y gcc-arm-none-eabi
-
-      - run: ls -la
-  
-      - name: Run make
-        run: make APP_VERSION=${{ needs.refs.outputs.version }}${{ matrix.variant != 'default' && '_' || '' }}${{ matrix.variant != 'default' && matrix.variant || '' }} APP_NAME=${{ matrix.platform }} VARIANT="${{ matrix.variant }}" ${{ matrix.platform }}
-
-      - name: Save build assets
-        uses: actions/upload-artifact@v6
-        with:
-          name: ${{ env.APP_NAME }}_${{ needs.refs.outputs.version }}_${{ matrix.platform }}${{ matrix.variant != 'default' && '_' || '' }}${{ matrix.variant != 'default' && matrix.variant || '' }}
-          path: |
-            output/${{ needs.refs.outputs.version }}${{ matrix.variant != 'default' && '_' || '' }}${{ matrix.variant != 'default' && matrix.variant || '' }}/${{ matrix.platform }}_UA_${{ needs.refs.outputs.version }}${{ matrix.variant != 'default' && '_' || '' }}${{ matrix.variant != 'default' && matrix.variant || '' }}.bin
-            output/${{ needs.refs.outputs.version }}${{ matrix.variant != 'default' && '_' || '' }}${{ matrix.variant != 'default' && matrix.variant || '' }}/${{ matrix.platform }}_Tuya_UA_${{ needs.refs.outputs.version }}${{ matrix.variant != 'default' && '_' || '' }}${{ matrix.variant != 'default' && matrix.variant || '' }}.bin
-            output/${{ needs.refs.outputs.version }}${{ matrix.variant != 'default' && '_' || '' }}${{ matrix.variant != 'default' && matrix.variant || '' }}/${{ matrix.platform }}_UG_${{ needs.refs.outputs.version }}${{ matrix.variant != 'default' && '_' || '' }}${{ matrix.variant != 'default' && matrix.variant || '' }}.bin
-            output/${{ needs.refs.outputs.version }}${{ matrix.variant != 'default' && '_' || '' }}${{ matrix.variant != 'default' && matrix.variant || '' }}/${{ matrix.platform }}_UG_${{ needs.refs.outputs.version }}${{ matrix.variant != 'default' && '_' || '' }}${{ matrix.variant != 'default' && matrix.variant || '' }}.img
-            output/${{ needs.refs.outputs.version }}${{ matrix.variant != 'default' && '_' || '' }}${{ matrix.variant != 'default' && matrix.variant || '' }}/${{ matrix.platform }}_QIO_${{ needs.refs.outputs.version }}${{ matrix.variant != 'default' && '_' || '' }}${{ matrix.variant != 'default' && matrix.variant || '' }}.bin
-            output/${{ needs.refs.outputs.version }}${{ matrix.variant != 'default' && '_' || '' }}${{ matrix.variant != 'default' && matrix.variant || '' }}/${{ matrix.platform }}_Tuya_QIO_${{ needs.refs.outputs.version }}${{ matrix.variant != 'default' && '_' || '' }}${{ matrix.variant != 'default' && matrix.variant || '' }}.bin
-            output/${{ needs.refs.outputs.version }}${{ matrix.variant != 'default' && '_' || '' }}${{ matrix.variant != 'default' && matrix.variant || '' }}/OpenBK7231M_QIO_${{ needs.refs.outputs.version }}.bin
-            output/${{ needs.refs.outputs.version }}${{ matrix.variant != 'default' && '_' || '' }}${{ matrix.variant != 'default' && matrix.variant || '' }}/OpenBK7231M_ALT_QIO_${{ needs.refs.outputs.version }}${{ matrix.variant != 'default' && '_' || '' }}${{ matrix.variant != 'default' && matrix.variant || '' }}.bin
-            output/${{ needs.refs.outputs.version }}${{ matrix.variant != 'default' && '_' || '' }}${{ matrix.variant != 'default' && matrix.variant || '' }}/${{ matrix.platform }}_${{ needs.refs.outputs.version }}${{ matrix.variant != 'default' && '_' || '' }}${{ matrix.variant != 'default' && matrix.variant || '' }}.rbl
-            output/${{ needs.refs.outputs.version }}${{ matrix.variant != 'default' && '_' || '' }}${{ matrix.variant != 'default' && matrix.variant || '' }}/${{ matrix.platform }}_${{ needs.refs.outputs.version }}${{ matrix.variant != 'default' && '_' || '' }}${{ matrix.variant != 'default' && matrix.variant || '' }}.img
-            output/${{ needs.refs.outputs.version }}${{ matrix.variant != 'default' && '_' || '' }}${{ matrix.variant != 'default' && matrix.variant || '' }}/${{ matrix.platform }}_${{ needs.refs.outputs.version }}${{ matrix.variant != 'default' && '_' || '' }}${{ matrix.variant != 'default' && matrix.variant || '' }}.bin
-            output/${{ needs.refs.outputs.version }}${{ matrix.variant != 'default' && '_' || '' }}${{ matrix.variant != 'default' && matrix.variant || '' }}/${{ matrix.platform }}_${{ needs.refs.outputs.version }}${{ matrix.variant != 'default' && '_' || '' }}${{ matrix.variant != 'default' && matrix.variant || '' }}.fls
-            output/${{ needs.refs.outputs.version }}${{ matrix.variant != 'default' && '_' || '' }}${{ matrix.variant != 'default' && matrix.variant || '' }}/${{ matrix.platform }}_${{ needs.refs.outputs.version }}${{ matrix.variant != 'default' && '_' || '' }}${{ matrix.variant != 'default' && matrix.variant || '' }}_ota.img
-            output/${{ needs.refs.outputs.version }}/OpenXR806_${{ needs.refs.outputs.version }}_DCDC.img
-            output/${{ needs.refs.outputs.version }}/OpenXR806_${{ needs.refs.outputs.version }}_DCDC_ota.img
-            output/${{ needs.refs.outputs.version }}${{ matrix.variant != 'default' && '_' || '' }}${{ matrix.variant != 'default' && matrix.variant || '' }}/${{ matrix.platform }}_${{ needs.refs.outputs.version }}${{ matrix.variant != 'default' && '_' || '' }}${{ matrix.variant != 'default' && matrix.variant || '' }}_gz.img
-            output/${{ needs.refs.outputs.version }}${{ matrix.variant != 'default' && '_' || '' }}${{ matrix.variant != 'default' && matrix.variant || '' }}/${{ matrix.platform }}_${{ needs.refs.outputs.version }}${{ matrix.variant != 'default' && '_' || '' }}${{ matrix.variant != 'default' && matrix.variant || '' }}_OTA.bin
-            output/${{ needs.refs.outputs.version }}${{ matrix.variant != 'default' && '_' || '' }}${{ matrix.variant != 'default' && matrix.variant || '' }}/${{ matrix.platform }}_${{ needs.refs.outputs.version }}${{ matrix.variant != 'default' && '_' || '' }}${{ matrix.variant != 'default' && matrix.variant || '' }}_OTA.bin.xz
-            output/${{ needs.refs.outputs.version }}${{ matrix.variant != 'default' && '_' || '' }}${{ matrix.variant != 'default' && matrix.variant || '' }}/${{ matrix.platform }}_${{ needs.refs.outputs.version }}${{ matrix.variant != 'default' && '_' || '' }}${{ matrix.variant != 'default' && matrix.variant || '' }}_OTA.bin.xz.ota
-          if-no-files-found: warn
-
-  build_idf:
-    name: Build IDF
-    needs: refs
-    runs-on: ubuntu-24.04
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - platform: OpenESP32C2
-            variant: 2M
-            version: v5.5.2
-            sdk: esp-idf
-          - platform: OpenESP32C3
-            variant: 2M
-            version: v5.5.2
-            sdk: esp-idf
-
-          - platform: OpenESP32
-            variant: 4M
-            version: v5.5.2
-            sdk: esp-idf
-          - platform: OpenESP32
-            variant: xiaomiCompact4
-            version: v5.5.2
-            sdk: esp-idf
-          - platform: OpenESP32C2
-            variant: 4M
-            version: v5.5.2
-            sdk: esp-idf
-          - platform: OpenESP32C3
-            variant: 4M
-            version: v5.5.2
-            sdk: esp-idf
-          - platform: OpenESP32C6
-            variant: 4M
-            version: v5.5.2
-            sdk: esp-idf
-          - platform: OpenESP32S3
-            variant: 4M
-            version: v5.5.2
-            sdk: esp-idf
-          - platform: OpenESP32S2
-            variant: 4M
-            version: v5.5.2
-            sdk: esp-idf
-          - platform: OpenESP32C5
-            variant: 4M
-            version: v5.5.2
-            sdk: esp-idf
-          - platform: OpenESP32C61
-            variant: 4M
-            version: v5.5.2
-            sdk: esp-idf
-
-          - platform: OpenESP8266
-            variant: default
-            version: v3.4
-            sdk: OpenESP8266
-    steps:
-      - name: Source checkout
-        uses: actions/checkout@v5
-      - name: ESP-IDF checkout
-        if: ${{ matrix.platform != 'OpenESP8266' }}
-        uses: actions/checkout@v5
-        with:
-          repository: espressif/esp-idf
-          path: sdk/esp-idf
-          ref: ${{ matrix.version }}
-          submodules: recursive
-
-      - name: OpenESP8266 checkout
-        if: ${{ matrix.platform == 'OpenESP8266' }}
-        uses: actions/checkout@v5
-        with:
-          repository: NonPIayerCharacter/OpenESP8266
-          path: sdk/OpenESP8266
-          ref: obk
-          fetch-tags: true
-          fetch-depth: '10'
-          submodules: recursive
-
-      - uses: actions/setup-python@v6
-        id: pysetup
-        with:
-          python-version: '3.10'
-          architecture: 'x64'
-          cache: 'pip'
-      - name: Install dependencies
-        uses: awalsh128/cache-apt-pkgs-action@latest
-        with:
-          packages: cmake
-          version: 1.0
-      - name: Cache toolchain
-        id: cache-toolchain
-        uses: actions/cache@v5
-        with:
-          path: ~/.espressif # cache whole folder, not just dist
-          key: ${{ matrix.sdk }}_toolchain_${{ matrix.version }}_${{ steps.pysetup.outputs.python-version }}
-      - name: Get toolchain
-        if: steps.cache-toolchain.outputs.cache-hit != 'true'
+          set -eo pipefail
+          make APP_VERSION=1.18.331 APP_NAME=OpenRTL8196C VARIANT=default OpenRTL8196C 2>&1 | tee "$RUNNER_TEMP/build.log"
+          grep -F 'Compiled 269 (0 cached)' "$RUNNER_TEMP/build.log"
+          grep -F '0 forbidden' "$RUNNER_TEMP/build.log"
+          echo 'de127816ab9a5e51cb5ffefcd248446225a4d74fb2df7d82b453ff032f8109ba  sdk/mips-mti-elf/toolchain.tar.gz' | sha256sum -c -
+          test "$(git -C sdk/OpenRTL8196C rev-parse HEAD)" = e1a7820862ea6fb59bcdf6e2daa0acf5fd3fba1f
+          git -C libraries/berry rev-parse HEAD
+          find sdk/OpenRTL8196C/build -name '*.o' | wc -l
+          sha256sum sdk/OpenRTL8196C/build/{obk/openbeken_rtl8196c.elf,16_stage2/app.elf}
+      - name: Replay release packaging with the SDK in a fresh directory
         run: |
-          cd sdk/${{ matrix.sdk }}
-          ./install.sh
-      - name: Run make
+          set -eu
+          export MIPS_GCC_BIN="$PWD/sdk/mips-mti-elf/mips-mti-elf/2019.09-03/bin"
+          mkdir -p replay/sdk
+          git -C sdk/OpenRTL8196C archive HEAD | tar -x -C replay/sdk
+          cp output/1.18.331/OpenRTL8196C_1.18.331.bin replay/
+          cd replay
+          PYTHONPATH=sdk/tools python3 - <<'PY'
+          from pathlib import Path
+          import mkimage
+          raw=Path('OpenRTL8196C_1.18.331.bin').read_bytes()
+          Path('OpenRTL8196C_1.18.331_ota.img').write_bytes(mkimage.make_rapp(raw,0x80500000,0x80500000,seq=1,version='1.18.331',build_time=1798105711))
+          PY
+          python3 sdk/tools/mkinstall.py --obk-img OpenRTL8196C_1.18.331_ota.img -o OpenRTL8196C_QIO_1.18.331.bin
+      - name: Fetch official images and compare full files
+        shell: bash
         run: |
-          cd sdk/${{ matrix.sdk }}
-          . ./export.sh
-          . ./add_path.sh
-          cd ../..
-          make APP_VERSION=${{ needs.refs.outputs.version }}${{ matrix.variant != 'default' && '_' || '' }}${{ matrix.variant != 'default' && matrix.variant || '' }} APP_NAME=${{ matrix.platform }} VARIANT="${{ matrix.variant }}" ${{ matrix.platform }}
-      - name: Save build assets
-        uses: actions/upload-artifact@v6
-        with:
-          name: ${{ env.APP_NAME }}_${{ needs.refs.outputs.version }}_${{ matrix.platform }}${{ matrix.variant != 'default' && '_' || '' }}${{ matrix.variant != 'default' && matrix.variant || '' }}
-          path: |
-            output/${{ needs.refs.outputs.version }}${{ matrix.variant != 'default' && '_' || '' }}${{ matrix.variant != 'default' && matrix.variant || '' }}/${{ matrix.platform }}_${{ needs.refs.outputs.version }}${{ matrix.variant != 'default' && '_' || '' }}${{ matrix.variant != 'default' && matrix.variant || '' }}.img
-            output/${{ needs.refs.outputs.version }}${{ matrix.variant != 'default' && '_' || '' }}${{ matrix.variant != 'default' && matrix.variant || '' }}/${{ matrix.platform }}_${{ needs.refs.outputs.version }}${{ matrix.variant != 'default' && '_' || '' }}${{ matrix.variant != 'default' && matrix.variant || '' }}.factory.bin
-            output/${{ needs.refs.outputs.version }}${{ matrix.variant != 'default' && '_' || '' }}${{ matrix.variant != 'default' && matrix.variant || '' }}/${{ matrix.platform }}_2MB_${{ needs.refs.outputs.version }}${{ matrix.variant != 'default' && '_' || '' }}${{ matrix.variant != 'default' && matrix.variant || '' }}.factory.bin
-            output/${{ needs.refs.outputs.version }}${{ matrix.variant != 'default' && '_' || '' }}${{ matrix.variant != 'default' && matrix.variant || '' }}/${{ matrix.platform }}_1MB_${{ needs.refs.outputs.version }}${{ matrix.variant != 'default' && '_' || '' }}${{ matrix.variant != 'default' && matrix.variant || '' }}.factory.bin
-          if-no-files-found: warn
-
-  merge:
-    name: Merge Artifacts
-    runs-on: ubuntu-22.04
-    needs: [refs, build, build2, build_idf]
-    #if: always() && needs.refs.outputs.new_release == 'true' && (github.ref == 'refs/heads/main' || github.ref_name == 'alpha')
-    steps:
-      - name: Merge Artifacts
-        uses: actions/upload-artifact/merge@v6
-        with:
-          name: ${{ env.APP_NAME }}_${{ needs.refs.outputs.version }}
-          #delete-merged: true
-
-  release:
-    name: Semantic Release Images and Artifacts
-    runs-on: ubuntu-22.04
-    needs: [merge, refs]
-    if: always() && needs.refs.outputs.new_release == 'true' && (github.ref == 'refs/heads/main' || github.ref_name == 'alpha')
-    steps:
-      - name: Source checkout
-        uses: actions/checkout@v5
-      - name: Fetch build assets
-        uses: actions/download-artifact@v7
-        with:
-          name: ${{ env.APP_NAME }}_${{ needs.refs.outputs.version }}
-          path: output/${{ needs.refs.outputs.version }}
-      - name: Run Semantic Release
-        id: semantic
-        uses: cycjimmy/semantic-release-action@v5
-        with:
-          dry_run: false
-          semantic_version: 21
-          extra_plugins: |
-            @semantic-release/changelog
-            @semantic-release/git
-            conventional-changelog-conventionalcommits@7
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-      - name: Echo Semantic Release Versions
-        if: steps.semantic.outputs.new_release_published == 'true'
-        run: |
-          echo ${{ steps.semantic.outputs.new_release_version }}
-          echo ${{ steps.semantic.outputs.new_release_major_version }}
-          echo ${{ steps.semantic.outputs.new_release_minor_version }}
-          echo ${{ steps.semantic.outputs.new_release_patch_version }}
-          
+          set -eo pipefail
+          mkdir reference
+          for file in OpenRTL8196C_1.18.331_ota.img OpenRTL8196C_QIO_1.18.331.bin; do
+            curl -fsSL --retry 3 "https://github.com/openshwprojects/OpenBK7231T_App/releases/download/1.18.331/$file" -o "reference/$file"
+          done
+          echo '4314944f44b74e7b1f5154163f95d0751eb455953ee41ed6191a526052d4a232  reference/OpenRTL8196C_1.18.331_ota.img' | sha256sum -c -
+          echo '7c51472375e2baa8be4c3994bf507d55f2649d130e99265ae86e98ea80fff0c4  reference/OpenRTL8196C_QIO_1.18.331.bin' | sha256sum -c -
+          python3 - <<'PY' | tee -a "$GITHUB_STEP_SUMMARY"
+          from pathlib import Path
+          import os, struct, zlib, hashlib
+          sha=lambda b:hashlib.sha256(b).hexdigest()
+          variant=os.environ['SOURCE_VARIANT']
+          raw,ota,qio='OpenRTL8196C_1.18.331.bin','OpenRTL8196C_1.18.331_ota.img','OpenRTL8196C_QIO_1.18.331.bin'
+          def read(root):
+              b,c=[(Path(root)/f).read_bytes() for f in (ota,qio)]
+              a=b[52:] if root=='reference' else (Path(root)/raw).read_bytes()
+              assert b[:4]==b'RAPP' and b[52:]==a
+              assert struct.unpack('>II',b[20:28])==(len(a),zlib.crc32(a))
+              assert int.from_bytes(b[48:52],'big')==zlib.crc32(b[:48])
+              assert c[0x20000:0x20000+len(b)]==b
+              return a,b,c
+          ref=read('reference')
+          assert sha(ref[0])=='6851559999785eeb1273e2672f14413f72d0b52645f58088df3b07c00ea3bf5e'
+          print('##',variant,'vs 1.18.331')
+          print('Both runs use the same version and compile time for comparison only. The raw reference is the verified OTA payload.')
+          print('|Phase|Image|Bytes|Reference bytes|Different bytes|SHA-256|')
+          print('|---|---|---:|---:|---:|---|')
+          normal=read('output/1.18.331')
+          replay=read('replay')
+          for label,data in [('make',normal),('release clock',replay)]:
+              for name,a,b in zip(['raw','OTA','QIO'],data,ref):
+                  delta=sum(x!=y for x,y in zip(a,b))+abs(len(a)-len(b))
+                  print(f'|{label}|{name}|{len(a)}|{len(b)}|{delta}|{sha(a)}|')
+          assert normal[0]==replay[0] and normal[1][:44]==replay[1][:44]
+          assert normal[2][:0x20000]==replay[2][:0x20000]==ref[2][:0x20000]
+          assert normal[2][0x20000+len(normal[1]):]==replay[2][0x20000+len(replay[1]):]
+          if variant=='release-1.18.331':
+              assert replay==ref
+              print('PASS. Three exact matches at release timestamps.')
+          else:
+              print('Current main comparison only. Source changes may affect firmware bytes.')
+          PY
