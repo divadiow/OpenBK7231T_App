@@ -8,7 +8,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        off: [W, WL, DVPWL, DSRVPWL, CDVPWL, DRVPWL, DSVPWL, DSRVWL]
+        off: [DVPih, DVPihm, DVPiht, DVPihmt, DVPihmts, DVPihmtse, DVPimts, ihmts]
     steps:
       - uses: actions/checkout@v5
         with:
@@ -23,24 +23,20 @@ jobs:
                   old="#define BE_"+n+" 1"
                   assert old in t
                   t=t.replace(old,old[:-1]+"0")
-          if "C" in "${{ matrix.off }}":
-              t=t.replace("#define BE_DEBUG_RUNTIME_INFO 1","#define BE_DEBUG_RUNTIME_INFO 2")
           p.write_text(t)
+          p=Path('src/obk_config.h')
+          t=p.read_text()
+          groups=dict(i="IR IR_PROXY RC",h="HUE WEMO SSDP DDP MDNS",m="BL0937 BL0942 BL0942SPI CSE7766",t="TUYAMCU",s="DHT AHT2X DS1820 CHT83XX KP18058 ADCSMOOTHER BATTERY SHUTTERS BRIDGE HTTPBUTTONS UART_TCP",e="LED")
+          names=[s for k,v in groups.items() if k in "${{ matrix.off }}" for s in v.split()]
+          print("OMIT",names)
+          idx=t.index("#if (OBK_VARIANT == OBK_VARIANT_BERRY || OBK_VARIANT == OBK_VARIANT_TUYAMCU")
+          p.write_text(t[:idx]+"".join("#undef ENABLE_DRIVER_"+s+"\\n" for s in names)+t[idx:])
           PY
           git diff --stat
           make berry
-          python3 - <<'PY'
-          from pathlib import Path
-          p=Path("libraries/berry/src/be_filelib.c")
-          s=p.read_text()
-          a=s.index("static int i_savecode(")
-          b=s.index("#if !BE_USE_PRECOMPILED_OBJECT",a)
-          p.write_text(s[:a]+"#if BE_USE_BYTECODE_SAVER\n"+s[a:b]+"#endif\n"+s[b:])
-          PY
-      - name: Simulator
-        if: always()
+      - name: Firmware
         run: |
-          ASAN=1 make -f custom.mk -j3 >/tmp/build 2>&1 || { grep -iE 'error:|undefined reference' /tmp/build | cut -c1-220 | head -12 || true; exit 1; }
-          export LSAN_OPTIONS=suppressions=platforms/linux/asan.suppressions
-          ./build/win_main -runUnitTests 2 >/tmp/test 2>&1 || { tail -15 /tmp/test; exit 1; }
-          echo SIMPASS
+          make APP_VERSION=1.18.331_berry APP_NAME=OpenBK7231T VARIANT=berry OpenBK7231T >/tmp/fw 2>&1 || { grep -iE 'error:|undefined reference|fatal' /tmp/fw | cut -c1-220 | head -15 || true; tail -5 /tmp/fw; exit 1; }
+          cd output/1.18.331_berry
+          stat -c 'FILE %s %n' OpenBK7231T_1.18.331_berry.{rbl,bin}
+          size *.axf
