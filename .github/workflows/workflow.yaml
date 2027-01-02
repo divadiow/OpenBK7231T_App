@@ -14,7 +14,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        source: [release-1.18.331, main-dafaf3c]
+        source: [release-1.18.331, before-2368, main-dafaf3c]
     env:
       SOURCE_DATE_EPOCH: '1798105707'
       TZ: UTC
@@ -33,8 +33,13 @@ jobs:
             git checkout --detach e7b73ac431b2c6714f16e31032f09c45ed997d56
             git checkout "$GITHUB_SHA" -- Makefile
             test "$(git diff --name-only HEAD)" = Makefile
+          elif [ "$SOURCE_VARIANT" = before-2368 ]; then
+            test "$(git rev-parse HEAD~4)" = c8aaa90b9b16055e565435b7ef5110d68aa62591
+            git checkout --detach c8aaa90b9b16055e565435b7ef5110d68aa62591
+            git checkout "$GITHUB_SHA" -- Makefile
+            test "$(git diff --name-only HEAD)" = Makefile
           else
-            test "$(git rev-parse HEAD~2)" = dafaf3c3607072f1e6197054ab053070615ff81e
+            test "$(git rev-parse HEAD~3)" = dafaf3c3607072f1e6197054ab053070615ff81e
           fi
           git rev-parse HEAD
           git diff --exit-code "$GITHUB_SHA" -- Makefile
@@ -115,6 +120,8 @@ jobs:
           if variant=='release-1.18.331':
               assert replay==ref
               print('PASS. Three exact matches at release timestamps.')
+          elif variant=='before-2368':
+              print('Before #2368 matches all three 1.18.331 files:', replay==ref)
           else:
               print('Current main comparison only. Source changes may affect firmware bytes.')
           PY
