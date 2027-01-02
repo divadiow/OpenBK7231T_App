@@ -30,7 +30,7 @@ jobs:
           names=[s for k,v in groups.items() if k in "${{ matrix.off }}" for s in v.split()]
           print("OMIT",names)
           idx=t.index("#if (OBK_VARIANT == OBK_VARIANT_BERRY || OBK_VARIANT == OBK_VARIANT_TUYAMCU")
-          p.write_text(t[:idx]+"".join("#undef ENABLE_DRIVER_"+s+"\\n" for s in names)+t[idx:])
+          p.write_text(t[:idx]+"".join("#undef ENABLE_DRIVER_"+s+chr(10) for s in names)+t[idx:])
           PY
           git diff --stat
           make berry
