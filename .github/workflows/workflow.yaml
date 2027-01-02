@@ -4,7 +4,7 @@ permissions:
   contents: read
 jobs:
   test:
-    runs-on: ubuntu-22.04
+    runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
       matrix:
@@ -16,7 +16,7 @@ jobs:
       - run: |
           make berry
           sudo apt-get update -qq
-          sudo apt-get install -y gcc-multilib
+          sudo apt-get install -y gcc-multilib lcov
           cat >/tmp/m.c <<'EOF'
           #include <stdio.h>
           #include <stdlib.h>
@@ -77,5 +77,7 @@ jobs:
           cd libraries/berry
           git restore default/berry_conf.h
           make clean
-          make test >/tmp/up.log 2>&1 || { tail -30 /tmp/up.log; exit 1; }
+          make test >/tmp/up.log 2>&1 || { grep -iE "error|lcov|not found" /tmp/up.log | tail -15; tail -5 /tmp/up.log; exit 1; }
           tail -8 /tmp/up.log
+          ./berry -e 'def f(x) return x+1 end print(f(3))'
+          ./berry -e 'def f(x) return x+1 end print(f (3))' || echo "space rejected"
