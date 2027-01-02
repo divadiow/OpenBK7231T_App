@@ -10,6 +10,7 @@
 #include "../hal_generic.h"
 #include "../hal_ota.h"
 #include "rda_flash.h"
+#include "lwip/sockets.h"
 #include <easyflash.h>
 
 #define OTA_START 0x95000U
@@ -17,6 +18,7 @@
 #define OTA_HEADER_SIZE 36U
 #define OTA_MIN_SIZE (OTA_HEADER_SIZE + 13U + 5U) // LZMA header and range initialisation
 #define OTA_URL_SIZE 256U
+#define OTA_IDLE_SECONDS 10
 #define FLASH_PAGE 256U
 #define FLASH_SECTOR 4096U
 
@@ -67,6 +69,10 @@ static int prepare_image(flash_writer_t *w)
 	unsigned int type = header[2];
 	unsigned int prop = header[OTA_HEADER_SIZE];
 	uint64_t expanded;
+	// The first LZMA symbol must be a literal (initial range probability 1024/2048).
+	uint32_t code = ((uint32_t)header[OTA_HEADER_SIZE + 14] << 24) |
+		((uint32_t)header[OTA_HEADER_SIZE + 15] << 16) |
+		((uint32_t)header[OTA_HEADER_SIZE + 16] << 8) | header[OTA_HEADER_SIZE + 17];
 
 	// Ali type 1 also carries a raw size for unknown-length LZMA streams.
 	memcpy(&expanded, header + OTA_HEADER_SIZE + 5, sizeof(expanded));
@@ -76,7 +82,8 @@ static int prepare_image(flash_writer_t *w)
 		w->first[8] != w->size - OTA_HEADER_SIZE ||
 		expanded < 8 || expanded >= OTA_START - 0x4000U ||
 		(type == 1 && expanded != w->first[6]) ||
-		prop >= 225 || prop % 9 + (prop / 9) % 5 > 3 || header[OTA_HEADER_SIZE + 13])
+		prop >= 225 || prop % 9 + (prop / 9) % 5 > 3 ||
+		header[OTA_HEADER_SIZE + 13] || code >= 0x7ffffc00U)
 		return 400;
 
 	// Keep the boot marker erased until the whole transfer has succeeded.
@@ -128,8 +135,10 @@ static int write_data(flash_writer_t *w, const char *data, unsigned int len)
 		if(program_page(w, addr, w->page))
 			return 500;
 		if(w->start == OTA_START)
+		{
 			w->crc = ef_calc_crc32(w->crc, w->page, used);
-		OTA_IncrementProgress(used);
+			OTA_IncrementProgress(used);
+		}
 	}
 	return 0;
 }
@@ -212,6 +221,54 @@ typedef struct {
 	char buffer[512];
 } ota_download_t;
 
+// The default TCP reader waits indefinitely in select(). Limit each idle
+// interval on this connection without imposing a deadline on a slow OTA.
+static int read_response(utils_network_pt net, char *buf, uint32_t len, uint32_t timeout_ms)
+{
+	int fd = net->handle;
+	fd_set readers;
+	struct timeval idle = { OTA_IDLE_SECONDS, 0 };
+
+	(void)timeout_ms;
+	if(!len || fd < LWIP_SOCKET_OFFSET || fd >= LWIP_SELECT_MAXNFDS)
+		return -1;
+	FD_ZERO(&readers);
+	FD_SET(fd, &readers);
+	if(select(fd + 1, &readers, NULL, NULL, &idle) <= 0)
+		return -1;
+	int n = recv(fd, buf, len, MSG_DONTWAIT);
+	return n > 0 ? n : -1;
+}
+
+// A reset peer may make shutdown fail. The shared disconnect would then
+// skip close and leak a socket on every failed update.
+static int close_response(utils_network_pt net)
+{
+	int ret = lwip_close(net->handle);
+	net->handle = 0;
+	return ret;
+}
+
+// The HTTP parser expects the status line in its first read. Preserve any
+// header or body bytes received with it and stream subsequent reads normally.
+static int read_status(utils_network_pt net, char *buf, uint32_t len, uint32_t timeout_ms)
+{
+	uint32_t used = 0;
+	while(used < len)
+	{
+		int n = read_response(net, buf + used, len - used, timeout_ms);
+		if(n < 0)
+			return -1;
+		used += n;
+		if(memchr(buf, '\n', used))
+		{
+			net->doRead = read_response;
+			return used;
+		}
+	}
+	return -1;
+}
+
 static int download_callback(httprequest_t *request)
 {
 	ota_download_t *download = (ota_download_t *)request;
@@ -219,7 +276,11 @@ static int download_callback(httprequest_t *request)
 	httpclient_data_t *data = &request->client_data;
 
 	if(request->state == 0)
+	{
+		request->client.net.doRead = read_status;
+		request->client.net.doDisconnect = close_response;
 		return 0;
+	}
 	if(request->state == 1)
 	{
 		// Only the first callback can legitimately contain just HTTP headers.
@@ -233,6 +294,17 @@ static int download_callback(httprequest_t *request)
 			w->size = data->response_content_len;
 			download->error = write_data(w, data->response_buf, data->response_buf_filled);
 			OTA_SetTotalBytes(w->received);
+			if(!download->error)
+			{
+				// A rejected concurrent /api/ota POST may reset shared progress.
+				// Restore verified bytes, excluding the deferred first page.
+				unsigned int flashed = w->received == w->size ? w->received :
+					w->received / FLASH_PAGE * FLASH_PAGE;
+				int progress = flashed > FLASH_PAGE ? flashed - FLASH_PAGE : 0;
+				taskENTER_CRITICAL();
+				OTA_IncrementProgress(progress - OTA_GetProgress());
+				taskEXIT_CRITICAL();
+			}
 		}
 		return download->error;
 	}
@@ -247,6 +319,7 @@ static int download_callback(httprequest_t *request)
 	OTA_ResetProgress();
 	if(download->error)
 	{
+		OTA_SetTotalBytes(0);
 		ADDLOG_ERROR(LOG_FEATURE_OTA, "RDA OTA failed (%d) at %u bytes", download->error, w->received);
 		release_writer();
 		return 0;
@@ -278,11 +351,14 @@ int otarequest(const char *urlin)
 		request->flags = HTTPREQUEST_FLAG_FREE_SELFONDONE;
 		request->client_data.response_buf = download->buffer;
 		request->client_data.response_buf_len = sizeof(download->buffer) - 1;
+		// Retain the GET headers used by KS's original OTA client.
+		request->client_data.post_buf = "";
+		request->client_data.post_content_type = "text/csv";
 		request->data_callback = download_callback;
 		request->port = 80;
 		request->url = download->url;
 		request->method = HTTPCLIENT_GET;
-		request->timeout = 10000;
+		request->timeout = OTA_IDLE_SECONDS * 1000;
 		OTA_SetTotalBytes(0);
 		OTA_ResetProgress();
 		OTA_IncrementProgress(1);
