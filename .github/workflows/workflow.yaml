@@ -8,40 +8,74 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        rev: [719ee63c0317396044d8476f054cc5e3e7948c4a]
-        target: [OpenBK7231N, OpenBK7231T, OpenBK7238, OpenBL602, ASAN, UBSAN]
+        rev: [dafaf3c3607072f1e6197054ab053070615ff81e, 719ee63c0317396044d8476f054cc5e3e7948c4a]
     steps:
       - uses: actions/checkout@v5
         with:
           ref: ${{ matrix.rev }}
-      - uses: actions/setup-python@v6
-        if: matrix.target == 'OpenBL602'
-        with:
-          python-version: '3.10'
       - run: |
-          p=${{ matrix.target }}
           make berry
-          git submodule status libraries/berry
-          if [[ $p == *SAN ]]; then
-            env "$p=1" make -f custom.mk -j2 > /tmp/build.log 2>&1 || { tail -60 /tmp/build.log | cut -c1-180; exit 1; }
-            export LSAN_OPTIONS=suppressions=platforms/linux/asan.suppressions
-            ./build/win_main -runUnitTests 2 >/tmp/test.log 2>&1 || { tail -60 /tmp/test.log; exit 1; }
-            tail -12 /tmp/test.log
-            grep -i berry /tmp/test.log | tail -10 || true
-            exit
-          fi
-          make APP_VERSION=1.18.331_berry APP_NAME=$p VARIANT=berry $p >/tmp/build.log 2>&1 || { grep -iE 'error:|undefined reference' /tmp/build.log | head -30 || true; tail -40 /tmp/build.log; exit 1; }
-          find output -type f -printf '%s %p\n' | grep -iv mbedtls | tail -30
-          find . -type f \( -name '*.elf' -o -name '*.axf' -o -name '*.out' \) -exec size {} + 2>/dev/null | tail -30 || true
-          grep -iE 'RAM:|FLASH:|\.elf$|\.axf$|memory region' /tmp/build.log | cut -c1-160 | tail -12 || true
-      - uses: actions/upload-artifact@v6
-        if: always()
-        with:
-          name: ${{ matrix.target }}-${{ matrix.rev }}
-          path: |
-            output/1.18.331_berry/*
-            sdk/**/*.elf
-            sdk/**/*.map
-            /tmp/build.log
-            /tmp/test.log
-          retention-days: 5
+          sudo apt-get update -qq
+          sudo apt-get install -y gcc-multilib
+          cat >/tmp/m.c <<'EOF'
+          #include <stdio.h>
+          #include <stdlib.h>
+          #include "berry.h"
+          #include "be_gc.h"
+          static size_t live, peak;
+          void *__real_realloc(void*,size_t);
+          void __real_free(void*);
+          void *__wrap_realloc(void *p,size_t n){
+              size_t *h=p?(size_t*)p-4:NULL;
+              if(h) live-=*h;
+              if(!n){__real_free(h);return NULL;}
+              h=__real_realloc(h,n+16); if(!h)abort();
+              *h=n; live+=n; if(live>peak)peak=live;
+              return h+4;
+          }
+          void *__wrap_malloc(size_t n){return __wrap_realloc(NULL,n);}
+          void __wrap_free(void *p){__wrap_realloc(p,0);}
+          void *__wrap_calloc(size_t n,size_t s){void *p=__wrap_malloc(n*s);return __builtin_memset(p,0,n*s);}
+          const char prelude[] =
+          	"_suspended_closures = {}\n"
+          	"_suspended_closures_idx = 0\n"
+          	"\n"
+          	"def suspend_closure(closure)\n"
+          	"  _suspended_closures_idx += 1\n"
+          	"  _suspended_closures[_suspended_closures_idx] = closure\n"
+          	"  return _suspended_closures_idx\n"
+          	"end\n"
+          	"\n"
+          	"def run_closure(idx, *args)\n"
+          	"  closure = _suspended_closures[idx]\n"
+          	"  call(closure, args)\n"
+          	"end\n"
+          	"\n"
+          	"def remove_closure(idx)\n"
+          	"  _suspended_closures.remove(idx)\n"
+          	"end\n";
+          
+          
+          void report(char *s){printf("MEM %s live=%zu peak=%zu\n",s,live,peak);}
+          void run(bvm *v,const char *s){
+           if(be_loadstring(v,s)||be_pcall(v,0)){printf("FAIL %s\n",be_tostring(v,-1));exit(1);}
+           be_pop(v,be_top(v));
+          }
+          int main(){
+           bvm *v=be_vm_new(); report("init");
+           run(v,prelude); report("prelude");
+           run(v,"import json\nimport string\nvar count=0\ndef cb(x) count+=x end\nvar id=suspend_closure(cb)\nfor i:1..100 run_closure(id,1) end\nassert(count==100)\nremove_closure(id)\nvar data=json.load('[1,2,3]')\nassert(data[1]==2)\nassert(string.format('%03d',7)=='007')\nassert(bytes('010203').get(0,2)==513)");
+           report("script");be_gc_collect(v);report("gc");be_vm_delete(v);report("deleted");return live!=0;
+          }
+          EOF
+          cd libraries/berry
+          cp ../../include/berry_conf.h default/
+          gcc -m32 -Os -Isrc -Idefault src/*.c default/be_port.c default/be_modtab.c /tmp/m.c -lm -Wl,--wrap=malloc,--wrap=free,--wrap=realloc,--wrap=calloc -o /tmp/probe
+          /tmp/probe
+      - if: always()
+        run: |
+          cd libraries/berry
+          git restore default/berry_conf.h
+          make clean
+          make test >/tmp/up.log 2>&1 || { tail -30 /tmp/up.log; exit 1; }
+          tail -8 /tmp/up.log
