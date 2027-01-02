@@ -1,61 +1,46 @@
-name: Berry feature checks
+name: BK7231T Berry flags
 on: push
 permissions:
   contents: read
 jobs:
-  scripts:
+  flags:
     runs-on: ubuntu-22.04
+    strategy:
+      fail-fast: false
+      matrix:
+        off: [W, WL, DVPWL, DSRVPWL, CDVPWL, DRVPWL, DSVPWL, DSRVWL]
     steps:
       - uses: actions/checkout@v5
         with:
           ref: 719ee63c0317396044d8476f054cc5e3e7948c4a
       - run: |
-          git submodule update --init libraries/berry
-          cd libraries/berry
-          mkdir -p generate sub
-          echo 'return 73' >sub/sibling.be
-          echo 'import sibling assert(sibling==73)' >sub/caller.be
-          cat >/tmp/check.c <<'EOF'
-          #include "berry.h"
-          #include <stdio.h>
-          static void check(char *s,char *file){
-             bvm *v=be_vm_new();
-             int rc=file?be_loadfile(v,file):be_loadstring(v,s);
-             if(!rc)rc=be_pcall(v,0);
-             printf("CHECK %s rc=%d\n",file?file:s,rc);
-             if(rc)be_tracestack(v);
-             be_vm_delete(v);
-          }
-          int main(){
-          #if BE_USE_BYTECODE_SAVER
-             bvm *v=be_vm_new();
-             int rc=be_loadstring(v,"assert(2+2==4)");
-             if(!rc)rc=be_savecode(v,"test.bec");
-             printf("SAVE %d\n",rc);
-             be_vm_delete(v);
-          #endif
-             check(NULL,"test.bec");
-             check(NULL,"sub/caller.be");
-             check("import debug debug.counters()",NULL);
-             check("import debug var x=debug.varname",NULL);
-             check("assert(false)",NULL);
-             return 0;
-          }
-          EOF
-          for off in base D S R V P W L DSRVPWL C; do
-            echo "CONFIG $off"
-            cp ../../include/berry_conf.h default/
-            python3 - "$off" <<'PY'
-          import sys
+          python3 - <<'PY'
           from pathlib import Path
-          p=Path("default/berry_conf.h")
+          p=Path("include/berry_conf.h")
           t=p.read_text()
           for k,n in zip("DSRVPWL","DEBUG DEBUG_SOURCE_FILE DEBUG_RUNTIME_INFO DEBUG_VAR_INFO USE_PERF_COUNTERS USE_BYTECODE_SAVER USE_BYTECODE_LOADER".split()):
-              if k in sys.argv[1]:
-                  t=t.replace("#define BE_"+n+" 1","#define BE_"+n+" 0")
-          if sys.argv[1]=="C":t=t.replace("RUNTIME_INFO 1","RUNTIME_INFO 2")
+              if k in "${{ matrix.off }}":
+                  old="#define BE_"+n+" 1"
+                  assert old in t
+                  t=t.replace(old,old[:-1]+"0")
+          if "C" in "${{ matrix.off }}":
+              t=t.replace("#define BE_DEBUG_RUNTIME_INFO 1","#define BE_DEBUG_RUNTIME_INFO 2")
           p.write_text(t)
           PY
-            tools/coc/coc -o generate src -c default/berry_conf.h >/dev/null
-            gcc -Os -Isrc -Idefault src/*.c default/be_port.c default/be_modtab.c /tmp/check.c -lm -o /tmp/features && /tmp/features || echo "ERR $off"
-          done
+          git diff --stat
+          make berry
+          python3 - <<'PY'
+          from pathlib import Path
+          p=Path("libraries/berry/src/be_filelib.c")
+          s=p.read_text()
+          a=s.index("static int i_savecode(")
+          b=s.index("#if !BE_USE_PRECOMPILED_OBJECT",a)
+          p.write_text(s[:a]+"#if BE_USE_BYTECODE_SAVER\n"+s[a:b]+"#endif\n"+s[b:])
+          PY
+      - name: Simulator
+        if: always()
+        run: |
+          ASAN=1 make -f custom.mk -j3 >/tmp/build 2>&1 || { grep -iE 'error:|undefined reference' /tmp/build | cut -c1-220 | head -12 || true; exit 1; }
+          export LSAN_OPTIONS=suppressions=platforms/linux/asan.suppressions
+          ./build/win_main -runUnitTests 2 >/tmp/test 2>&1 || { tail -15 /tmp/test; exit 1; }
+          echo SIMPASS
