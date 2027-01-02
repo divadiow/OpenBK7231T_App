@@ -19,7 +19,11 @@ jobs:
         with:
           release: 6-2017-q2
       - name: Build OpenRDA5981 serial and OTA images
-        run: make APP_VERSION=rda-pwm APP_NAME=OpenRDA5981 VARIANT=default OpenRDA5981
+        run: |
+          make APP_VERSION=rda-pwm APP_NAME=OpenRDA5981 VARIANT=default OpenRDA5981
+          test "$(git -C sdk/OpenRDA5981 rev-parse HEAD)" = "$(git rev-parse HEAD:sdk/OpenRDA5981)"
+          test -s output/rda-pwm/OpenRDA5981_rda-pwm.bin
+          test -s output/rda-pwm/OpenRDA5981_rda-pwm_ota.img
       - name: Test the SDK and OpenBeken PWM paths in Unicorn
         working-directory: sdk/OpenRDA5981
         run: |
