@@ -3,6 +3,11 @@ on:
   push:
     branches: [rda2379-gcc]
   workflow_dispatch:
+    inputs:
+      first_pass:
+        description: Run original major-version comparison without compatibility flags
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -14,7 +19,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        gcc: ['6-2017-q2', '7-2018-q2', '8-2019-q3', '9-2020-q2', '10.3-2021.10', '11.3.Rel1', '12.3.Rel1', '13.3.Rel1', '14.3.Rel1', '15.3.Rel2']
+        gcc: ${{ fromJSON(inputs.first_pass && '["6-2017-q2", "7-2018-q2", "8-2019-q3", "9-2020-q2", "10.3-2021.10", "11.3.Rel1", "12.3.Rel1", "13.3.Rel1", "14.3.Rel1", "15.3.Rel2"]' || '["6-2016-q4", "6-2017-q1", "7-2017-q4", "8-2018-q4", "9-2019-q4", "10-2020-q4", "10.3-2021.07", "11.2-2022.02", "12.2.Rel1", "13.2.Rel1", "14.2.Rel1", "14.3.Rel1", "15.2.Rel1", "15.3.Rel1", "15.3.Rel2"]') }}
     env:
       RELEASE: ${{ matrix.gcc }}
       APP_VERSION: gcc-1aa8349
@@ -26,6 +31,17 @@ jobs:
       - name: Build default OpenRDA5981
         run: |
           arm-none-eabi-gcc --version
+          if [[ "${{ inputs.first_pass }}" != true && "$RELEASE" =~ ^(14|15)\. ]]; then
+            echo "::warning::Diagnostic comparison only. The unmodified build failed on this toolchain."
+            mkdir -p "$RUNNER_TEMP/compiler"
+            cat > "$RUNNER_TEMP/compiler/arm-none-eabi-gcc" <<EOF
+          #!/bin/bash
+          exec "$(command -v arm-none-eabi-gcc)" -std=gnu17 -Wno-error=implicit-function-declaration -Wno-error=incompatible-pointer-types "\$@"
+          EOF
+            chmod +x "$RUNNER_TEMP/compiler/arm-none-eabi-gcc"
+            export PATH="$RUNNER_TEMP/compiler:$PATH"
+            echo "MODE=diagnostic" >> "$GITHUB_ENV"
+          fi
           make APP_VERSION="$APP_VERSION" APP_NAME=OpenRDA5981 VARIANT=default OpenRDA5981
           git submodule status sdk/OpenRDA5981 libraries/berry
       - name: Check packed images and measure linked data
@@ -49,7 +65,7 @@ jobs:
           assert len(image) <= 307200 and len(raw) <= 0x91000
           nm = subprocess.check_output(['arm-none-eabi-nm','-S',app.with_suffix('.elf')],text=True)
           sym = {a[3].split('.')[0]:int(a[1],16) for a in map(str.split,nm.splitlines()) if len(a)==4}
-          vals = [os.environ['RELEASE'],len(raw),len(serial),len(image),307200-len(image),sym['flash_vars'],sym['g_cfg']]
+          vals = [os.environ['RELEASE'] + ('*' if os.getenv('MODE') == 'diagnostic' else ''),len(raw),len(serial),len(image),307200-len(image),sym['flash_vars'],sym['g_cfg']]
           print('RDA_RESULT',*vals)
           P('row.txt').write_text('| '+' | '.join(map(str,vals))+' |\n')
           PY
@@ -70,7 +86,7 @@ jobs:
       - run: |
           {
             echo '### OpenRDA5981 default, bytes by ascending OTA size'
-            echo 'Only successful rows appear. Check failed jobs separately. The legacy OBK_FV record is 64 bytes.'
+            echo 'Only successful rows appear. Check failed jobs separately. The legacy OBK_FV record is 64 bytes. Asterisk = diagnostic only (GNU17 and two diagnostics relaxed).'
             echo '| Toolchain | Raw | Serial | OTA | OTA spare | OBK_FV | g_cfg |'
             echo '|---|---:|---:|---:|---:|---:|---:|'
             cat sizes-*/row.txt | sort -t'|' -k5,5n
