@@ -1,50 +1,33 @@
-name: BK7231T Berry flags
+name: Berry backwards compatibility
 on: push
 permissions:
   contents: read
 jobs:
-  flags:
+  scripts:
     runs-on: ubuntu-22.04
-    strategy:
-      fail-fast: false
-      matrix:
-        off: [main, new, D]
     steps:
       - uses: actions/checkout@v5
         with:
-          ref: bb8bd5eb01fbb12830e2c758d19c3ec1599ce5c2
+          ref: 719ee63c0317396044d8476f054cc5e3e7948c4a
       - run: |
-          if [ "${{ matrix.off }}" != main ]; then
-            git update-index --cacheinfo 160000,9f6fbc97da31881e12391b1c2812bd0b33500c12,libraries/berry
-            sed -i '/^#define BE_STACK_TOTAL_MAX/i #define BE_MAX_PARSER_DEPTH 25' include/berry_conf.h
-          fi
-          python3 - <<'PY'
-          from pathlib import Path
-          p=Path("include/berry_conf.h")
-          t=p.read_text()
-          for k,n in zip("DSRVPWL","DEBUG DEBUG_SOURCE_FILE DEBUG_RUNTIME_INFO DEBUG_VAR_INFO USE_PERF_COUNTERS USE_BYTECODE_SAVER USE_BYTECODE_LOADER".split()):
-              if k in "${{ matrix.off }}":
-                  old="#define BE_"+n+" 1"
-                  assert old in t
-                  t=t.replace(old,old[:-1]+"0")
-          p.write_text(t)
-          PY
-          git diff --stat
-          make berry
-          git submodule status libraries/berry
-      - name: Firmware
-        run: |
-          make APP_VERSION=1.18.331_berry APP_NAME=OpenBK7231T VARIANT=berry OpenBK7231T >/tmp/fw 2>&1 || { grep -iE 'error:|undefined reference|fatal' /tmp/fw | cut -c1-220 | head -15 || true; tail -5 /tmp/fw; exit 1; }
-          cd output/1.18.331_berry
-          stat -c 'FILE %s %n' OpenBK7231T_1.18.331_berry.{rbl,bin}
-          size *.axf
-      - name: Simulator
-        if: always()
-        run: |
-          ASAN=1 make -f custom.mk -j3 >/tmp/build 2>&1 || { grep -iE 'error:|undefined reference' /tmp/build | cut -c1-220 | head -12 || true; exit 1; }
-          export LSAN_OPTIONS=suppressions=platforms/linux/asan.suppressions
-          ./build/win_main -runUnitTests 2 >/tmp/test 2>&1 || { tail -15 /tmp/test; exit 1; }
-          echo SIMPASS
-          UBSAN=1 make -B -f custom.mk -j3 >/tmp/u 2>&1
-          UBSAN_OPTIONS=halt_on_error=1 ./build/win_main -runUnitTests 2 >/tmp/ut 2>&1 || { tail -12 /tmp/ut; exit 1; }
-          echo UBSANPASS
+          git submodule update --init libraries/berry
+          git -C libraries/berry worktree add /tmp/old b9ce913d9d43bb296d9604bc0cb4f2f68a6b703f
+          cp -r libraries/berry /tmp/new
+          for p in old new; do
+            cd /tmp/$p
+            make -j3 >/tmp/build
+            grep 'define BYTECODE_VERSION' src/be_bytecode.c
+          done
+          for b in old new; do
+            cd /tmp/$b
+            echo "TARGET $b"
+            for stmt in 'f(3)' 'f (3)' 'f (1+2)' 'f (3,4)' 'f ()' 'f (g())' 'f (3) f(4)'; do
+              echo "CALL $stmt"
+              ./berry -e "var count=0 def g() return 2 end def f(x,*args) count+=1 end $stmt print(count)" || echo "rejected"
+            done
+            for n in 10 20 25 30; do
+              echo "DEPTH $n"
+              ./berry -e "$(python3 -c "print('print('+'('*$n+'1'+')'*$n+')')")" || echo "rejected"
+            done
+            ./berry -e 'def foo() var print=0 print := 1 assert(print==1) end foo()' && echo 'walrus with declaration passed'
+          done
