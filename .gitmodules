@@ -79,8 +79,8 @@
 	branch = main
 [submodule "sdk/OpenRDA5981"]
 	path = sdk/OpenRDA5981
-	url = https://github.com/NonPIayerCharacter/OpenRDA5981
-	branch = master
+	url = https://github.com/divadiow/OpenRDA5981.git
+	branch = pwm-hal
 [submodule "sdk/OpenLN8825"]
 	path = sdk/OpenLN8825
 	url = https://github.com/NonPIayerCharacter/OpenLN8825
