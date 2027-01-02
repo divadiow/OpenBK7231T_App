@@ -312,12 +312,12 @@ jobs:
           release: ${{ matrix.gcc }}
           path-env-var: ARM_NONE_EABI_GCC_PATH
 
-      - name: Cache MIPS toolchain
+      - name: Cache MIPS toolchain archive
         if: ${{ matrix.platform == 'OpenRTL8196C' }}
         uses: actions/cache@v5
         with:
-          path: sdk/mips-mti-elf  # filled by the Makefile's prebuild_OpenRTL8196C on a cache miss
-          key: codescape-mips-mti-elf-2019.09-03-newlib-inc
+          path: sdk/mips-mti-elf/toolchain.tar.gz
+          key: rtl8196c-mips-linux-x86_64-de127816ab9a5e51
 
       - name: Install arm-none-eabi-gcc
         if: ${{ matrix.gcc == 'apt' }}

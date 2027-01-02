@@ -959,21 +959,32 @@ OpenMT7687: prebuild_OpenMT7687
 
 OPENRTL8196C_SDK ?= $(or $(firstword $(wildcard sdk/OpenRTL8196C ../OpenRTL8196C)),sdk/OpenRTL8196C)
 OPENRTL8196C_GIT ?= https://github.com/openshwprojects/OpenRTL8196C.git
-# Codescape MIPS bare-metal GCC, downloaded here unless MIPS_GCC_BIN is set or the SDK has its own toolchain/
+# Reduced Linux x86-64 MIPS toolchain. Forks use the same versioned public SDK release.
 MIPS_MTI_VERSION = 2019.09-03
 MIPS_MTI_DIR = sdk/mips-mti-elf
 MIPS_MTI_BIN = $(CURDIR)/$(MIPS_MTI_DIR)/mips-mti-elf/$(MIPS_MTI_VERSION)/bin
 # newlib C headers (C++ ones skipped): mkinstall.py's stage-2 build compiles fatfs against <string.h>
 MIPS_MTI_INC = $(CURDIR)/$(MIPS_MTI_DIR)/mips-mti-elf/$(MIPS_MTI_VERSION)/mips-mti-elf/include
-MIPS_MTI_URL = https://codescape.mips.com/components/toolchain/$(MIPS_MTI_VERSION)/Codescape.GNU.Tools.Package.$(MIPS_MTI_VERSION).for.MIPS.MTI.Bare.Metal.CentOS-6.x86_64.tar.gz
+MIPS_MTI_URL ?= https://github.com/divadiow/OpenRTL8196C/releases/download/mips-mti-elf-2019.09-03-obk.1/mips-mti-elf-2019.09-03-rtl8196c-rebuilt.tar.gz
+MIPS_MTI_SHA256 ?= de127816ab9a5e51cb5ffefcd248446225a4d74fb2df7d82b453ff032f8109ba
 
 .PHONY: prebuild_OpenRTL8196C OpenRTL8196C
 prebuild_OpenRTL8196C: berry
 	if [ ! -e $(OPENRTL8196C_SDK)/tools/build_obk.py ]; then git clone --depth=1 $(OPENRTL8196C_GIT) $(OPENRTL8196C_SDK); fi
 	if [ -z "$$MIPS_GCC_BIN" ] && { [ ! -e $(MIPS_MTI_BIN)/mips-mti-elf-gcc ] || [ ! -e $(MIPS_MTI_INC)/string.h ]; } && \
 	   ! ls $(OPENRTL8196C_SDK)/toolchain/mips-mti-elf/*/bin/mips-mti-elf-gcc* >/dev/null 2>&1; then \
-		mkdir -p $(MIPS_MTI_DIR) && \
-		curl -sSfL $(MIPS_MTI_URL) | tar -xz -C $(MIPS_MTI_DIR) \
+		set -e; \
+		mkdir -p "$(MIPS_MTI_DIR)"; \
+		archive="$(MIPS_MTI_DIR)/toolchain.tar.gz"; \
+		verify() { printf '%s  %s\n' "$(MIPS_MTI_SHA256)" "$$1" | sha256sum -c --status -; }; \
+		if [ ! -f "$$archive" ] || ! verify "$$archive"; then \
+			tmp=$$(mktemp "$(MIPS_MTI_DIR)/.download.XXXXXX"); \
+			trap 'rm -f "$$tmp"' EXIT; \
+			curl -fsSL --retry 3 -o "$$tmp" "$(MIPS_MTI_URL)"; \
+			verify "$$tmp" || { echo "RTL8196C toolchain SHA-256 mismatch" >&2; exit 1; }; \
+			mv -f "$$tmp" "$$archive"; \
+		fi; \
+		tar -xzf "$$archive" -C "$(MIPS_MTI_DIR)" \
 			--exclude=mips-mti-elf/$(MIPS_MTI_VERSION)/mips-mti-elf/include/c++ \
 			mips-mti-elf/$(MIPS_MTI_VERSION)/bin mips-mti-elf/$(MIPS_MTI_VERSION)/libexec \
 			mips-mti-elf/$(MIPS_MTI_VERSION)/lib/gcc mips-mti-elf/$(MIPS_MTI_VERSION)/mips-mti-elf/bin \
