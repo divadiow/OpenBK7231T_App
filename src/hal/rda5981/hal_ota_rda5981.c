@@ -7,274 +7,292 @@
 #include "../../httpclient/http_client.h"
 #include "../../driver/drv_public.h"
 #include "../../driver/drv_bl_shared.h"
+#include "../hal_generic.h"
 #include "../hal_ota.h"
+#include "rda_flash.h"
+#include <easyflash.h>
 
-static unsigned char* sector = (void*)0;
-int sectorlen = 0;
-unsigned int addr = 0xff000;
-#define SECTOR_SIZE 0x1000
-static void store_sector(unsigned int addr, unsigned char* data);
+#define OTA_START 0x95000U
+#define OTA_END 0xE0000U
+#define OTA_HEADER_SIZE 36U
+#define OTA_MIN_SIZE (OTA_HEADER_SIZE + 13U + 5U) // LZMA header and range initialisation
+#define OTA_URL_SIZE 256U
+#define FLASH_PAGE 256U
+#define FLASH_SECTOR 4096U
 
-extern int HAL_FlashRead(char* buffer, int readlen, int startaddr);
-extern int HAL_FlashWrite(char* buf, unsigned int len, unsigned int addr);
-extern int HAL_FlashEraseSector(int startaddr);
-uint32_t g_ota_start_addr = 0x95000;
-uint32_t g_ota_end_addr = 0xE0000;
+uint32_t g_ota_start_addr = OTA_START;
+uint32_t g_ota_end_addr = OTA_END;
 
-int init_ota(unsigned int startaddr)
+// POST and the HTTP client run on different tasks. Reserve before connecting.
+static bool busy;
+
+static bool reserve_writer(void)
 {
-	if(startaddr > g_ota_start_addr - 1)
-	{
-		if(sector)
-		{
-			addLogAdv(LOG_INFO, LOG_FEATURE_OTA, "aborting OTA, sector already non-null");
-			return 0;
-		}
-		sector = os_malloc(SECTOR_SIZE);
-		sectorlen = 0;
-		addr = startaddr;
-		addLogAdv(LOG_INFO, LOG_FEATURE_OTA, "init OTA, startaddr 0x%x", startaddr);
-		return 1;
-	}
-	addLogAdv(LOG_INFO, LOG_FEATURE_OTA, "aborting OTA, startaddr 0x%x < 0xff000", startaddr);
+	taskENTER_CRITICAL();
+	bool available = !busy;
+	busy = true;
+	taskEXIT_CRITICAL();
+	return available;
+}
+
+static void release_writer(void)
+{
+	taskENTER_CRITICAL();
+	busy = false;
+	taskEXIT_CRITICAL();
+}
+
+typedef struct {
+	uint32_t first[FLASH_PAGE / 4];
+	uint32_t page[FLASH_PAGE / 4];
+	uint32_t check[FLASH_PAGE / 4];
+	unsigned int start, size, received;
+	uint32_t crc;
+} flash_writer_t;
+
+// Check against the original bytes. HAL_FlashWrite verifies old & new for
+// EasyFlash, which can hide an ignored erase when replacing an OTA image.
+static int program_page(flash_writer_t *w, unsigned int addr, uint32_t *data)
+{
+	if(rda5981_write_flash(addr, (char *)data, FLASH_PAGE) ||
+		rda5981_read_flash(addr, (char *)w->check, FLASH_PAGE) ||
+		memcmp(data, w->check, FLASH_PAGE))
+		return 500;
 	return 0;
 }
 
-void close_ota()
+static int prepare_image(flash_writer_t *w)
 {
-	addLogAdv(LOG_INFO, LOG_FEATURE_OTA, "");
-	if(sectorlen)
-	{
-		addLogAdv(LOG_INFO, LOG_FEATURE_OTA, "close OTA, additional 0x%x FF added", SECTOR_SIZE - sectorlen);
-		memset(sector + sectorlen, 0xff, SECTOR_SIZE - sectorlen);
-		sectorlen = SECTOR_SIZE;
-		store_sector(addr, sector);
-		addr += 1024;
-		sectorlen = 0;
-	}
-	addLogAdv(LOG_INFO, LOG_FEATURE_OTA, "close OTA, addr 0x%x", addr);
+	const unsigned char *header = (const unsigned char *)w->first;
+	unsigned int type = header[2];
+	unsigned int prop = header[OTA_HEADER_SIZE];
+	uint64_t expanded;
 
-	os_free(sector);
+	// Ali type 1 also carries a raw size for unknown-length LZMA streams.
+	memcpy(&expanded, header + OTA_HEADER_SIZE + 5, sizeof(expanded));
+	if(type == 1 && expanded == UINT64_MAX)
+		expanded = w->first[6];
+	if((w->first[0] & 0xffff) != 0xaeae || type > 1 ||
+		w->first[8] != w->size - OTA_HEADER_SIZE ||
+		expanded < 8 || expanded >= OTA_START - 0x4000U ||
+		(type == 1 && expanded != w->first[6]) ||
+		prop >= 225 || prop % 9 + (prop / 9) % 5 > 3 || header[OTA_HEADER_SIZE + 13])
+		return 400;
+
+	// Keep the boot marker erased until the whole transfer has succeeded.
+	if(rda5981_erase_flash(OTA_START, FLASH_SECTOR) ||
+		rda5981_read_flash(OTA_START, (char *)w->check, FLASH_PAGE))
+		return 500;
+	for(unsigned int i = 0; i < FLASH_PAGE / 4; i++)
+		if(w->check[i] != UINT32_MAX)
+			return 500;
+	return 0;
 }
 
-void add_otadata(unsigned char* data, int len)
+static int write_data(flash_writer_t *w, const char *data, unsigned int len)
 {
-	if(!sector) return;
-	while(len > 0)
+	if(len > w->size - w->received || (len && !data))
+		return 400;
+	while(len)
 	{
-		if(sectorlen < SECTOR_SIZE)
+		unsigned int offset = w->received % FLASH_PAGE;
+		unsigned int n = FLASH_PAGE - offset;
+		if(n > len)
+			n = len;
+		memcpy((char *)w->page + offset, data, n);
+		w->received += n;
+		data += n;
+		len -= n;
+		unsigned int used = offset + n;
+		if(used < FLASH_PAGE && w->received != w->size)
+			continue;
+
+		unsigned int addr = w->start + w->received - used;
+		memset((char *)w->page + used, 0xff, FLASH_PAGE - used);
+		if(addr == OTA_START)
 		{
-			int lenstore = SECTOR_SIZE - sectorlen;
-			if(lenstore > len)
-				lenstore = len;
-			memcpy(sector + sectorlen, data, lenstore);
-			data += lenstore;
-			len -= lenstore;
-			sectorlen += lenstore;
+			memcpy(w->first, w->page, FLASH_PAGE);
+			int err = prepare_image(w);
+			if(err)
+				return err;
+			w->crc = ef_calc_crc32(0, (char *)w->first + OTA_HEADER_SIZE, used - OTA_HEADER_SIZE);
+			continue;
 		}
 
-		if(sectorlen == SECTOR_SIZE)
+		if(addr % FLASH_SECTOR == 0)
 		{
-			store_sector(addr, sector);
-			addr += SECTOR_SIZE;
-			sectorlen = 0;
-		}
-		else
-		{
+			if(rda5981_erase_flash(addr, FLASH_SECTOR))
+				return 500;
 			rtos_delay_milliseconds(1);
 		}
+		if(program_page(w, addr, w->page))
+			return 500;
+		if(w->start == OTA_START)
+			w->crc = ef_calc_crc32(w->crc, w->page, used);
+		OTA_IncrementProgress(used);
 	}
+	return 0;
 }
 
-static void store_sector(unsigned int addr, unsigned char* data)
+static int finish_write(flash_writer_t *w)
 {
-	addLogAdv(LOG_INFO, LOG_FEATURE_OTA, "%x", addr);
-	HAL_FlashEraseSector(addr);
-	HAL_FlashWrite((char*)data, SECTOR_SIZE, addr);
-	OTA_IncrementProgress(SECTOR_SIZE);
+	if(!w->size || w->received != w->size)
+		return 400;
+	if(w->start != OTA_START)
+		return 0;
+	if(~w->crc != w->first[7])
+		return 400;
+	if(program_page(w, OTA_START, w->first))
+	{
+		// Best effort if the final write or its readback failed.
+		rda5981_erase_flash(OTA_START, FLASH_SECTOR);
+		return 500;
+	}
+	OTA_IncrementProgress(w->size < FLASH_PAGE ? w->size : FLASH_PAGE);
+	return 0;
 }
 
-int http_rest_post_flash(http_request_t* request, int startaddr, int maxaddr)
+static bool valid_size(unsigned int size)
 {
-	int total = 0;
-	int towrite = request->bodylen;
-	char* writebuf = request->bodystart;
-	int writelen = request->bodylen;
-	int initial_addr = startaddr;
+	return size >= OTA_MIN_SIZE && size <= OTA_END - OTA_START;
+}
 
-	ADDLOG_DEBUG(LOG_FEATURE_OTA, "OTA post len %d", request->contentLength);
+int http_rest_post_flash(http_request_t *request, int startaddr, int maxaddr)
+{
+	int size = request->contentLength;
+	// The advanced flash endpoint also uses this handler for raw sectors.
+	if(size <= 0 || request->bodylen < 0 || request->bodylen > size ||
+		startaddr < 0 || startaddr % FLASH_SECTOR || startaddr > maxaddr ||
+		size > maxaddr - startaddr ||
+		(startaddr == OTA_START && !valid_size(size)) ||
+		(startaddr != OTA_START && startaddr < START_ADR_OF_BK_PARTITION_OTA))
+		return http_rest_error(request, 400, "Invalid flash range or length");
+	if(!reserve_writer())
+		return http_rest_error(request, 409, "OTA already in progress");
 
-	if(request->contentLength >= 0)
+	flash_writer_t *w = os_malloc(sizeof(*w));
+	if(!w)
 	{
-		towrite = request->contentLength;
+		release_writer();
+		return http_rest_error(request, 500, "No OTA buffer");
 	}
-
-	if(writelen < 0 || towrite <= 0 || startaddr < 0 || startaddr > maxaddr || towrite > maxaddr - startaddr)
+	w->start = startaddr;
+	w->size = size;
+	w->received = 0;
+	int err = write_data(w, request->bodystart, request->bodylen);
+	while(!err && w->received < w->size)
 	{
-		ADDLOG_DEBUG(LOG_FEATURE_OTA, "ABORTED: %d bytes to write", towrite);
-		return http_rest_error(request, -20, "invalid length, or end beyond maxaddr");
+		int n = size - w->received;
+		if(n > request->receivedLenmax)
+			n = request->receivedLenmax;
+		int got = n > 0 ? recv(request->fd, request->received, n, 0) : -1;
+		err = got <= 0 ? 400 : write_data(w, request->received, got);
 	}
-
-	init_ota(startaddr);
-
-	do
-	{
-		//ADDLOG_DEBUG(LOG_FEATURE_OTA, "%d bytes to write", writelen);
-		add_otadata((unsigned char*)writebuf, writelen);
-		total += writelen;
-		startaddr += writelen;
-		towrite -= writelen;
-		if(towrite > 0)
-		{
-			writebuf = request->received;
-			writelen = recv(request->fd, writebuf, request->receivedLenmax, 0);
-			if(writelen < 0)
-			{
-				ADDLOG_DEBUG(LOG_FEATURE_OTA, "recv returned %d - end of data - remaining %d", writelen, towrite);
-			}
-		}
-	} while((towrite > 0) && (writelen >= 0));
-	close_ota();
-	ADDLOG_DEBUG(LOG_FEATURE_OTA, "%d total bytes written", total);
-	http_setup(request, httpMimeTypeJson);
-	hprintf255(request, "{\"size\":%d}", total);
-	poststr(request, NULL);
-	if(initial_addr == g_ota_start_addr)
-	{
+	if(!err)
+		err = finish_write(w);
+	os_free(w);
+	if(!err && startaddr == OTA_START)
 		CFG_IncrementOTACount();
-	}
+	release_writer();
+	if(err)
+		return http_rest_error(request, err, "RDA5981 flash upload failed");
+	http_setup(request, httpMimeTypeJson);
+	hprintf255(request, "{\"size\":%d}", size);
+	poststr(request, NULL);
 	return 0;
 }
 
+// The client frees the request after the final callback. Keep the URL,
+// receive buffer and writer in that same allocation, including on retries.
+typedef struct {
+	httprequest_t request;
+	flash_writer_t writer;
+	int error;
+	char url[OTA_URL_SIZE];
+	char buffer[512];
+} ota_download_t;
 
-httprequest_t httprequest;
-
-int myhttpclientcallback(httprequest_t* request)
+static int download_callback(httprequest_t *request)
 {
+	ota_download_t *download = (ota_download_t *)request;
+	flash_writer_t *w = &download->writer;
+	httpclient_data_t *data = &request->client_data;
 
-	//httpclient_t *client = &request->client;
-	httpclient_data_t* client_data = &request->client_data;
-
-	// NOTE: Called from the client thread, beware
-	//It is not clear if we can just update total_bytes instead of incrementing. Maintaining previous behavior.
-	OTA_SetTotalBytes(OTA_GetTotalBytes() + request->client_data.response_buf_filled);
-
-	switch(request->state)
+	if(request->state == 0)
+		return 0;
+	if(request->state == 1)
 	{
-		case 0: // start
-			//init_ota(0xff000);
-
-			init_ota(g_ota_start_addr);
-			addLogAdv(LOG_INFO, LOG_FEATURE_OTA, "\rmyhttpclientcallback state %d total %d/%d", request->state, OTA_GetTotalBytes(), request->client_data.response_content_len);
-			break;
-		case 1: // data
-			if(request->client_data.response_buf_filled)
-			{
-				unsigned char* d = (unsigned char*)request->client_data.response_buf;
-				int l = request->client_data.response_buf_filled;
-				add_otadata(d, l);
-			}
-			break;
-		case 2: // ended, write any remaining bytes to the sector
-			close_ota();
-			OTA_ResetProgress();
-			addLogAdv(LOG_INFO, LOG_FEATURE_OTA, "\rmyhttpclientcallback state %d total %d/%d", request->state, OTA_GetTotalBytes(), request->client_data.response_content_len);
-
-			addLogAdv(LOG_INFO, LOG_FEATURE_OTA, "Rebooting in 1 seconds...");
-
-			// record this OTA
-			CFG_IncrementOTACount();
-			// make sure it's saved before reboot
-			CFG_Save_IfThereArePendingChanges();
-#if ENABLE_BL_SHARED
-			if(DRV_IsMeasuringPower())
-			{
-				BL09XX_SaveEmeteringStatistics();
-			}
-#endif
-			DRV_SavePowerMeterDriverStatistics();
-			rtos_delay_milliseconds(1000);
-			HAL_RebootModule();
-			break;
-	}
-
-	//rtos_delay_milliseconds(500);
-
-	if(request->state == 2)
-	{
-		//os_free(client_data->response_buf);
-		client_data->response_buf = (void*)0;
-		client_data->response_buf_len = 0;
-	}
-	//rtos_delay_milliseconds(100);
-
-	return 0;
-}
-
-// NOTE: these MUST persist
-// note: url must have a '/' after host, else it can;t parse it..
-static char url[256] = "http://raspberrypi:1880/firmware";
-static const char* header = "";
-static char* content_type = "text/csv";
-static char* post_data = "";
-#define BUF_SIZE 2048
-
-char* http_buf = (void*)0;
-
-// Set once a fetch's thread is started. Every way the fetch ends restarts the
-// device (myhttpclientcallback, state 2), so it is never cleared; request->state
-// is no guide, being 0 both before a fetch and while it connects, and a second
-// fetch would reset the request under the first one's thread.
-static int http_ota_started = 0;
-
-int otarequest(const char* urlin)
-{
-	httprequest_t* request = &httprequest;
-	if(http_ota_started)
-	{
-		addLogAdv(LOG_INFO, LOG_FEATURE_OTA, "********************http in progress, not starting another");
-		return -1;
-	}
-
-	strncpy(url, urlin, sizeof(url));
-
-	OTA_SetTotalBytes(0);
-	memset(request, 0, sizeof(*request));
-	httpclient_t* client = &request->client;
-	httpclient_data_t* client_data = &request->client_data;
-
-	if(http_buf == (void*)0)
-	{
-		http_buf = os_malloc(BUF_SIZE + 1);
-		if(http_buf == (void*)0)
+		// Only the first callback can legitimately contain just HTTP headers.
+		if(request->client.response_code != 200 || data->is_chunked ||
+			!valid_size(data->response_content_len) ||
+			(w->size && (!data->response_buf_filled || w->size != data->response_content_len)) ||
+			data->response_buf_filled > data->response_buf_len)
+			download->error = 400;
+		if(!download->error)
 		{
-			addLogAdv(LOG_INFO, LOG_FEATURE_OTA, "startrequest Malloc failed.");
-			return -1;
+			w->size = data->response_content_len;
+			download->error = write_data(w, data->response_buf, data->response_buf_filled);
+			OTA_SetTotalBytes(w->received);
 		}
-		memset(http_buf, 0, BUF_SIZE);
+		return download->error;
 	}
-	client_data->response_buf = http_buf;  //Sets a buffer to store the result.
-	client_data->response_buf_len = BUF_SIZE;  //Sets the buffer size.
-	HTTPClient_SetCustomHeader(client, header);  //Sets the custom header if needed.
-	client_data->post_buf = post_data;  //Sets the user data to be posted.
-	client_data->post_buf_len = strlen(post_data);  //Sets the post data length.
-	client_data->post_content_type = content_type;  //Sets the content type.
-	request->data_callback = &myhttpclientcallback;
-	request->port = 80;//HTTP_PORT;
-	request->url = url;
-	request->method = HTTPCLIENT_GET;
-	request->timeout = 10000;
-	//+2 Updating ota_status to 0 as before.
-	OTA_ResetProgress();
-	OTA_IncrementProgress(1);
-	http_ota_started = 1;
-	if(HTTPClient_Async_SendGeneric(request) != 0)
+	// State 2 also follows connection errors, receive errors and early aborts.
+	if(request->state != 2)
 	{
-		http_ota_started = 0;
-		OTA_ResetProgress();
-		return -1;
+		download->error = 400;
+		return 1;
 	}
+	if(!download->error)
+		download->error = finish_write(w);
+	OTA_ResetProgress();
+	if(download->error)
+	{
+		ADDLOG_ERROR(LOG_FEATURE_OTA, "RDA OTA failed (%d) at %u bytes", download->error, w->received);
+		release_writer();
+		return 0;
+	}
+
+	CFG_IncrementOTACount();
+	CFG_Save_IfThereArePendingChanges();
+#if ENABLE_BL_SHARED
+	if(DRV_IsMeasuringPower())
+		BL09XX_SaveEmeteringStatistics();
+#endif
+	DRV_SavePowerMeterDriverStatistics();
+	rtos_delay_milliseconds(1000);
+	HAL_RebootModule();
 	return 0;
+}
+
+int otarequest(const char *urlin)
+{
+	if(!urlin || !*urlin || strlen(urlin) >= OTA_URL_SIZE || !reserve_writer())
+		return -1;
+	ota_download_t *download = os_malloc(sizeof(*download));
+	if(download)
+	{
+		memset(download, 0, sizeof(*download));
+		strcpy(download->url, urlin);
+		download->writer.start = OTA_START;
+		httprequest_t *request = &download->request;
+		request->flags = HTTPREQUEST_FLAG_FREE_SELFONDONE;
+		request->client_data.response_buf = download->buffer;
+		request->client_data.response_buf_len = sizeof(download->buffer) - 1;
+		request->data_callback = download_callback;
+		request->port = 80;
+		request->url = download->url;
+		request->method = HTTPCLIENT_GET;
+		request->timeout = 10000;
+		OTA_SetTotalBytes(0);
+		OTA_ResetProgress();
+		OTA_IncrementProgress(1);
+		if(HTTPClient_Async_SendGeneric(request) == 0)
+			return 0;
+		OTA_ResetProgress();
+		os_free(download);
+	}
+	release_writer();
+	return -1;
 }
 
 #endif
