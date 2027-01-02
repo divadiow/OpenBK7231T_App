@@ -54,6 +54,11 @@ int HAL_PIN_CanThisPinBePWM(int index)
 	rdaPinMapping_t* pin = g_pins + index;
 	switch(pin->pin)
 	{
+#if defined(RDA_PWM_HAS_PWL)
+		// Brightness only. PB2 is LPG and cannot generate full-range duty.
+		case PA_0:
+		case PB_1:
+#endif
 		case PA_1:
 		case PB_0:
 		case PB_3:
