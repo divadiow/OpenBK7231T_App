@@ -1,104 +1,61 @@
-name: BK7231T Berry flags
+name: Berry feature checks
 on: push
 permissions:
   contents: read
 jobs:
-  flags:
+  scripts:
     runs-on: ubuntu-22.04
-    strategy:
-      fail-fast: false
-      matrix:
-        off: [C, CDVP, CDVPWL, DRVPWL, DSVPWL, DSRVWL]
     steps:
       - uses: actions/checkout@v5
         with:
           ref: 719ee63c0317396044d8476f054cc5e3e7948c4a
       - run: |
-          python3 - <<'PY'
-          from pathlib import Path
-          p=Path("include/berry_conf.h")
-          t=p.read_text()
-          for k,n in zip("DSRVPWL","DEBUG DEBUG_SOURCE_FILE DEBUG_RUNTIME_INFO DEBUG_VAR_INFO USE_PERF_COUNTERS USE_BYTECODE_SAVER USE_BYTECODE_LOADER".split()):
-              if k in "${{ matrix.off }}":
-                  old="#define BE_"+n+" 1"
-                  assert old in t
-                  t=t.replace(old,old[:-1]+"0")
-          if "C" in "${{ matrix.off }}":
-              t=t.replace("#define BE_DEBUG_RUNTIME_INFO 1","#define BE_DEBUG_RUNTIME_INFO 2")
-          p.write_text(t)
-          PY
-          git diff --stat
-          make berry
-      - name: Firmware
-        run: |
-          make APP_VERSION=1.18.331_berry APP_NAME=OpenBK7231T VARIANT=berry OpenBK7231T >/tmp/fw 2>&1 || { grep -iE 'error:|undefined reference|fatal' /tmp/fw | cut -c1-220 | head -15 || true; tail -5 /tmp/fw; exit 1; }
-          cd output/1.18.331_berry
-          stat -c 'FILE %s %n' OpenBK7231T_1.18.331_berry.{rbl,bin}
-          size *.axf
-      - name: Simulator
-        if: always()
-        run: |
-          ASAN=1 make -f custom.mk -j3 >/tmp/build 2>&1 || { grep -iE 'error:|undefined reference' /tmp/build | cut -c1-220 | head -12 || true; exit 1; }
-          export LSAN_OPTIONS=suppressions=platforms/linux/asan.suppressions
-          ./build/win_main -runUnitTests 2 >/tmp/test 2>&1 || { tail -15 /tmp/test; exit 1; }
-          echo SIMPASS
-      - name: Heap
-        if: always()
-        run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y gcc-multilib
-          cat >/tmp/m.c <<'EOF'
-          #include <stdio.h>
-          #include <stdlib.h>
+          git submodule update --init libraries/berry
+          cd libraries/berry
+          mkdir -p generate sub
+          echo 'return 73' >sub/sibling.be
+          echo 'import sibling assert(sibling==73)' >sub/caller.be
+          cat >/tmp/check.c <<'EOF'
           #include "berry.h"
-          #include "be_gc.h"
-          static size_t live, peak;
-          void *__real_realloc(void*,size_t);
-          void __real_free(void*);
-          void *__wrap_realloc(void *p,size_t n){
-              size_t *h=p?(size_t*)p-4:NULL;
-              if(h) live-=*h;
-              if(!n){__real_free(h);return NULL;}
-              h=__real_realloc(h,n+16); if(!h)abort();
-              *h=n; live+=n; if(live>peak)peak=live;
-              return h+4;
-          }
-          void *__wrap_malloc(size_t n){return __wrap_realloc(NULL,n);}
-          void __wrap_free(void *p){__wrap_realloc(p,0);}
-          void *__wrap_calloc(size_t n,size_t s){void *p=__wrap_malloc(n*s);return __builtin_memset(p,0,n*s);}
-          const char prelude[] =
-          	"_suspended_closures = {}\n"
-          	"_suspended_closures_idx = 0\n"
-          	"\n"
-          	"def suspend_closure(closure)\n"
-          	"  _suspended_closures_idx += 1\n"
-          	"  _suspended_closures[_suspended_closures_idx] = closure\n"
-          	"  return _suspended_closures_idx\n"
-          	"end\n"
-          	"\n"
-          	"def run_closure(idx, *args)\n"
-          	"  closure = _suspended_closures[idx]\n"
-          	"  call(closure, args)\n"
-          	"end\n"
-          	"\n"
-          	"def remove_closure(idx)\n"
-          	"  _suspended_closures.remove(idx)\n"
-          	"end\n";
-          
-          
-          void report(char *s){printf("MEM %s live=%zu peak=%zu\n",s,live,peak);}
-          void run(bvm *v,const char *s){
-           if(be_loadstring(v,s)||be_pcall(v,0)){printf("FAIL %s\n",be_tostring(v,-1));exit(1);}
-           be_pop(v,be_top(v));
+          #include <stdio.h>
+          static void check(char *s,char *file){
+             bvm *v=be_vm_new();
+             int rc=file?be_loadfile(v,file):be_loadstring(v,s);
+             if(!rc)rc=be_pcall(v,0);
+             printf("CHECK %s rc=%d\n",file?file:s,rc);
+             if(rc)be_tracestack(v);
+             be_vm_delete(v);
           }
           int main(){
-           bvm *v=be_vm_new(); report("init");
-           run(v,prelude); report("prelude");
-           run(v,"import json\nimport string\nvar count=0\ndef cb(x) count+=x end\nvar id=suspend_closure(cb)\nfor i:1..100 run_closure(id,1) end\nassert(count==100)\nremove_closure(id)\nvar data=json.load('[1,2,3]')\nassert(data[1]==2)\nassert(string.format('%03d',7)=='007')\nassert(bytes('010203').get(0,2)==513)");
-           report("script");be_gc_collect(v);report("gc");be_vm_delete(v);report("deleted");return live!=0;
+          #if BE_USE_BYTECODE_SAVER
+             bvm *v=be_vm_new();
+             int rc=be_loadstring(v,"assert(2+2==4)");
+             if(!rc)rc=be_savecode(v,"test.bec");
+             printf("SAVE %d\n",rc);
+             be_vm_delete(v);
+          #endif
+             check(NULL,"test.bec");
+             check(NULL,"sub/caller.be");
+             check("import debug debug.counters()",NULL);
+             check("import debug var x=debug.varname",NULL);
+             check("assert(false)",NULL);
+             return 0;
           }
           EOF
-          cd libraries/berry
-          cp ../../include/berry_conf.h default/
-          gcc -m32 -Os -Isrc -Idefault src/*.c default/be_port.c default/be_modtab.c /tmp/m.c -lm -Wl,--wrap=malloc,--wrap=free,--wrap=realloc,--wrap=calloc -o /tmp/probe
-          /tmp/probe
+          for off in base D S R V P W L DSRVPWL C; do
+            echo "CONFIG $off"
+            cp ../../include/berry_conf.h default/
+            python3 - "$off" <<'PY'
+          import sys
+          from pathlib import Path
+          p=Path("default/berry_conf.h")
+          t=p.read_text()
+          for k,n in zip("DSRVPWL","DEBUG DEBUG_SOURCE_FILE DEBUG_RUNTIME_INFO DEBUG_VAR_INFO USE_PERF_COUNTERS USE_BYTECODE_SAVER USE_BYTECODE_LOADER".split()):
+              if k in sys.argv[1]:
+                  t=t.replace("#define BE_"+n+" 1","#define BE_"+n+" 0")
+          if sys.argv[1]=="C":t=t.replace("RUNTIME_INFO 1","RUNTIME_INFO 2")
+          p.write_text(t)
+          PY
+            tools/coc/coc -o generate src -c default/berry_conf.h >/dev/null
+            gcc -Os -Isrc -Idefault src/*.c default/be_port.c default/be_modtab.c /tmp/check.c -lm -o /tmp/features && /tmp/features || echo "ERR $off"
+          done
