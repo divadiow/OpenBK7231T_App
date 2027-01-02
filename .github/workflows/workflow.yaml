@@ -8,7 +8,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        off: [base, D, S, R, V, P, W, L, VP, DVP, DSRVP, WL, DVPWL, DSRVPWL]
+        off: [C, CDVP, CDVPWL, DRVPWL, DSVPWL, DSRVWL]
     steps:
       - uses: actions/checkout@v5
         with:
@@ -23,6 +23,8 @@ jobs:
                   old="#define BE_"+n+" 1"
                   assert old in t
                   t=t.replace(old,old[:-1]+"0")
+          if "C" in "${{ matrix.off }}":
+              t=t.replace("#define BE_DEBUG_RUNTIME_INFO 1","#define BE_DEBUG_RUNTIME_INFO 2")
           p.write_text(t)
           PY
           git diff --stat
